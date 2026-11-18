@@ -67,6 +67,8 @@ export const PRIVATE_VENDOR_FIELDS = [
   // Confirmación del WhatsApp de la tienda para sus avisos: solo le sirve al dueño (GET /whatsapp/status).
   "whatsappVerifiedPhone",
   "whatsappVerifiedAt",
+  // Si la tienda apagó sus avisos por WhatsApp: solo le sirve a ella y al admin.
+  "whatsappNoticesOff",
 ];
 
 // Columnas de Vendor revisadas que sí ve el público (la ficha de la tienda, el listado, el carrito y el checkout). Una

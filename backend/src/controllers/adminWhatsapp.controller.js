@@ -5,7 +5,7 @@ import { AppError } from "../utils/AppError.js";
 import { logActivity } from "../lib/activityLog.js";
 import {
   PRIORITY_NOTICE, SESSION_ID, WHATSAPP_KINDS, adminNoticeBlock, canSendNow, enqueueBroadcast, enqueueDirect, enqueueVendorNotice,
-  forgetSessionCache, getSession, isOptedOut, kindEnabled, refOf, workerAlive,
+  forgetSessionCache, getSession, isOptedOut, kindEnabled, refOf, vendorNoticePhone, workerAlive,
 } from "../whatsapp/outbox.js";
 import { digitsOf, normalizePhone, samePhone } from "../whatsapp/phone.js";
 import { BROADCAST_MAX, broadcastText, testText } from "../whatsapp/templates.js";
@@ -32,7 +32,7 @@ export async function getWhatsappStatus(req, res) {
     prisma.whatsappMessage.count({ where: { status: { in: ["PENDING", "SENDING"] } } }),
     prisma.whatsappMessage.count({ where: { status: "FAILED", createdAt: { gt: dayAgo } } }),
     prisma.user.count({ where: { deletedAt: null, whatsappVerifiedPhone: { not: null } } }),
-    prisma.vendor.count({ where: { deletedAt: null, whatsappVerifiedPhone: { not: null } } }),
+    prisma.vendor.count({ where: { deletedAt: null, whatsappNoticesOff: false, whatsappVerifiedPhone: { not: null } } }),
     prisma.whatsappOptOut.count(),
     prisma.user.findUnique({ where: { id: req.user.id }, select: { phone: true, whatsappVerifiedPhone: true } }),
   ]);
@@ -183,19 +183,20 @@ const vendorListSchema = z.object({
   page: z.coerce.number().int().min(1).max(500).default(1),
 });
 
-// ON: confirmado y es el número de ahora. CHANGED: confirmó otro número (cambió el WhatsApp después). OPTED_OUT: respondió
-// BAJA. OFF: nunca lo activó.
+// ON: eligió recibirlos y confirmó el número de ahora (o el admin se los activó). OFF: nunca los activó. PAUSED: los tenía y los
+// apagó (la tienda o el admin). CHANGED: confirmó otro número (cambió el WhatsApp después). OPTED_OUT: respondió BAJA.
 function vendorWhatsappState(vendor, optedOut) {
   if (optedOut) return "OPTED_OUT";
   if (!vendor.whatsappVerifiedPhone) return "OFF";
-  return samePhone(vendor.whatsappVerifiedPhone, vendor.whatsapp) ? "ON" : "CHANGED";
+  if (!samePhone(vendor.whatsappVerifiedPhone, vendor.whatsapp)) return "CHANGED";
+  return vendor.whatsappNoticesOff ? "PAUSED" : "ON";
 }
 
 export async function listWhatsappVendors(req, res) {
   const { q, filter, page } = vendorListSchema.parse(req.query);
   const where = { deletedAt: null };
-  if (filter === "on") where.whatsappVerifiedPhone = { not: null };
-  if (filter === "off") where.whatsappVerifiedPhone = null;
+  if (filter === "on") Object.assign(where, { whatsappNoticesOff: false, whatsappVerifiedPhone: { not: null } });
+  if (filter === "off") where.AND = [{ OR: [{ whatsappNoticesOff: true }, { whatsappVerifiedPhone: null }] }];
   if (q) {
     const digits = digitsOf(q);
     where.OR = [
@@ -208,9 +209,9 @@ export async function listWhatsappVendors(req, res) {
     prisma.vendor.count({ where }),
     prisma.vendor.findMany({
       where, orderBy: { companyName: "asc" }, skip: (page - 1) * VENDOR_PAGE, take: VENDOR_PAGE,
-      select: { id: true, companyName: true, slug: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true },
+      select: { id: true, companyName: true, slug: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true, whatsappNoticesOff: true },
     }),
-    prisma.vendor.count({ where: { deletedAt: null, whatsappVerifiedPhone: { not: null } } }),
+    prisma.vendor.count({ where: { deletedAt: null, whatsappNoticesOff: false, whatsappVerifiedPhone: { not: null } } }),
     prisma.vendor.count({ where: { deletedAt: null } }),
   ]);
   const phones = rows.map((r) => normalizePhone(r.whatsapp)).filter(Boolean);
@@ -229,17 +230,19 @@ export async function listWhatsappVendors(req, res) {
     vendors: rows.map((v) => ({
       id: v.id, companyName: v.companyName, slug: v.slug, whatsapp: v.whatsapp,
       state: vendorWhatsappState(v, optedOut.has(normalizePhone(v.whatsapp))),
-      verifiedAt: v.whatsappVerifiedAt, noticesSent: sentOf.get(v.id) ?? 0,
+      // Fecha en que confirmó con un código el número que tiene ahora (null si nunca lo confirmó o lo cambió después).
+      verifiedAt: v.whatsappVerifiedPhone && samePhone(v.whatsappVerifiedPhone, v.whatsapp) ? v.whatsappVerifiedAt : null,
+      noticesSent: sentOf.get(v.id) ?? 0,
     })),
   });
 }
 
-// El admin activa los avisos de una tienda sin código (por ejemplo, la tienda lo pidió por teléfono). Le llega un mensaje
-// de bienvenida que explica cómo darse de baja. A una tienda que respondió BAJA no se le puede activar desde aquí.
+// El admin activa los avisos de una tienda sin que ella confirme el código (por ejemplo, la tienda lo pidió por teléfono). Le
+// llega un mensaje de bienvenida que explica cómo apagarlos. A una tienda que respondió BAJA no se le puede activar desde aquí.
 export async function activateVendorWhatsapp(req, res) {
   const vendor = await prisma.vendor.findFirst({
     where: { id: req.params.id, deletedAt: null },
-    select: { id: true, companyName: true, whatsapp: true, whatsappVerifiedPhone: true },
+    select: { id: true, companyName: true, whatsapp: true },
   });
   if (!vendor) throw new AppError("Esa tienda no existe.", 404);
   const phone = normalizePhone(vendor.whatsapp);
@@ -247,7 +250,7 @@ export async function activateVendorWhatsapp(req, res) {
   if (await isOptedOut(phone)) {
     throw new AppError("Esta tienda respondió BAJA. Solo ella puede volver a activarlos desde su perfil, con un código.", 409);
   }
-  await prisma.vendor.update({ where: { id: vendor.id }, data: { whatsappVerifiedPhone: phone, whatsappVerifiedAt: new Date() } });
+  await prisma.vendor.update({ where: { id: vendor.id }, data: { whatsappVerifiedPhone: phone, whatsappVerifiedAt: new Date(), whatsappNoticesOff: false } });
   await enqueueVendorNotice(vendor.id, {
     category: "account",
     title: `Hola, ${vendor.companyName}: tus avisos ya llegan aquí`,
@@ -264,14 +267,14 @@ export async function activateVendorWhatsapp(req, res) {
 export async function deactivateVendorWhatsapp(req, res) {
   const vendor = await prisma.vendor.findFirst({ where: { id: req.params.id, deletedAt: null }, select: { id: true } });
   if (!vendor) throw new AppError("Esa tienda no existe.", 404);
-  await prisma.vendor.update({ where: { id: vendor.id }, data: { whatsappVerifiedPhone: null, whatsappVerifiedAt: null } });
+  await prisma.vendor.update({ where: { id: vendor.id }, data: { whatsappNoticesOff: true } });
   await logActivity({ actorId: req.user.id, actorRole: "ADMIN", vendorId: vendor.id, action: "whatsapp_deactivated", description: "Apagó los avisos por WhatsApp de la tienda." });
   res.json({ ok: true, state: "OFF" });
 }
 
 // ── Mensaje a tiendas (masivo) ───────────────────────────────────────────────────────────────────────────────
 // Reglas para no quemar el número de la plataforma:
-//  · solo a tiendas que confirmaron su WhatsApp (con código o activadas por el admin) y no respondieron BAJA;
+//  · solo a tiendas que eligieron recibir avisos y confirmaron su WhatsApp (o el admin se los activó), sin apagarlos ni BAJA;
 //  · uno cada 24 horas como mucho;
 //  · cada mensaje empieza con el nombre de la tienda (no salen cientos de textos idénticos);
 //  · sale después de los avisos de pedidos, al doble de pausa, de 8:00 a 21:00 de Cuba y usando como mucho la mitad del
@@ -299,14 +302,14 @@ const broadcastSchema = z.object({
 async function broadcastRecipients({ audience, vendorIds }) {
   if (audience === "SELECTED" && !vendorIds.length) throw new AppError("Elige al menos una tienda.", 400);
   const vendors = await prisma.vendor.findMany({
-    where: { deletedAt: null, whatsappVerifiedPhone: { not: null }, ...(audience === "SELECTED" ? { id: { in: vendorIds } } : {}) },
-    select: { id: true, companyName: true, whatsapp: true, whatsappVerifiedPhone: true },
+    where: { deletedAt: null, whatsappNoticesOff: false, whatsappVerifiedPhone: { not: null }, ...(audience === "SELECTED" ? { id: { in: vendorIds } } : {}) },
+    select: { id: true, companyName: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappNoticesOff: true },
     orderBy: { companyName: "asc" },
   });
-  const verified = vendors.filter((v) => samePhone(v.whatsappVerifiedPhone, v.whatsapp));
-  const phones = verified.map((v) => normalizePhone(v.whatsapp)).filter(Boolean);
+  const reachable = vendors.filter((v) => vendorNoticePhone(v));
+  const phones = reachable.map((v) => vendorNoticePhone(v));
   const optedOut = new Set((await prisma.whatsappOptOut.findMany({ where: { phone: { in: phones } }, select: { phone: true } })).map((o) => o.phone));
-  const recipients = verified.filter((v) => !optedOut.has(normalizePhone(v.whatsapp)));
+  const recipients = reachable.filter((v) => !optedOut.has(vendorNoticePhone(v)));
   const asked = audience === "SELECTED" ? new Set(vendorIds).size : recipients.length;
   return { recipients, skipped: Math.max(0, asked - recipients.length) };
 }

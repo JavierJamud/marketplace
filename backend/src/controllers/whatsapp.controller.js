@@ -28,12 +28,12 @@ async function subjectOf(req, target) {
   if (target === "vendor") {
     const vendor = await prisma.vendor.findUnique({
       where: { userId: req.user.id },
-      select: { id: true, deletedAt: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true },
+      select: { id: true, deletedAt: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true, whatsappNoticesOff: true },
     });
     if (!vendor || vendor.deletedAt) throw new AppError("Solo el dueño de la tienda puede confirmar su WhatsApp.", 403);
     return {
       target: "VENDOR", userId: req.user.id, vendorId: vendor.id, phone: normalizePhone(vendor.whatsapp),
-      verifiedPhone: vendor.whatsappVerifiedPhone, verifiedAt: vendor.whatsappVerifiedAt,
+      verifiedPhone: vendor.whatsappVerifiedPhone, verifiedAt: vendor.whatsappVerifiedAt, noticesOff: vendor.whatsappNoticesOff,
       save: (data) => prisma.vendor.update({ where: { id: vendor.id }, data }),
     };
   }
@@ -62,13 +62,16 @@ export async function getStatus(req, res) {
   const { target } = targetSchema.parse(req.query);
   const subject = await subjectOf(req, target);
   const verified = Boolean(subject.phone && subject.verifiedPhone && samePhone(subject.verifiedPhone, subject.phone));
+  const optedOut = subject.phone ? await isOptedOut(subject.phone) : false;
   res.json({
     available: codesAvailable(await getSession()),
     phone: subject.phone,
     hasPhone: Boolean(subject.phone),
     verified,
     verifiedAt: verified ? subject.verifiedAt : null,
-    optedOut: subject.phone ? await isOptedOut(subject.phone) : false,
+    optedOut,
+    // Solo tiendas: le llegan si confirmó el número de ahora (o el admin se los activó), no los apagó y no respondió BAJA.
+    ...(subject.target === "VENDOR" ? { noticesOn: Boolean(verified && !subject.noticesOff && !optedOut) } : {}),
   });
 }
 
@@ -166,7 +169,7 @@ export async function confirmVerification(req, res) {
   // updateMany con consumedAt null: si dos solicitudes llegan a la vez con el mismo código, solo una lo usa.
   const used = await prisma.whatsappVerification.updateMany({ where: { id: verification.id, consumedAt: null }, data: { consumedAt: verifiedAt } });
   if (!used.count) throw new AppError("El código venció. Pide uno nuevo.", 400, { reason: "EXPIRED" });
-  await subject.save({ whatsappVerifiedPhone: subject.phone, whatsappVerifiedAt: verifiedAt });
+  await subject.save({ whatsappVerifiedPhone: subject.phone, whatsappVerifiedAt: verifiedAt, ...(subject.target === "VENDOR" ? { whatsappNoticesOff: false } : {}) });
   // Quien confirma de nuevo quiere los avisos: se quita la baja que hubiera dado antes respondiendo BAJA.
   await prisma.whatsappOptOut.deleteMany({ where: { phone: subject.phone } });
   res.json({ verified: true, phone: subject.phone, verifiedAt });
@@ -175,6 +178,23 @@ export async function confirmVerification(req, res) {
 export async function disableWhatsapp(req, res) {
   const { target } = targetSchema.parse(req.body);
   const subject = await subjectOf(req, target);
-  await subject.save({ whatsappVerifiedPhone: null, whatsappVerifiedAt: null });
-  res.json({ verified: false });
+  // La tienda apaga sus avisos sin perder el número confirmado: si los vuelve a encender no le pedimos otro código.
+  if (subject.target === "VENDOR") await subject.save({ whatsappNoticesOff: true });
+  else await subject.save({ whatsappVerifiedPhone: null, whatsappVerifiedAt: null });
+  res.json({ verified: false, noticesOn: false });
+}
+
+// La tienda vuelve a encender los avisos que había apagado. Sin código solo si ese mismo número ya está confirmado: un número
+// nuevo, o uno que respondió BAJA, se confirma con el código (así se sabe que quiere recibir mensajes).
+export async function enableVendorWhatsapp(req, res) {
+  const subject = await subjectOf(req, "vendor");
+  if (!subject.phone) throw new AppError("Primero guarda el WhatsApp de la tienda.", 400);
+  if (!subject.verifiedPhone || !samePhone(subject.verifiedPhone, subject.phone)) {
+    throw new AppError("Confirma tu WhatsApp con un código para recibir avisos.", 409, { reason: "NEEDS_CODE" });
+  }
+  if (await isOptedOut(subject.phone)) {
+    throw new AppError("Respondiste BAJA desde este número. Para volver a recibir avisos confírmalo con un código.", 409, { reason: "OPTED_OUT" });
+  }
+  await subject.save({ whatsappNoticesOff: false });
+  res.json({ noticesOn: true });
 }

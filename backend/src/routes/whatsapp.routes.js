@@ -12,5 +12,6 @@ router.get("/status", authenticate, whatsappController.getStatus);
 router.post("/verify/start", authenticate, whatsappVerifyRateLimit, whatsappController.startVerification);
 router.post("/verify/confirm", authenticate, whatsappVerifyRateLimit, whatsappController.confirmVerification);
 router.post("/disable", authenticate, whatsappController.disableWhatsapp);
+router.post("/vendor/enable", authenticate, whatsappController.enableVendorWhatsapp);
 
 export default router;

@@ -1246,10 +1246,13 @@ model Vendor {
   previousSlugs String[] @default([])
   description String?
   whatsapp    String
-  // Avisos por WhatsApp de la tienda: el número que el dueño confirmó con un código. Solo cuenta mientras sea igual a
-  // `whatsapp`; si la tienda cambia de número hay que confirmarlo otra vez.
+  // Avisos por WhatsApp de la tienda: el número que el dueño confirmó con un código (o que el admin le activó). Solo cuenta
+  // mientras sea igual a `whatsapp`; si la tienda cambia de número hay que confirmarlo otra vez (ver whatsapp/outbox.js).
   whatsappVerifiedPhone String?
   whatsappVerifiedAt    DateTime?
+  // La tienda (o el admin a pedido suyo) apagó los avisos sin perder el número confirmado: al encenderlos no se pide otro
+  // código. Responder BAJA es otra cosa: va por número.
+  whatsappNoticesOff    Boolean   @default(false)
   panelNoticeViews      VendorPanelNoticeView[]
   email       String?
   // Bloque 29: datos de facturación — distinto del idNumber de

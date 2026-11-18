@@ -20,7 +20,7 @@ const COPY = {
   },
   vendor: {
     title: "Avisos de la tienda por WhatsApp",
-    about: "Pedidos nuevos, stock bajo, reseñas y mensajes de clientes llegan también al WhatsApp de la tienda, aunque tengas el panel abierto.",
+    about: "Pedidos nuevos y pendientes, stock bajo, reseñas, mensajes, tu resumen semanal y avisos de tu cuenta llegan también al WhatsApp de la tienda.",
   },
 };
 
@@ -91,6 +91,16 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
     },
   });
 
+  // Tiendas que ya confirmaron este número y solo apagaron los avisos: se encienden sin código.
+  const enable = useMutation({
+    mutationFn: () => api.post("/whatsapp/vendor/enable").then((r) => r.data),
+    onSuccess: () => {
+      refresh();
+      toast.success("Avisos por WhatsApp encendidos");
+    },
+    onError: async (err) => toast.error(await getErrorMessage(err, "No se pudo encender.")),
+  });
+
   const disable = useMutation({
     mutationFn: () => api.post("/whatsapp/disable", { target }).then((r) => r.data),
     onSuccess: () => {
@@ -100,7 +110,8 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
     onError: async (err) => toast.error(await getErrorMessage(err, "No se pudo desactivar.")),
   });
 
-  const active = Boolean(status?.verified && !status?.optedOut);
+  const isVendor = target === "vendor";
+  const active = isVendor ? Boolean(status?.noticesOn) : Boolean(status?.verified && !status?.optedOut);
   const heading = (
     <div className="mb-1 flex flex-wrap items-center gap-2 text-[17px] font-bold leading-snug text-on-surface">
       <MessageCircle className="h-5 w-5 text-tertiary-accent" aria-hidden="true" />
@@ -178,6 +189,12 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
         </span>
       </p>
     );
+  } else if (isVendor && variant === "card" && status.verified && !status.optedOut) {
+    body = (
+      <p className="text-[13.5px] text-on-surface">
+        Enciende el interruptor y vuelven a llegar al <span className="whitespace-nowrap font-semibold">{status.phone}</span>.
+      </p>
+    );
   } else if (!status.available) {
     body = <p className="text-[13px] text-on-surface-variant">Ahora mismo no podemos enviar códigos por WhatsApp. Prueba más tarde.</p>;
   } else if (!status.hasPhone) {
@@ -205,7 +222,9 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
   }
 
   // En el paso del registro, si los códigos no están disponibles no hay nada que hacer aquí: se sigue.
-  const canToggle = status && !step && !phoneDirty && status.hasPhone && (active || status.available);
+  // Una tienda que ya confirmó este número los vuelve a encender sin código; si no, el código tiene que poder salir.
+  const resumable = isVendor && Boolean(status?.verified) && !status?.optedOut;
+  const canToggle = status && !step && !phoneDirty && status.hasPhone && (active || status.available || resumable);
 
   return (
     <section className={variant === "card" ? "rounded-2xl border border-surface-container-high bg-surface-container-lowest p-[22px]" : ""} aria-label={copy.title}>
@@ -217,9 +236,9 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
         {variant === "card" && canToggle && (
           <ToggleSwitch
             isActive={active}
-            disabled={send.isPending || disable.isPending}
+            disabled={send.isPending || disable.isPending || enable.isPending}
             label={active ? "Apagar avisos por WhatsApp" : "Activar avisos por WhatsApp"}
-            onToggle={() => (active ? disable.mutate() : send.mutate())}
+            onToggle={() => (active ? disable.mutate() : resumable ? enable.mutate() : send.mutate())}
           />
         )}
       </div>

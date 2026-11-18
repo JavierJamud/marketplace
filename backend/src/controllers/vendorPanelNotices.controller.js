@@ -2,7 +2,7 @@ import DOMPurify from "isomorphic-dompurify";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
-import { samePhone } from "../whatsapp/phone.js";
+import { vendorNoticePhone } from "../whatsapp/outbox.js";
 
 // Avisos del admin dentro del panel de las tiendas: un pop-up con HTML que sale al entrar, entre dos fechas y como mucho
 // N veces por tienda. Lo ve el dueño de la tienda (no el equipo). Si el aviso va solo a las tiendas sin WhatsApp activo,
@@ -98,11 +98,12 @@ async function ownStore(req) {
   if (req.user.role !== "VENDOR") return null;
   return prisma.vendor.findFirst({
     where: { userId: req.user.id, deletedAt: null },
-    select: { id: true, whatsapp: true, whatsappVerifiedPhone: true },
+    select: { id: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappNoticesOff: true },
   });
 }
 
-const whatsappActive = (vendor) => Boolean(vendor.whatsappVerifiedPhone && samePhone(vendor.whatsappVerifiedPhone, vendor.whatsapp));
+// Le llegan los avisos por WhatsApp: confirmó el número que tiene ahora (o el admin se los activó) y no los apagó.
+const whatsappActive = (vendor) => Boolean(vendorNoticePhone(vendor));
 
 async function eligibleNotices(vendor) {
   const now = new Date();

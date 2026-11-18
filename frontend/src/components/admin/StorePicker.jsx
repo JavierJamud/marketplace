@@ -7,7 +7,7 @@ import { SearchBox } from "../ui/SearchBox.jsx";
 // Elegir tiendas concretas (avisos del panel, mensaje masivo por WhatsApp). Busca en el mismo listado de Admin → WhatsApp →
 // Tiendas. `filter` "on" muestra solo las que tienen los avisos de WhatsApp activos. `value`: [{ id, companyName }].
 // Lo que conviene saber al elegir: estas tiendas no reciben mensajes por WhatsApp aunque se elijan.
-const STATE_NOTE = { OPTED_OUT: "respondió BAJA", CHANGED: "cambió de número sin confirmarlo", OFF: "sin avisos por WhatsApp" };
+const STATE_NOTE = { OPTED_OUT: "respondió BAJA", CHANGED: "cambió de número sin confirmarlo", OFF: "sin avisos por WhatsApp", PAUSED: "apagó los avisos por WhatsApp" };
 
 export function StorePicker({ value, onChange, filter = "all", label = "Tiendas elegidas" }) {
   const [q, setQ] = useState("");

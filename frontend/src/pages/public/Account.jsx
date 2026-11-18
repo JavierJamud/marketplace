@@ -589,8 +589,8 @@ export default function Account({ mode = "customer" }) {
   const [storeForm, setStoreForm] = useState(emptyStoreForm);
   // Plan que se ofrece en la comparación de bienvenida al crear la tienda (null = sin comparación). Ver afterSignupStep.
   const [planModalOffer, setPlanModalOffer] = useState(null);
-  // "Este número tiene WhatsApp": solo se ofrece si la plataforma puede enviar códigos ahora. Sin marcarlo, el número no
-  // recibe avisos por WhatsApp hasta que la persona lo confirme desde su perfil.
+  // "Quiero recibir avisos por WhatsApp": solo se ofrece si la plataforma puede enviar códigos ahora. Sin marcarlo (o sin
+  // confirmar el código), el número no recibe avisos por WhatsApp hasta que la persona los active desde su perfil.
   const { data: whatsappAvailability } = useQuery({
     queryKey: ["whatsapp-availability"],
     queryFn: async () => (await api.get("/whatsapp/availability")).data,
@@ -985,7 +985,7 @@ export default function Account({ mode = "customer" }) {
     // La cuenta ya tiene tienda: se vuelve a leer para que el panel no la mande de nuevo a crearla (needsStore).
     await refetch();
     clearPartnerRef();
-    // Marcó que su número tiene WhatsApp: antes del plan, confirma ese número con un código.
+    // Eligió recibir avisos por WhatsApp: antes del plan, confirma ese número con un código.
     if (wantsWhatsapp) {
       setView("register-whatsapp");
       return;
@@ -1636,8 +1636,8 @@ export default function Account({ mode = "customer" }) {
                     </p>
                     {whatsappAvailable && (
                       <div className="mt-2 flex items-center justify-between gap-3">
-                        <span className="text-label-md text-on-surface">Este número tiene WhatsApp</span>
-                        <ToggleSwitch isActive={wantsWhatsapp} label="Este número tiene WhatsApp" onToggle={() => setWantsWhatsapp((v) => !v)} />
+                        <span className="text-label-md text-on-surface">Quiero recibir avisos por WhatsApp en este número</span>
+                        <ToggleSwitch isActive={wantsWhatsapp} label="Quiero recibir avisos por WhatsApp en este número" onToggle={() => setWantsWhatsapp((v) => !v)} />
                       </div>
                     )}
                   </div>

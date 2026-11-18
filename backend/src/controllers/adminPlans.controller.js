@@ -927,7 +927,7 @@ async function noticeMovedVendor(vendorId, fromPlan, toPlan, cardStopped) {
   await runWithContext({ notifyVendor: false }, () =>
     prisma.vendorNotification.create({ data: { vendorId, type: "ADMIN_NOTICE", title, body: body.slice(0, 500) } })
   ).catch(() => {});
-  if (pushChosen) void notifyVendor(vendorId, { category: "account", title, body, url: "/vendedor/verificacion", tag: `plan-archived-${vendorId}` }).catch(() => {});
+  if (pushChosen) void notifyVendor(vendorId, { category: "account", whatsappKind: "VENDOR:subscription", title, body, url: "/vendedor/verificacion", tag: `plan-archived-${vendorId}` }).catch(() => {});
 }
 
 // POST /admin/plans/:key/archive  { moveTo }

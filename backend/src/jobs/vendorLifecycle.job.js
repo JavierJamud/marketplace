@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { prisma } from "../lib/prisma.js";
 import { sendVendorInactivityReminderEmail, sendVendorWinbackEmail } from "../lib/email.js";
+import { enqueueVendorInactivity } from "../whatsapp/outbox.js";
 import { notifyVendorSuspended } from "../services/vendorSuspensionNotify.service.js";
 import { unsubscribeUrl, canSendMarketingEmail, markMarketingEmailSent } from "../lib/marketingEmail.js";
 import { filterVisibleStoreOffers, publicStoreOfferWhere } from "../lib/storeOfferVisibility.js";
@@ -23,64 +24,93 @@ const SUSPENSION_DAYS = 90;
 const WINBACK_MIN_ORDER_AGE_DAYS = 30;
 const WINBACK_OFFER_LOOKBACK_HOURS = 24;
 
-// "Último acceso real" de un vendedor — el login de SU cuenta (User), no
-// nada de la tienda en sí. Sin login todavía (nunca entró desde que se
-// registró), se cuenta desde que se creó la tienda — nunca se asume
-// inactividad de una tienda más vieja que este bloque.
-function lastAccessAt(vendor) {
-  return vendor.user.lastLoginAt ?? vendor.createdAt;
+// Último acceso a la tienda: lo más reciente entre el inicio de sesión del dueño, el de cualquier persona activa de su
+// personal y el último día en que alguno de ellos usó el panel (VendorSectionUsage se anota al abrir sus secciones, aunque la
+// sesión venga abierta de antes: quien trabaja todos los días sin volver a iniciar sesión también cuenta como activo). Sin
+// nada de eso, se cuenta desde que se creó la tienda. Devuelve un Map vendorId -> fecha.
+export async function lastStoreAccess(vendors) {
+  const ids = vendors.map((v) => v.id);
+  const access = new Map(vendors.map((v) => [v.id, v.user?.lastLoginAt ?? null]));
+  const later = (id, date) => {
+    if (!date) return;
+    const cur = access.get(id);
+    if (!cur || date > cur) access.set(id, date);
+  };
+  if (ids.length) {
+    const [staff, usage] = await Promise.all([
+      prisma.vendorStaff.findMany({ where: { vendorId: { in: ids }, isActive: true }, select: { vendorId: true, user: { select: { lastLoginAt: true } } } }),
+      prisma.vendorSectionUsage.groupBy({ by: ["vendorId"], where: { vendorId: { in: ids } }, _max: { day: true } }),
+    ]);
+    for (const s of staff) later(s.vendorId, s.user?.lastLoginAt ?? null);
+    // El día de uso no dice la hora: se toma el final de ese día (sin pasar de ahora).
+    for (const u of usage) if (u._max.day) later(u.vendorId, new Date(Math.min(Date.now(), u._max.day.getTime() + DAY_MS - 1)));
+  }
+  for (const v of vendors) if (!access.get(v.id)) access.set(v.id, v.createdAt);
+  return access;
 }
 
 function daysSince(date) {
   return Math.floor((Date.now() - date.getTime()) / DAY_MS);
 }
 
-// --- 3.1: recordatorio de 7 días sin acceder --------------------------------
-async function sendInactivityReminders() {
-  const sevenDaysAgo = new Date(Date.now() - INACTIVITY_REMINDER_DAYS * DAY_MS);
-
+// Tiendas activas sin ningún acceso (dueño, personal ni uso del panel) en los últimos `days` días, con esos días. El filtro de
+// la base usa solo el inicio de sesión del dueño (si el dueño entró hace poco, la tienda está activa y no hace falta mirar más);
+// el resto se mira aquí con lastStoreAccess.
+export async function inactiveVendors(days) {
+  const since = new Date(Date.now() - days * DAY_MS);
   const candidates = await prisma.vendor.findMany({
     where: {
       status: "ACTIVE",
       isBlocked: false,
       deletedAt: null,
-      OR: [{ user: { lastLoginAt: { lte: sevenDaysAgo } } }, { user: { lastLoginAt: null }, createdAt: { lte: sevenDaysAgo } }],
+      OR: [{ user: { lastLoginAt: { lte: since } } }, { user: { lastLoginAt: null }, createdAt: { lte: since } }],
     },
     include: { user: true },
   });
+  const access = await lastStoreAccess(candidates);
+  return candidates
+    .filter((v) => access.get(v.id) <= since)
+    .map((v) => ({ vendor: v, daysInactive: daysSince(access.get(v.id)) }));
+}
+
+// --- 3.1: recordatorio de 7 días sin acceder --------------------------------
+// Sale por dos canales a la vez: el correo de la cuenta y el WhatsApp que la tienda confirmó. La marca
+// lastInactivityEmailAt vale para los dos: uno de cada cosa cada 7 días, nunca más. El WhatsApp solo entra a la cola
+// (whatsapp/outbox.js decide si sale: número confirmado, sin apagar, sin BAJA, tipo encendido) y nunca frena el correo.
+// Exportada para probarla sola, sin correr las pausas de 90 días de este mismo job.
+export async function sendInactivityReminders() {
+  const candidates = await inactiveVendors(INACTIVITY_REMINDER_DAYS);
 
   let sent = 0;
-  for (const vendor of candidates) {
+  let whatsapp = 0;
+  for (const { vendor, daysInactive } of candidates) {
     // Ya se le mandó uno hace menos de 7 días — se re-envía cada 7 días de
     // inactividad continua (día 7, 14, 21...), nunca todos los días.
     if (vendor.lastInactivityEmailAt && Date.now() - vendor.lastInactivityEmailAt.getTime() < INACTIVITY_REMINDER_DAYS * DAY_MS) {
       continue;
     }
-    const daysInactive = daysSince(lastAccessAt(vendor));
     await sendVendorInactivityReminderEmail(vendor, daysInactive);
+    try {
+      // Con 90 días o más la pausa le toca en esta misma corrida (paso 3.2): un saludo que dice "si pasan 90 días
+      // se pausa" llegaría el día en que ya se pausó. Ese día solo sale el correo, como antes.
+      if (daysInactive < SUSPENSION_DAYS && (await enqueueVendorInactivity(vendor, { daysInactive, pauseAfterDays: SUSPENSION_DAYS }))) whatsapp++;
+    } catch (err) {
+      console.error(`[vendorLifecycleJob] WhatsApp de inactividad (${vendor.id}):`, err);
+    }
     await prisma.vendor.update({ where: { id: vendor.id }, data: { lastInactivityEmailAt: new Date() } });
     sent++;
   }
-  return sent;
+  return { sent, whatsapp };
 }
 
 // --- 3.2: suspensión automática a los 90 días -------------------------------
-async function suspendInactiveVendors() {
-  const ninetyDaysAgo = new Date(Date.now() - SUSPENSION_DAYS * DAY_MS);
-
-  const candidates = await prisma.vendor.findMany({
-    where: {
-      status: "ACTIVE",
-      isBlocked: false,
-      deletedAt: null,
-      OR: [{ user: { lastLoginAt: { lte: ninetyDaysAgo } } }, { user: { lastLoginAt: null }, createdAt: { lte: ninetyDaysAgo } }],
-    },
-    include: { user: true },
-  });
+// Exportada para probarla con `onlyIds` (solo esas tiendas), sin tocar las demás.
+export async function suspendInactiveVendors({ onlyIds = null } = {}) {
+  const candidates = (await inactiveVendors(SUSPENSION_DAYS)).filter(({ vendor }) => !onlyIds || onlyIds.includes(vendor.id));
 
   const reason = `${SUSPENSION_DAYS} días sin acceder al panel de vendedor`;
   let suspended = 0;
-  for (const vendor of candidates) {
+  for (const { vendor } of candidates) {
     await prisma.$transaction([
       prisma.vendor.update({
         where: { id: vendor.id },
@@ -176,11 +206,11 @@ export async function sendWinbackEmails() {
 // Exportado por separado (no solo el scheduler) para poder correrlo a mano
 // en un smoke test sin esperar al horario del cron ni pelear con su timing.
 export async function runVendorLifecycleJob() {
-  const reminders = await sendInactivityReminders();
+  const { sent: reminders, whatsapp: remindersWhatsapp } = await sendInactivityReminders();
   const suspended = await suspendInactiveVendors();
   const winbacks = await sendWinbackEmails();
-  console.log(`[vendorLifecycleJob] recordatorios=${reminders} suspendidas=${suspended} winback=${winbacks}`);
-  return { reminders, suspended, winbacks };
+  console.log(`[vendorLifecycleJob] recordatorios=${reminders} (por WhatsApp=${remindersWhatsapp}) suspendidas=${suspended} winback=${winbacks}`);
+  return { reminders, remindersWhatsapp, suspended, winbacks };
 }
 
 // Una vez al día, 8:00am hora Cuba — arrancado desde server.js.

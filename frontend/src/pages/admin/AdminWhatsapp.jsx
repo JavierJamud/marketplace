@@ -233,7 +233,7 @@ function Numbers({ data }) {
     ["En cola", data.counts.pending],
     ["Fallidos en 24 horas", data.counts.failedDay],
     ["Clientes con WhatsApp confirmado", data.confirmed.users],
-    ["Tiendas con WhatsApp confirmado", data.confirmed.vendors],
+    ["Tiendas que reciben avisos", data.confirmed.vendors],
     ["Números que respondieron BAJA", data.confirmed.optOuts],
   ];
   return (
@@ -334,18 +334,20 @@ function SettingsCard({ data }) {
 }
 
 const VENDOR_STATE = {
-  ON: { label: "Activos", cls: "bg-verified/15 text-verified-dark" },
+  ON: { label: "Recibe avisos", cls: "bg-verified/15 text-verified-dark" },
   OFF: { label: "Sin activar", cls: "bg-surface-container text-on-surface-variant" },
+  PAUSED: { label: "Apagados", cls: "bg-surface-container text-on-surface-variant" },
   CHANGED: { label: "Cambió de número", cls: "bg-secondary/15 text-on-surface" },
   OPTED_OUT: { label: "Respondió BAJA", cls: "bg-error/10 text-error" },
 };
 const VENDOR_FILTERS = [
   { id: "all", label: "Todas" },
-  { id: "on", label: "Con WhatsApp" },
-  { id: "off", label: "Sin activar" },
+  { id: "on", label: "Reciben avisos" },
+  { id: "off", label: "Sin avisos" },
 ];
 
 // Qué tiendas reciben avisos por WhatsApp, y activarlos o apagarlos a mano (por ejemplo, si la tienda lo pide por teléfono).
+// Las reciben las que eligieron recibirlos y confirmaron su número, y las que activa el admin.
 function VendorsCard() {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState("all");
@@ -381,7 +383,7 @@ function VendorsCard() {
       <h2 className={H2}>Tiendas</h2>
       <p className="mb-3 text-[12.5px] text-on-surface-variant">
         {data ? `${data.totals.on} de ${data.totals.all} tiendas reciben avisos por WhatsApp. ` : ""}
-        Si activas una a mano, le llega un mensaje de bienvenida que le explica cómo apagarlos.
+        Llegan a las tiendas que eligieron recibirlos y confirmaron su número. Si activas una a mano, le llega un mensaje de bienvenida que le explica cómo apagarlos.
       </p>
       <SearchBox value={q} onChange={setQ} label="Buscar tienda" placeholder="Nombre o WhatsApp de la tienda" className="mb-3" />
       <ChipRow className="mb-4">
@@ -410,7 +412,7 @@ function VendorsCard() {
                     <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-on-surface-variant">
                       <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${state.cls}`}>{state.label}</span>
                       <span>{v.whatsapp}</span>
-                      {v.state === "ON" && v.verifiedAt && <span>desde el {dateTime(v.verifiedAt)}</span>}
+                      {v.verifiedAt && <span>confirmado el {dateTime(v.verifiedAt)}</span>}
                       {v.noticesSent > 0 && <span>{v.noticesSent} {v.noticesSent === 1 ? "aviso enviado" : "avisos enviados"}</span>}
                     </p>
                   </div>
@@ -437,8 +439,8 @@ function VendorsCard() {
         title={confirm?.action === "activate" ? `¿Activar los avisos de ${confirm?.vendor.companyName}?` : `¿Apagar los avisos de ${confirm?.vendor.companyName}?`}
         message={
           confirm?.action === "activate"
-            ? `Los pedidos nuevos, el stock bajo, los mensajes y el resumen semanal le llegarán al ${confirm?.vendor.whatsapp} sin que confirme un código. Hazlo solo si la tienda te lo pidió.`
-            : "Deja de recibir avisos por WhatsApp. Puede volver a activarlos desde su perfil con un código."
+            ? `Los avisos le llegarán al ${confirm?.vendor.whatsapp} sin que confirme un código, con un mensaje de bienvenida que le explica cómo apagarlos. Hazlo solo si la tienda te lo pidió.`
+            : "Deja de recibir avisos por WhatsApp. Puede volver a encenderlos desde su perfil."
         }
         confirmLabel={confirm?.action === "activate" ? "Activar" : "Apagar"}
         danger={confirm?.action === "deactivate"}
@@ -533,7 +535,7 @@ function BroadcastCard() {
     <section id="mensaje" className={`${CARD} scroll-mt-24`} aria-labelledby="broadcast-title">
       <h2 id="broadcast-title" className={H2}>Mensaje a tiendas</h2>
       <p className="mb-4 text-[12.5px] text-on-surface-variant">
-        Llega solo a las tiendas que confirmaron su WhatsApp, empieza con el nombre de cada una y sale despacio, de 8:00 a 21:00 de Cuba,
+        Llega solo a las tiendas con avisos por WhatsApp activos, empieza con el nombre de cada una y sale despacio, de 8:00 a 21:00 de Cuba,
         después de los avisos de pedidos. Uno cada 24 horas como mucho, para que WhatsApp no bloquee el número.
       </p>
       <div className="flex flex-col gap-4">
@@ -744,8 +746,8 @@ export default function AdminWhatsapp() {
         <h1 className="font-display text-[22px] font-extrabold leading-tight tracking-tight text-on-surface sm:text-[26px]">WhatsApp</h1>
       </div>
       <p className="mb-6 text-body-md text-on-surface-variant">
-        El número de la plataforma envía los códigos para confirmar números y los avisos a tiendas, clientes y admins que confirmaron el suyo.
-        Tu número para recibir avisos se pone en Mi perfil.
+        El número de la plataforma envía los códigos para confirmar números y los avisos a las tiendas, clientes y admins que eligieron
+        recibirlos y confirmaron su número. Las tiendas también las puedes activar tú. Tu número para recibir avisos se pone en Mi perfil.
       </p>
       {isLoading ? (
         <ListSkeleton rows={3} avatar={false} label="Cargando WhatsApp" />

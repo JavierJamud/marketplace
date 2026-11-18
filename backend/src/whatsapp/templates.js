@@ -72,6 +72,7 @@ const VENDOR_ICON = {
   NEW_MESSAGE: "💬",
   LOW_STOCK: "📦",
   VENDOR_STAFF_OUT_OF_STOCK: "📦",
+  VENDOR_SUSPENDED: "⏸️",
 };
 const VENDOR_CATEGORY_ICON = { orders: "🛒", customers: "🙌", messages: "💬", stock: "📦", reviews: "⭐", account: "🔔" };
 
@@ -265,6 +266,83 @@ export function weeklySummaryText({ vendor, stats, pending, insight }, ref) {
   if (advice) lines.push("", "*Consejo de la semana*", advice);
   lines.push("", `Abre tu panel: ${link("/vendedor")}`);
   return withFooter(lines, ref);
+}
+
+// Recordatorio a la tienda que lleva una semana o más sin entrar a su panel (jobs/vendorLifecycle.job.js). Es un saludo,
+// no un reclamo. La pausa automática solo se menciona en el último mes antes de que ocurra: dicha desde el día 7 asusta
+// sin motivo, y callada al final sería una sorpresa.
+const PAUSE_WARNING_DAYS = 30;
+export function vendorInactivityText({ companyName, daysInactive, pauseAfterDays }, ref) {
+  const nearPause = pauseAfterDays && daysInactive >= pauseAfterDays - PAUSE_WARNING_DAYS;
+  return withFooter(tidy([
+    heading("👋", "Te extrañamos en Baznova"),
+    `Hola, ${clean(companyName, 60)}. Hace ${count(daysInactive)} días que no entras a tu panel.`,
+    "Tus productos y pedidos siguen como los dejaste. Pasa cuando puedas a ver si tienes pedidos o mensajes nuevos.",
+    nearPause ? `Si pasan ${count(pauseAfterDays)} días sin entrar, tu tienda se pausa sola. No se borra nada.` : null,
+    "",
+    `Abre tu panel: ${link("/vendedor")}`,
+  ]), ref);
+}
+
+// ── Motivación entre semana ──────────────────────────────────────────────────────────────────────────
+
+// Martes: lo que la tienda tiene delante esta semana (lo más urgente primero). Jueves: una idea para vender más, distinta
+// según cómo está la tienda y que va rotando por semana. Todo sale de sus propios números: nunca dos tiendas reciben el
+// mismo texto, y una tienda no recibe el mismo texto dos semanas seguidas.
+function tuesdayLines(d, name) {
+  if (!d.products) {
+    return [heading("📸", "Tu primer producto te espera"), `Hola, ${name}. Tu tienda ya está en Baznova, pero todavía no tiene productos.`,
+      "Sube el primero hoy: con una foto, el nombre y el precio ya te pueden encontrar.", "", `Subir un producto: ${link("/vendedor/productos")}`];
+  }
+  if (d.pending) {
+    return [heading("⏰", "Tienes pedidos esperando"), `Hola, ${name}. Tienes ${plural(d.pending, "pedido", "pedidos")} sin confirmar.`,
+      "Responder rápido es lo que hace que un cliente vuelva a comprarte.", "", `Verlos aquí: ${link("/vendedor/pedidos")}`];
+  }
+  if (d.orders) {
+    return [heading("🎉", "Buena semana"), `Hola, ${name}. En los últimos 7 días recibiste ${plural(d.orders, "pedido", "pedidos")}.`,
+      "Sigue así: revisa que tus productos tengan stock y el precio al día para no perder ninguno.", "", `Abre tu panel: ${link("/vendedor")}`];
+  }
+  if (d.views) {
+    return [heading("👀", "Te están mirando"), `Hola, ${name}. En los últimos 7 días tu tienda y tus productos se vieron ${plural(d.views, "vez", "veces")}.`,
+      "Una buena foto y una descripción clara ayudan a que esas visitas terminen en pedidos.", "", `Revisa tus productos: ${link("/vendedor/productos")}`];
+  }
+  return [heading("💪", "Esta semana es tuya"), `Hola, ${name}. Tienes ${plural(d.products, "producto publicado", "productos publicados")} en Baznova.`,
+    "Comparte tu tienda en tus estados y grupos de WhatsApp para que más gente la conozca:", "", link(`/tienda/${d.slug}`)];
+}
+
+function thursdayLines(d, name) {
+  if (!d.products) {
+    return [heading("🛍️", "¿Qué vas a vender esta semana?"), `Hola, ${name}. Tu tienda sigue sin productos.`,
+      "Empieza por lo que más vendes. Un solo producto bien presentado basta para abrir.", "", `Subir un producto: ${link("/vendedor/productos")}`];
+  }
+  if (d.noPhoto) {
+    return [heading("📷", "Productos sin foto"), `Hola, ${name}. Tienes ${plural(d.noPhoto, "producto", "productos")} sin foto.`,
+      "Con foto, un producto se entiende de un vistazo y recibe más pedidos.", "", `Ponle foto aquí: ${link("/vendedor/productos")}`];
+  }
+  if (d.unanswered) {
+    return [heading("⭐", "Reseñas sin responder"), `Hola, ${name}. Tienes ${plural(d.unanswered, "reseña", "reseñas")} sin responder.`,
+      "Responder, sea buena o mala, muestra que detrás de la tienda hay alguien atento.", "", `Responder: ${link("/vendedor/resenas")}`];
+  }
+  if (d.products < 5) {
+    return [heading("➕", "Suma otro producto"), `Hola, ${name}. Tienes ${plural(d.products, "producto", "productos")} en tu tienda.`,
+      "Mientras más productos tengas, más formas tiene un cliente de encontrarte.", "", `Añadir uno: ${link("/vendedor/productos")}`];
+  }
+  const ideas = [
+    [heading("📣", "Comparte tu tienda"), `Hola, ${name}. ¿Ya pusiste tu tienda en tu estado de WhatsApp esta semana?`,
+      "Tus contactos son tus primeros clientes. Este es tu enlace:", "", link(`/tienda/${d.slug}`)],
+    [heading("🔄", "Precios y stock al día"), `Hola, ${name}. Tienes ${plural(d.products, "producto", "productos")} publicados.`,
+      "Dedica cinco minutos a revisar precios y existencias: un pedido de algo que ya no tienes es un cliente que no vuelve.", "",
+      `Revisarlos: ${link("/vendedor/productos")}`],
+    [heading("💬", "Un cliente contento vende por ti"), `Hola, ${name}. Cuando entregues un pedido, pídele al cliente que te deje una reseña.`,
+      "Las reseñas son lo primero que mira quien no te conoce.", "", `Abre tu panel: ${link("/vendedor")}`],
+  ];
+  return ideas[Math.abs(d.week ?? 0) % ideas.length];
+}
+
+// `d`: { companyName, slug, products, noPhoto, views, orders, pending, unanswered, slot: "TUE" | "THU", week }
+export function motivationText(d, ref) {
+  const name = clean(d.companyName, 60);
+  return withFooter(tidy(d.slot === "THU" ? thursdayLines(d, name) : tuesdayLines(d, name)), ref);
 }
 
 // ── Mensaje masivo del admin a las tiendas ────────────────────────────────────────────────────────────────

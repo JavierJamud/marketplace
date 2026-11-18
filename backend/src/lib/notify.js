@@ -75,7 +75,7 @@ export async function notifyAdmins({ whatsapp = true, ...payload }) {
 }
 
 export async function notifyVendor(vendorId, payload) {
-  // WhatsApp: un mensaje al número confirmado de la tienda, tenga o no el panel abierto.
+  // WhatsApp: un mensaje al WhatsApp que la tienda confirmó (o que el admin le activó), tenga o no el panel abierto.
   void enqueueVendorNotice(vendorId, payload).catch((err) => console.error("[whatsapp] aviso a tienda:", err.message));
   await notifyUsers(await vendorUserIds(vendorId), payload);
 }
@@ -173,7 +173,7 @@ async function onCreated({ model, args, result }) {
       const followUp = ORDER_FOLLOW_UP_TAG[result.type];
       const tag = followUp ? `${followUp}-${result.refCode}` : planBilling ? `plan-billing-${result.vendorId}` : `vn-${result.refCode ?? result.id}`;
       const link = followUp && result.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(result.refCode)}` : url;
-      return notifyVendor(result.vendorId, { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type });
+      return notifyVendor(result.vendorId, { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type, ...(planBilling ? { whatsappKind: "VENDOR:subscription" } : {}) });
     }
     case "Vendor": {
       // Por WhatsApp sale aparte, con los datos de la tienda (notifyAdminsNewVendor).

@@ -85,7 +85,7 @@ async function notice(vendor, config, stage) {
   // aquí llegaba dos veces. Solo falta cuando la acción del admin que arrancó el cobro dijo "no avisar a la tienda"
   // (X-Notify-Vendor), y este aviso de cobro es obligatorio: entonces se manda aquí.
   if (requestContext()?.notifyVendor === false) {
-    void notifyVendor(vendor.id, { category: "account", title, body, url: "/vendedor/verificacion", tag: `plan-billing-${vendor.id}` }).catch(() => {});
+    void notifyVendor(vendor.id, { category: "account", whatsappKind: "VENDOR:subscription", title, body, url: "/vendedor/verificacion", tag: `plan-billing-${vendor.id}` }).catch(() => {});
   }
   if (vendor.user?.email) await sendPlanBillingEmail(vendor, { title, message: body, stage }).catch(() => {});
 }

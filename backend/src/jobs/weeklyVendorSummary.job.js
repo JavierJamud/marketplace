@@ -6,8 +6,8 @@ import { logActivity } from "../lib/activityLog.js";
 import { enqueueVendorWeekly } from "../whatsapp/outbox.js";
 
 // Resumen semanal de cada tienda (pedido del dueño, 2026-10-29): todos los viernes a las 00:00, hora de Cuba, cada tienda
-// registrada recibe en su correo el resumen de su semana hecho con IA (controllers/usage.controller.js) y, si tiene los avisos
-// por WhatsApp activos, el mismo resumen ordenado en una plantilla fija (whatsapp/templates.js). Uno por tienda,
+// registrada recibe en su correo el resumen de su semana hecho con IA (controllers/usage.controller.js) y, si eligió recibir
+// avisos por WhatsApp y confirmó el número, el mismo resumen ordenado en una plantilla fija (whatsapp/templates.js). Uno por tienda,
 // nunca una campaña. Se manda de a una, con una pausa entre cada una para no saturar a los proveedores de IA ni al correo.
 //
 // El último resumen enviado se guarda en UsageInsight con la clave "weekly:<tienda>": así un reinicio del servidor el mismo
@@ -25,7 +25,7 @@ export async function sendWeeklySummaryToVendor(vendorId, { force = false, byAdm
   }
   // Si la IA falla, el WhatsApp sale igual con los números; el correo sí necesita el texto de la IA.
   const summary = await buildVendorWeeklySummary(vendorId, { allowNoInsight: true });
-  // Por WhatsApp solo si la tienda tiene los avisos activos (número confirmado); si no, no hace nada.
+  // Por WhatsApp solo si la tienda tiene los avisos activos (número confirmado, sin apagar ni BAJA); si no, no hace nada.
   const whatsapp = Boolean(await enqueueVendorWeekly(vendorId, summary));
   let emailed = false;
   let emailError = null;

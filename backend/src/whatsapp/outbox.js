@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { digitsOf, normalizePhone, samePhone } from "./phone.js";
 import {
-  adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, vendorNoticeText, weeklySummaryText,
+  adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, motivationText, vendorInactivityText,
+  vendorNoticeText, weeklySummaryText,
 } from "./templates.js";
 
 // Cola de mensajes de WhatsApp. La API solo deja filas aquí; el proceso de WhatsApp (worker.js) las envía.
@@ -29,13 +30,18 @@ const WORKER_ALIVE_MS = 60_000;
 // Tipos de mensaje que el admin puede encender o apagar (Admin → WhatsApp).
 export const WHATSAPP_KINDS = [
   { key: "verify", label: "Códigos de confirmación", hint: "El código que confirma que un número tiene WhatsApp." },
-  { key: "VENDOR:orders", label: "Tiendas: pedidos", hint: "Pedido nuevo, atrasado, cambiado o cancelado por el cliente." },
+  { key: "VENDOR:orders", label: "Tiendas: pedidos nuevos", hint: "Pedido nuevo, pedido cambiado o cancelado por el cliente y problemas con un pedido." },
+  { key: "VENDOR:orders_pending", label: "Tiendas: pedidos pendientes", hint: "Pedidos que siguen sin confirmar o van atrasados: recordatorio, aviso antes de cerrarse solo y pedido cerrado." },
   { key: "VENDOR:stock", label: "Tiendas: stock bajo", hint: "Productos que se están agotando." },
   { key: "VENDOR:customers", label: "Tiendas: clientes nuevos", hint: "Cuando alguien le compra por primera vez." },
   { key: "VENDOR:messages", label: "Tiendas: mensajes", hint: "Mensajes nuevos en el chat del panel." },
   { key: "VENDOR:reviews", label: "Tiendas: reseñas", hint: "Reseñas nuevas de sus productos y de la tienda." },
-  { key: "VENDOR:account", label: "Tiendas: avisos de la plataforma", hint: "Verificación, suscripción y respuestas del equipo." },
+  { key: "VENDOR:verification", label: "Tiendas: verificación", hint: "Documentos aprobados o rechazados, tienda verificada, insignia y cambios de datos." },
+  { key: "VENDOR:subscription", label: "Tiendas: suscripción y pagos", hint: "Prueba gratis, plan, cobros, pagos recibidos o fallidos y renovación." },
+  { key: "VENDOR:account", label: "Tiendas: alertas de la cuenta", hint: "Tienda pausada o suspendida, reportes, avisos del equipo y otros avisos de la plataforma." },
   { key: "VENDOR:weekly", label: "Tiendas: resumen semanal", hint: "Los números de su semana, lo pendiente y el consejo, el mismo día que el correo." },
+  { key: "VENDOR:inactivity", label: "Tiendas: días sin entrar al panel", hint: "Un saludo cuando la tienda lleva 7 días sin entrar a su panel. Se repite cada 7 días, junto con el correo." },
+  { key: "VENDOR:motivation", label: "Tiendas: motivación entre semana", hint: "Martes y jueves a las 10:00 de Cuba, un mensaje para cada tienda hecho con sus propios números. Sale despacio y solo de día." },
   { key: "CLIENT:order_status", label: "Clientes: sus pedidos", hint: "Pedido recibido, confirmado, listo, entregado, cancelado y puntos." },
   { key: "ADMIN:vendors", label: "Admin: tiendas y verificaciones", hint: "Tiendas nuevas, verificaciones, pagos y suscripciones por revisar." },
   { key: "ADMIN:approvals", label: "Admin: solicitudes y reportes", hint: "Reseñas por aprobar, reportes, sugerencias, socios y casos de soporte." },
@@ -45,6 +51,8 @@ export const WHATSAPP_KINDS = [
   { key: "BROADCAST:vendors", label: "Mensajes masivos a tiendas", hint: "Lo que envías desde \"Mensaje a tiendas\". Sale despacio y solo de día." },
 ];
 const KIND_KEYS = new Set(WHATSAPP_KINDS.map((k) => k.key));
+// Tipos que salieron de uno más grande: si el admin había apagado el de antes y todavía no tocó el nuevo, siguen apagados.
+const PARENT_KIND = { "VENDOR:orders_pending": "VENDOR:orders", "VENDOR:verification": "VENDOR:account", "VENDOR:subscription": "VENDOR:account" };
 
 export async function getSession() {
   const row = await prisma.whatsappSession.findUnique({ where: { id: SESSION_ID } });
@@ -62,7 +70,9 @@ export function forgetSessionCache() {
 }
 
 export function kindEnabled(session, kind) {
-  return session?.enabledKinds?.[kind] !== false;
+  const own = session?.enabledKinds?.[kind];
+  if (own !== undefined) return own !== false;
+  return session?.enabledKinds?.[PARENT_KIND[kind]] !== false;
 }
 
 export function workerAlive(session) {
@@ -94,6 +104,8 @@ async function enqueueNotice({ phone: raw, kind, audience, userId, vendorId, ref
   if (!phone || !KIND_KEYS.has(kind)) return null;
   const session = await cachedSession();
   if (session.desired !== "ON" || session.paused || !kindEnabled(session, kind)) return null;
+  // El número que envía no se escribe a sí mismo: el mensaje caería en su propio chat y nadie lo vería.
+  if (session.phone && samePhone(phone, session.phone)) return null;
   if (await isOptedOut(phone)) return null;
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
   const [hour, day, sameKind] = await Promise.all([
@@ -114,15 +126,42 @@ async function enqueueNotice({ phone: raw, kind, audience, userId, vendorId, ref
   return key;
 }
 
-// Aviso a la tienda: un solo mensaje al WhatsApp que el dueño confirmó (no uno por cada persona del equipo).
+// A qué número le escribimos a una tienda: solo al WhatsApp que eligió recibir avisos y confirmó (con el código, o porque el
+// admin se los activó), mientras sea el número que tiene ahora y no los haya apagado. Quien respondió BAJA tampoco recibe
+// (lo mira enqueueNotice por número), y el proceso salta los números sin WhatsApp.
+export const VENDOR_NOTICE_SELECT = { id: true, companyName: true, whatsapp: true, whatsappVerifiedPhone: true, whatsappNoticesOff: true };
+export function vendorNoticePhone(vendor) {
+  if (!vendor || vendor.whatsappNoticesOff) return null;
+  if (!vendor.whatsappVerifiedPhone || !samePhone(vendor.whatsappVerifiedPhone, vendor.whatsapp)) return null;
+  return normalizePhone(vendor.whatsapp);
+}
+
+// Cada aviso de la campanita entra a un tipo de WhatsApp según lo que avisa, para que el admin pueda apagarlos por separado.
+const ORDER_PENDING_TYPES = new Set(["ORDER_OVERDUE", "ORDER_REMINDER", "ORDER_CANCEL_WARNING", "ORDER_AUTO_CANCELLED", "ORDER_DELAYED"]);
+const SUBSCRIPTION_TYPE = /^(PLAN_|TRIAL_|SUBSCRIPTION_|VERIFICATION_PAYMENT_|VERIFICATION_STRIPE_)/;
+const VERIFICATION_TYPE = /^(VERIFICATION_|VENDOR_CHANGE_REQUEST_)/;
+export function vendorNoticeKind(payload) {
+  if (payload?.whatsappKind) return payload.whatsappKind;
+  const type = String(payload?.type ?? "");
+  if (payload?.category === "orders") return ORDER_PENDING_TYPES.has(type) ? "VENDOR:orders_pending" : "VENDOR:orders";
+  if (payload?.category === "account") {
+    if (SUBSCRIPTION_TYPE.test(type)) return "VENDOR:subscription";
+    if (VERIFICATION_TYPE.test(type)) return "VENDOR:verification";
+    return "VENDOR:account";
+  }
+  return `VENDOR:${payload?.category}`;
+}
+
+// Aviso a la tienda: un solo mensaje al WhatsApp de la tienda (no uno por cada persona del equipo). Devuelve la llave o null.
 export async function enqueueVendorNotice(vendorId, payload) {
-  if (!vendorId || !payload?.title) return;
-  const kind = `VENDOR:${payload.category}`;
-  if (!KIND_KEYS.has(kind)) return;
-  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { whatsapp: true, whatsappVerifiedPhone: true } });
-  if (!vendor?.whatsappVerifiedPhone || !samePhone(vendor.whatsappVerifiedPhone, vendor.whatsapp)) return;
-  await enqueueNotice({
-    phone: vendor.whatsapp, kind, audience: "VENDOR", vendorId, refCode: payload.detail?.code ?? null,
+  if (!vendorId || !payload?.title) return null;
+  const kind = vendorNoticeKind(payload);
+  if (!KIND_KEYS.has(kind)) return null;
+  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: VENDOR_NOTICE_SELECT });
+  const phone = vendorNoticePhone(vendor);
+  if (!phone) return null;
+  return enqueueNotice({
+    phone, kind, audience: "VENDOR", vendorId, refCode: payload.detail?.code ?? null,
     render: (ref) => vendorNoticeText(payload, ref),
   });
 }
@@ -130,11 +169,35 @@ export async function enqueueVendorNotice(vendorId, payload) {
 // Resumen semanal de la tienda. Todas las tiendas lo reciben el mismo día y la cola respeta los topes por hora y por día:
 // por eso puede esperar hasta un día en la cola en vez de las 6 horas de un aviso normal. Devuelve la llave o null.
 export async function enqueueVendorWeekly(vendorId, summary) {
-  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { whatsapp: true, whatsappVerifiedPhone: true } });
-  if (!vendor?.whatsappVerifiedPhone || !samePhone(vendor.whatsappVerifiedPhone, vendor.whatsapp)) return null;
+  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: VENDOR_NOTICE_SELECT });
+  const phone = vendorNoticePhone(vendor);
+  if (!phone) return null;
   return enqueueNotice({
-    phone: vendor.whatsapp, kind: "VENDOR:weekly", audience: "VENDOR", vendorId,
+    phone, kind: "VENDOR:weekly", audience: "VENDOR", vendorId,
     render: (ref) => weeklySummaryText(summary, ref), ttlMs: 24 * 60 * 60 * 1000,
+  });
+}
+
+// Recordatorio a la tienda que lleva días sin entrar a su panel. Cuándo sale y cada cuánto lo decide
+// jobs/vendorLifecycle.job.js; aquí solo entra a la cola. No es urgente: puede esperar un día. Devuelve la llave o null.
+export async function enqueueVendorInactivity(vendor, { daysInactive, pauseAfterDays }) {
+  const phone = vendorNoticePhone(vendor);
+  if (!phone) return null;
+  return enqueueNotice({
+    phone, kind: "VENDOR:inactivity", audience: "VENDOR", vendorId: vendor.id,
+    render: (ref) => vendorInactivityText({ companyName: vendor.companyName, daysInactive, pauseAfterDays }, ref),
+    ttlMs: 24 * 60 * 60 * 1000,
+  });
+}
+
+// Motivación entre semana (jobs/vendorMotivation.job.js). No es urgente: va con los masivos, que salen despacio y solo de
+// día, y puede esperar hasta dos días en la cola si hay muchas tiendas. Devuelve la llave o null.
+export async function enqueueVendorMotivation(vendor, data) {
+  const phone = vendorNoticePhone(vendor);
+  if (!phone) return null;
+  return enqueueNotice({
+    phone, kind: "VENDOR:motivation", audience: "VENDOR", vendorId: vendor.id,
+    render: (ref) => motivationText(data, ref), ttlMs: 48 * 60 * 60 * 1000, priority: PRIORITY_BULK,
   });
 }
 
