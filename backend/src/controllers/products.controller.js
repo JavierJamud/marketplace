@@ -1,4 +1,5 @@
 import { productSalesHistory } from "../lib/productSales.js";
+import { notifyRestock, nudgeShareProduct } from "../lib/growthNotices.js";
 import { z } from "zod";
 import { VENDOR_SHIPPING_SELECT } from "../lib/shippingSelect.js";
 import { fixedShippingError } from "../lib/shipping.js";
@@ -21,7 +22,7 @@ import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { hashToken } from "../utils/hashToken.js";
 import { getPlanLimit, planAllows, swapProductQuota, placeProductInQuota, getDefaultPlanKey } from "../lib/planConfig.js";
 import { maybeAutoActivateTrial } from "../services/trialEligibility.service.js";
-import { bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
+import { bumpProductStat, bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { CONDITION_IDS } from "../constants/productCondition.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -639,7 +640,10 @@ export async function trackProductView(req, res) {
   // También por día para la tienda (resumen semanal). Los robots no cuentan.
   if (!isBotRequest(req)) {
     const p = await prisma.product.findUnique({ where: { id }, select: { vendorId: true } }).catch(() => null);
-    if (p) void bumpVendorStat(p.vendorId, "productViews");
+    if (p) {
+      void bumpVendorStat(p.vendorId, "productViews");
+      void bumpProductStat(id, p.vendorId, { views: 1 });
+    }
   }
   res.status(204).end();
 }
@@ -727,6 +731,11 @@ export async function trackProductDwell(req, res) {
   const { id } = req.params;
   const { ms } = trackDwellSchema.parse(req.body ?? {});
   await prisma.product.updateMany({ where: { id }, data: { totalDwellMs: { increment: Math.min(ms, MAX_DWELL_MS) } } });
+  // También por día, para decirle a la tienda en qué productos se detuvo más la gente esta semana. Los robots no cuentan.
+  if (!isBotRequest(req)) {
+    const p = await prisma.product.findUnique({ where: { id }, select: { vendorId: true } }).catch(() => null);
+    if (p) void bumpProductStat(id, p.vendorId, { dwellMs: Math.min(ms, MAX_DWELL_MS) });
+  }
   res.status(204).end();
 }
 
@@ -922,6 +931,8 @@ async function createProductWithPhotos(req, res, uploaded) {
   // Mismo paso que al activar con la primera foto: el cupo del plan y la prueba gratis (si este era su primer producto).
   product.overQuota = await placeProductInQuota(vendor.id, product.id);
   await maybeAutoActivateTrial(vendor.id).catch(() => {});
+  // Bloque 160: idea para compartir el producto recién publicado (como mucho una al día, ver lib/growthNotices.js).
+  if (!product.overQuota) void nudgeShareProduct(vendor.id, product).catch((err) => console.error("[growth] compartir producto:", err?.message ?? err));
   res.status(201).json({ product });
 }
 
@@ -986,6 +997,22 @@ export async function updateProduct(req, res) {
   const finalUnlimited = data.unlimitedStock ?? existing.unlimitedStock;
   const finalStock = data.stock ?? existing.stock;
   const isRestocked = wasOutOfStock && (finalUnlimited || finalStock > 0);
+  // Bloque 160: quienes pidieron "Avísame" con cuenta, para avisarles cuando se guarde (antes solo se borraban las solicitudes).
+  const restockCustomerIds = isRestocked
+    ? (await prisma.productRequest.findMany({ where: { productId: id, customerId: { not: null } }, select: { customerId: true } })).map((r) => r.customerId)
+    : [];
+  // Bloque 160: última edición (para recordar actualizar lo que lleva mucho sin tocar) y bajada de precio (para avisar a quien
+  // lo tiene en favoritos, jobs/customerReminders.job.js). Si ya había una bajada sin avisar, se conserva el precio de antes de
+  // esa primera bajada; si el precio vuelve a subir hasta ahí, o cambia la moneda, ya no hay bajada que avisar.
+  data.editedAt = new Date();
+  if (data.price !== undefined || data.currency !== undefined) {
+    const before = Number(existing.price);
+    const after = Number(data.price ?? existing.price);
+    const pendingFrom = existing.priceDroppedAt && !existing.priceDropNotifiedAt && existing.priceDropFrom ? Number(existing.priceDropFrom) : null;
+    if (data.currency && data.currency !== existing.currency) Object.assign(data, { priceDropFrom: null, priceDroppedAt: null });
+    else if (after < before) Object.assign(data, { priceDropFrom: pendingFrom ?? before, priceDroppedAt: new Date(), priceDropNotifiedAt: null });
+    else if (pendingFrom != null && after >= pendingFrom) Object.assign(data, { priceDropFrom: null, priceDroppedAt: null });
+  }
 
   const product = await prisma.$transaction(async (tx) => {
     if (hasTiersInPayload) {
@@ -1018,6 +1045,9 @@ export async function updateProduct(req, res) {
   // Reactivarlo desde el panel es otro camino para publicar: pasa por el cupo del plan igual que la primera foto.
   if (data.isActive === true && !existing.isActive) product.overQuota = await placeProductInQuota(vendor.id, id);
   logActivity({ actorId: req.user.id, actorRole: actorRoleForVendorAction(req), vendorId: vendor.id, action: "product_updated", description: `Editó el producto "${existing.name}"`, meta: { productId: id } });
+  if (restockCustomerIds.length && product.isActive) {
+    void notifyRestock({ product, vendor, customerIds: restockCustomerIds }).catch((err) => console.error("[growth] reposición:", err?.message ?? err));
+  }
   res.json({ product });
 }
 
@@ -1063,6 +1093,7 @@ export async function addProductImages(req, res) {
     where: { id: req.uploadProduct.id },
     data: {
       images: [...req.uploadProduct.images, ...newUrls],
+      editedAt: new Date(),
       // Un producto suspendido por un reporte no se reactiva subiendo fotos de nuevo.
       ...(wasEmpty && !req.uploadProduct.suspendedAt ? { isActive: true, activatedAt: req.uploadProduct.activatedAt ?? new Date() } : {}),
     },
@@ -1095,7 +1126,7 @@ export async function removeProductImage(req, res) {
   if (nextImages.length === 0) throw new AppError("Un producto necesita al menos una foto. Sube otra antes de quitar esta.", 409);
   const product = await prisma.product.update({
     where: { id },
-    data: { images: nextImages, ...(nextImages.length === 0 ? { isActive: false } : {}) },
+    data: { images: nextImages, editedAt: new Date(), ...(nextImages.length === 0 ? { isActive: false } : {}) },
   });
 
   // Se borra también el archivo del disco, con su miniatura; no bloquea la respuesta si falla.
@@ -1158,6 +1189,7 @@ export async function addProductImageLink(req, res) {
     where: { id },
     data: {
       images: [...existing.images, storedUrl],
+      editedAt: new Date(),
       ...(wasEmpty && !existing.suspendedAt ? { isActive: true, activatedAt: existing.activatedAt ?? new Date() } : {}),
     },
   });
@@ -1189,7 +1221,7 @@ export async function reorderProductImages(req, res) {
     images.length === existing.images.length && [...images].sort().join("|") === [...existing.images].sort().join("|");
   if (!sameSet) throw new AppError("El nuevo orden debe contener exactamente las mismas imágenes.", 400);
 
-  const product = await prisma.product.update({ where: { id }, data: { images } });
+  const product = await prisma.product.update({ where: { id }, data: { images, editedAt: new Date() } });
   res.json({ product });
 }
 

@@ -23,6 +23,12 @@ function grid(title, cells) {
   return `${paragraph(`<strong style="color:#1b1c1d;">${title}</strong>`, { padding: "6px 0 0" })}<mj-text padding="2px 0 12px"><table role="presentation" width="100%" cellspacing="6" cellpadding="0" style="border-collapse:separate;width:100%;">${rows.join("")}</table></mj-text>`;
 }
 
+// Bloque 160: solo las cifras que no son cero (una tienda nueva no recibe una cuadrícula de ceros). Sin ninguna, no hay sección.
+function nonZero(title, cells) {
+  const kept = cells.filter(([, value, raw]) => Number(raw ?? value) > 0);
+  return kept.length ? grid(title, kept.map(([label, value]) => [label, value])) : "";
+}
+
 function linkList(title, items, render) {
   if (!items?.length) return "";
   return paragraph(`<strong style="color:#1b1c1d;">${title}</strong><ul style="margin:8px 0 0;padding-left:18px;">${items.map((i) => `<li style="margin:0 0 9px;">${render(i)}</li>`).join("")}</ul>`);
@@ -45,20 +51,25 @@ export async function vendorWeeklySummaryEmail({ vendor, stats, pending = [], in
     storeName: siteName,
     bodyMjml: `
       ${paragraph(`Hola, <strong>${esc(vendor.companyName)}</strong>. Así te fue en los últimos 7 días:`)}
-      ${grid("Tu vitrina", [
-        ["Visitas a tu tienda", fmt(stats.storeViews)],
-        ["Vistas de tus productos", fmt(stats.productViews)],
-        ["Clics en tus productos", fmt(stats.clicks)],
-        ["Personas distintas", fmt(stats.visitors)],
-        ["Favoritos nuevos", fmt(stats.newFavorites)],
-        ["Clientes con cuenta", fmt(stats.loggedVisitors)],
+      ${nonZero("Tu vitrina", [
+        ["Visitas a tu tienda", fmt(stats.storeViews), stats.storeViews],
+        ["Vistas de tus productos", fmt(stats.productViews), stats.productViews],
+        ["Clics en tus productos", fmt(stats.clicks), stats.clicks],
+        ["Personas distintas", fmt(stats.visitors), stats.visitors],
+        ["Favoritos nuevos", fmt(stats.newFavorites), stats.newFavorites],
+        ["Clientes con cuenta", fmt(stats.loggedVisitors), stats.loggedVisitors],
+      ]) || nonZero("Tu tienda", [
+        ["Productos publicados", fmt(stats.activeProducts), stats.activeProducts],
+        ["Salud de tu tienda", `${fmt(stats.health?.score)} de 100`, stats.health?.score],
       ])}
-      ${grid("Tus ventas y tu rapidez", [
-        ["Pedidos", fmt(stats.orders)],
-        ["Ventas", `${fmt(stats.sales)} ${esc(stats.currency)}`],
-        ["Tiempo en responder", minutesLabel(stats.avgResponseMinutes)],
-        ["Cerrados sin respuesta", fmt(stats.autoCancelled)],
+      ${stats.platformVisits > 0 ? paragraph(`🌎 <strong>${fmt(stats.platformVisits)}</strong> ${stats.platformVisits === 1 ? "persona entró" : "personas entraron"} a ${esc(siteName)} esta semana buscando qué comprar.`) : ""}
+      ${nonZero("Tus ventas y tu rapidez", [
+        ["Pedidos", fmt(stats.orders), stats.orders],
+        ["Ventas", `${fmt(stats.sales)} ${esc(stats.currency)}`, stats.sales],
+        ["Tiempo en responder", minutesLabel(stats.avgResponseMinutes), stats.avgResponseMinutes == null ? 0 : 1],
+        ["Cerrados sin respuesta", fmt(stats.autoCancelled), stats.autoCancelled],
       ])}
+      ${stats.featured?.slug && stats.featured.vendorSlug ? paragraph(`<strong style="color:#1b1c1d;">${stats.featured.mostViewed ? "Tu producto más visto" : "Tu producto destacado de la semana"}</strong><br>${esc(stats.featured.name)}. Compártelo en tu estado y en tus grupos de WhatsApp: ${link(`/producto/${stats.featured.vendorSlug}/${stats.featured.slug}`, "ver el producto")}`) : ""}
       ${linkList("Lo más visto", stats.topProducts, (p) => `${esc(p.name)}: ${fmt(p.clicks)} ${p.clicks === 1 ? "clic" : "clics"}`)}
       ${linkList("Pendiente de atender", pending, (p) => link(p.path, esc(p.label)))}
       ${paragraph(esc(insight.resumen))}

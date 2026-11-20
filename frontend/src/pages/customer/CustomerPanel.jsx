@@ -1178,7 +1178,7 @@ export default function CustomerPanel() {
             </div>
 
             <div className="mt-5 max-w-[480px]">
-              <WhatsappVerifyCard target="user" phoneDirty={Boolean(customer && (profileForm.phone || "") !== (customer.phone || ""))} />
+              <WhatsappVerifyCard target="user" showPromos phoneDirty={Boolean(customer && (profileForm.phone || "") !== (customer.phone || ""))} />
             </div>
 
             {changingEmail && <ChangeEmailModal currentEmail={customer?.email} onClose={() => setChangingEmail(false)} />}

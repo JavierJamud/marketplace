@@ -26,6 +26,8 @@ function destinationFor(n) {
   if (/^(VERIFICATION|TRIAL|SUBSCRIPTION|VENDOR_CHANGE|VENDOR_SUSPENDED)/.test(n.type)) return "/vendedor/verificacion";
   // Aviso de cobro del plan (planBilling.service.js, PLAN_BILLING_REF en lib/notify.js): lleva a Suscripción, donde se paga.
   if (n.type === "ADMIN_NOTICE" && n.refCode === "PLAN_BILLING") return "/vendedor/verificacion";
+  // Bloque 160: ideas para vender más; refCode trae la ruta (el producto para compartir, Productos...).
+  if (n.type === "GROWTH_TIP") return String(n.refCode ?? "").startsWith("/") ? n.refCode : "/vendedor/productos";
   return null;
 }
 
@@ -105,8 +107,9 @@ export function VendorNotificationBell() {
         )}
       </button>
 
+      {/* En el teléfono la campana no está pegada al borde derecho: el panel va fijo con 16 px a cada lado (antes se salía por la izquierda). */}
       {open && (
-        <div className="absolute right-0 top-[calc(100%+10px)] z-20 w-[min(20rem,calc(100vw-24px))] rounded-xl border border-surface-container-high bg-surface-container-lowest shadow-xl">
+        <div className="fixed inset-x-4 top-[92px] z-20 rounded-xl md:absolute md:inset-x-auto md:right-0 md:top-[calc(100%+10px)] md:w-80 border border-surface-container-high bg-surface-container-lowest shadow-xl">
           <div className="flex items-center justify-between border-b border-surface-container px-3.5 py-2.5">
             <span className="text-[13px] font-bold text-on-surface">Notificaciones</span>
             {data?.notifications?.length > 0 && (

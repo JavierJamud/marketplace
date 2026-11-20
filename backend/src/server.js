@@ -20,6 +20,9 @@ import { startTrialExpiryJob } from "./jobs/trialExpiry.job.js";
 import { startPlanBillingJob } from "./jobs/planBilling.job.js";
 import { startWeeklyVendorSummaryJob } from "./jobs/weeklyVendorSummary.job.js";
 import { startVendorMotivationJob } from "./jobs/vendorMotivation.job.js";
+import { startVendorPeakHourJob } from "./jobs/vendorPeakHour.job.js";
+import { startVendorGrowthJob } from "./jobs/vendorGrowth.job.js";
+import { startCustomerInterestJob } from "./jobs/customerInterest.job.js";
 import { startWhatsappWatchJob } from "./jobs/whatsappWatch.job.js";
 import { startAdminWeeklySummaryJob } from "./services/adminReports.service.js";
 import { reconcilePlanVerification } from "./services/vendorVerification.service.js";
@@ -136,6 +139,10 @@ startTrialExpiryJob();
 startWeeklyVendorSummaryJob();
 // Motivación por WhatsApp a cada tienda: martes y jueves a las 10:00, hora de Cuba (jobs/vendorMotivation.job.js).
 startVendorMotivationJob();
+startVendorPeakHourJob();
+// Bloque 160: ideas para vender más (productos sin actualizar) y avisos de lo que le interesa al cliente.
+startVendorGrowthJob();
+startCustomerInterestJob();
 // WhatsApp de la plataforma: avisa al admin si se cae o se desvincula, y limpia el historial viejo.
 startWhatsappWatchJob();
 // Resumen semanal de la plataforma para el admin: sábados a las 12:00, hora de Cuba (services/adminReports.service.js).

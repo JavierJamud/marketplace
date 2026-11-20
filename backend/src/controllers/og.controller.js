@@ -4,11 +4,11 @@ import { resolveVendorSlug } from "../lib/vendorSlug.js";
 import { env } from "../config/env.js";
 import { renderStoreOgImage, renderProductOgImage } from "../lib/ogImage.js";
 import { effectiveShipping } from "../lib/shipping.js";
-import { publicSocialLinks } from "../lib/socialLinks.js";
 import { brandingLogoDiskPath, productImageDiskPath } from "../lib/uploadFiles.js";
 
-// Imagen de vista previa (1200x630) de cada tienda y de cada producto al compartir su enlace. Las páginas para rastreadores (título, descripción,
-// datos estructurados) viven en seoPages.controller.js.
+// Imagen de vista previa (1200x630) de cada tienda y de cada producto al compartir su enlace, con lo importante en el cuadrado
+// del centro para los estados de WhatsApp (lib/ogImage.js). Las páginas para rastreadores (título, descripción, datos
+// estructurados) viven en seoPages.controller.js.
 
 function absoluteUrl(path) {
   if (!path) return null;
@@ -22,16 +22,6 @@ const CANONICAL_FRONTEND_URL = env.frontendUrl.split(",")[0].trim();
 const IMAGE_TTL_MS = 10 * 60 * 1000;
 const IMAGE_CACHE_MAX = 200;
 const imageCache = new Map();
-
-// Envío de toda la tienda para la franja (igual que la cabecera): solo si la tienda tiene envío propio.
-function storeShippingText(v) {
-  const money = (n) => `${Number(n).toLocaleString("es-CU")} ${currencyLabel(v.storeShippingCurrency)}`;
-  if (v.storeShippingMode === "COORDINATE") return "Envío a coordinar";
-  if (v.storeShippingMode !== "FIXED") return null;
-  const local = Number(v.storeShippingLocal);
-  const other = Number(v.storeShippingOther);
-  return local === other ? `Envío ${money(local)} por pedido` : `Envío desde ${money(Math.min(local, other))} por pedido`;
-}
 
 export async function renderStoreOgImageJpg(req, res) {
   const slug = await resolveVendorSlug(req.params.slug);
@@ -47,7 +37,7 @@ export async function renderStoreOgImageJpg(req, res) {
         _count: { select: { products: { where: { isActive: true, hiddenFromStore: false, overQuota: false } } } },
       },
     });
-    if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE" || vendor.isPrivate) return res.redirect(302, `${CANONICAL_FRONTEND_URL}/og-baznova-3.png`);
+    if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE" || vendor.isPrivate) return res.redirect(302, `${CANONICAL_FRONTEND_URL}/og-baznova-4.jpg`);
 
     // Misma ubicación que la cabecera de la tienda: municipio y provincia de su primera ubicación.
     const loc = vendor.locations[0];
@@ -66,14 +56,9 @@ export async function renderStoreOgImageJpg(req, res) {
       isRestaurant: vendor.isRestaurant,
       place,
       verified: vendor.verificationStatus === "VERIFIED",
-      description: vendor.description,
-      socialLinks: publicSocialLinks(vendor.socialLinks),
       rating: Number(vendor.rating),
       reviewCount: vendor.reviewCount,
       productCount: vendor._count.products,
-      year: new Date(vendor.createdAt).getFullYear(),
-      shippingText: storeShippingText(vendor),
-      payments: vendor.acceptedPaymentMethods ?? [],
     });
     if (imageCache.size >= IMAGE_CACHE_MAX) imageCache.delete(imageCache.keys().next().value);
     imageCache.set(slug, { png, expires: Date.now() + IMAGE_TTL_MS });
@@ -122,7 +107,6 @@ export async function renderProductOgImageJpg(req, res) {
         vendor: { slug: vendorSlug, isBlocked: false, status: "ACTIVE", isPrivate: false },
       },
       include: {
-        category: { select: { name: true } },
         vendor: {
           include: {
             businessCategory: { select: { name: true, slug: true } },
@@ -131,7 +115,7 @@ export async function renderProductOgImageJpg(req, res) {
         },
       },
     });
-    if (!product) return res.redirect(302, `${CANONICAL_FRONTEND_URL}/og-baznova-3.png`);
+    if (!product) return res.redirect(302, `${CANONICAL_FRONTEND_URL}/og-baznova-4.jpg`);
 
     const v = product.vendor;
     const loc = v.locations[0];
@@ -142,7 +126,6 @@ export async function renderProductOgImageJpg(req, res) {
     const hasDiscount = old && old > price;
     jpg = await renderProductOgImage({
       name: product.name,
-      description: product.description,
       priceText: money(price, product.currency),
       oldPriceText: hasDiscount ? money(old, product.currency) : null,
       discount: hasDiscount ? Math.round((1 - price / old) * 100) : 0,
@@ -151,7 +134,6 @@ export async function renderProductOgImageJpg(req, res) {
       reviewCount: product.reviewCount,
       shippingText: productShippingText(product, v),
       place,
-      category: product.category?.name ?? null,
       // Solo la foto subida al servidor, leída del disco: una dirección externa nunca se descarga.
       photoPath: productImageDiskPath(product.images?.[0]),
       siteHost: SITE_HOST,

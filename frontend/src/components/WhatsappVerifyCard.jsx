@@ -38,7 +38,7 @@ function useCountdown() {
 }
 
 // `title` y `about` cambian el texto de arriba (el admin usa target "user" con su propio texto).
-export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = false, onVerified, onSkip, title, about }) {
+export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = false, onVerified, onSkip, title, about, showPromos = false }) {
   const queryClient = useQueryClient();
   const copy = { ...COPY[target], ...(title ? { title } : {}), ...(about ? { about } : {}) };
   const [step, setStep] = useState(null); // null | { phone, delayed }
@@ -108,6 +108,16 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
       toast.success("Avisos por WhatsApp desactivados");
     },
     onError: async (err) => toast.error(await getErrorMessage(err, "No se pudo desactivar.")),
+  });
+
+  // Ofertas y recordatorios de tiendas (solo personas, Bloque 157): aparte de los avisos de sus pedidos y apagados al empezar.
+  const promos = useMutation({
+    mutationFn: (on) => api.post("/whatsapp/promos", { on }).then((r) => r.data),
+    onSuccess: (data) => {
+      refresh();
+      toast.success(data.promos ? "Ofertas por WhatsApp encendidas" : "Ofertas por WhatsApp apagadas");
+    },
+    onError: async (err) => toast.error(await getErrorMessage(err, "No se pudo cambiar.")),
   });
 
   const isVendor = target === "vendor";
@@ -243,6 +253,22 @@ export function WhatsappVerifyCard({ target, variant = "card", phoneDirty = fals
         )}
       </div>
       {body}
+      {showPromos && !isVendor && variant === "card" && active && !phoneDirty && !step && (
+        <div className="mt-4 flex items-start justify-between gap-3 border-t border-surface-container-high pt-4">
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold text-on-surface">Ofertas y carrito por WhatsApp</p>
+            <p className="text-[12.5px] leading-5 text-on-surface-variant">
+              Ofertas y puntos de tiendas que visitaste, o el aviso de un carrito sin terminar. Como mucho un mensaje por semana.
+            </p>
+          </div>
+          <ToggleSwitch
+            isActive={Boolean(status?.promos)}
+            disabled={promos.isPending}
+            label={status?.promos ? "Apagar ofertas por WhatsApp" : "Recibir ofertas por WhatsApp"}
+            onToggle={() => promos.mutate(!status?.promos)}
+          />
+        </div>
+      )}
       {variant === "step" && status && !step && (active || !status.available || !status.hasPhone) && (
         <div className="mt-3"><Button onClick={() => onSkip?.()}>Seguir</Button></div>
       )}

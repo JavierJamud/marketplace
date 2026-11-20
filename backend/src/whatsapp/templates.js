@@ -1,6 +1,7 @@
 import { env } from "../config/env.js";
 
-// Textos de los mensajes de WhatsApp. Todo sale de datos del sistema: aquí no interviene ninguna IA.
+// Textos de los mensajes de WhatsApp. Todo sale de datos del sistema. La única parte escrita por IA es la motivación entre
+// semana (motivationText), que llega ya revisada desde jobs/vendorMotivation.job.js; si no llega, sale la plantilla fija.
 // Forma de todos: un ícono y el título en negrita, dos o tres líneas con lo que importa, el enlace y el pie con la
 // referencia. Cortos a propósito: se leen en la notificación sin abrir el chat.
 // WhatsApp marca *negrita* y _cursiva_ con símbolos; por eso se quitan de los datos que escribe la gente.
@@ -73,8 +74,10 @@ const VENDOR_ICON = {
   LOW_STOCK: "📦",
   VENDOR_STAFF_OUT_OF_STOCK: "📦",
   VENDOR_SUSPENDED: "⏸️",
+  INACTIVITY_WARNING: "⏳",
+  GROWTH_TIP: "🚀",
 };
-const VENDOR_CATEGORY_ICON = { orders: "🛒", customers: "🙌", messages: "💬", stock: "📦", reviews: "⭐", account: "🔔" };
+const VENDOR_CATEGORY_ICON = { orders: "🛒", customers: "🙌", messages: "💬", stock: "📦", reviews: "⭐", account: "🔔", growth: "🚀" };
 
 const VENDOR_LINK_LABEL = {
   orders: "Ábrelo aquí",
@@ -83,6 +86,7 @@ const VENDOR_LINK_LABEL = {
   stock: "Revisar tus productos",
   reviews: "Ver la reseña",
   account: "Abrir tu panel",
+  growth: "Ábrelo aquí",
 };
 
 // Pedido nuevo para la tienda: lo necesario para decidir sin abrir el panel.
@@ -232,6 +236,14 @@ const HAVANA = "America/Havana";
 const shortDate = (d) => new Intl.DateTimeFormat("es", { day: "numeric", month: "long", timeZone: HAVANA }).format(d);
 const count = (n) => new Intl.NumberFormat("es").format(Number(n) || 0);
 const plural = (n, one, many) => `${count(n)} ${Number(n) === 1 ? one : many}`;
+// Tiempo corto y legible: "45 s" o "1 min 20 s".
+const seconds = (n) => {
+  const t = Math.max(1, Math.round(Number(n) || 0));
+  if (t < 60) return `${t} s`;
+  const m = Math.floor(t / 60);
+  const r = t % 60;
+  return r ? `${m} min ${r} s` : `${m} min`;
+};
 
 export function weeklySummaryText({ vendor, stats, pending, insight }, ref) {
   const end = new Date();
@@ -239,33 +251,77 @@ export function weeklySummaryText({ vendor, stats, pending, insight }, ref) {
   const lines = [
     heading("📊", "Tu semana en Baznova"),
     `${clean(vendor?.companyName, 80)} · del ${shortDate(start)} al ${shortDate(end)}`,
-    "",
-    "*Tu vitrina*",
-    `• Visitas a tu tienda: ${count(stats.storeViews)}`,
-    `• Vistas de tus productos: ${count(stats.productViews)}`,
-    `• Clics en tus productos: ${count(stats.clicks)}${stats.visitors ? ` (${plural(stats.visitors, "persona", "personas")})` : ""}`,
   ];
-  if (stats.newFavorites) lines.push(`• Favoritos nuevos: ${count(stats.newFavorites)}`);
-  if (stats.productRequests) lines.push(`• Pidieron productos agotados: ${count(stats.productRequests)}`);
+  // Bloque 160: solo las cifras que no son cero. Una tienda sin movimiento no recibe una lista de ceros: ve su tienda (productos
+  // y salud) y cuánta gente entró a la plataforma. Los números siempre son los reales.
+  const showcase = [
+    stats.storeViews ? `• Visitas a tu tienda: ${count(stats.storeViews)}` : null,
+    stats.productViews ? `• Vistas de tus productos: ${count(stats.productViews)}` : null,
+    stats.clicks ? `• Clics en tus productos: ${count(stats.clicks)}${stats.visitors ? ` (${plural(stats.visitors, "persona", "personas")})` : ""}` : null,
+  ].filter(Boolean);
+  const nowViews = (stats.storeViews ?? 0) + (stats.productViews ?? 0);
+  // Solo la subida: una bajada no ayuda a nadie a vender más.
+  if (stats.prevWeekViews && nowViews > stats.prevWeekViews) {
+    const diff = Math.round(((nowViews - stats.prevWeekViews) / stats.prevWeekViews) * 100);
+    if (diff > 0) showcase.push(`• 📈 +${diff} % de vistas que la semana anterior`);
+  }
+  if (stats.newFavorites) showcase.push(`• Favoritos nuevos: ${count(stats.newFavorites)}`);
+  if (stats.productRequests) showcase.push(`• Pidieron productos agotados: ${count(stats.productRequests)}`);
+  if (showcase.length) lines.push("", "*Tu vitrina*", ...showcase);
+  else {
+    lines.push("", "*Tu tienda*");
+    if (stats.activeProducts) lines.push(`• ${plural(stats.activeProducts, "producto publicado", "productos publicados")}`);
+    if (stats.health?.score) lines.push(`• Salud de tu tienda: ${count(stats.health.score)} de 100`);
+  }
+  if (stats.platformVisits) lines.push(`• 🌎 ${plural(stats.platformVisits, "persona entró", "personas entraron")} a Baznova esta semana`);
 
-  lines.push("", "*Tus ventas*", `• Pedidos: ${count(stats.orders)}${stats.cancelled ? ` (${plural(stats.cancelled, "cancelado", "cancelados")})` : ""}`);
-  if (stats.sales) lines.push(`• Vendiste: ${count(stats.sales)} ${clean(stats.currency, 8)}`);
-  if (stats.avgResponseMinutes != null) lines.push(`• Respondiste en ${plural(stats.avgResponseMinutes, "minuto", "minutos")} de promedio`);
-  if (stats.autoCancelled) lines.push(`• Se cerraron solos por no responder: ${count(stats.autoCancelled)}`);
+  if (stats.orders || stats.sales || stats.autoCancelled) {
+    lines.push("", "*Tus ventas*");
+    if (stats.orders) lines.push(`• Pedidos: ${count(stats.orders)}${stats.cancelled ? ` (${plural(stats.cancelled, "cancelado", "cancelados")})` : ""}`);
+    if (stats.sales) lines.push(`• Vendiste: ${count(stats.sales)} ${clean(stats.currency, 8)}`);
+    if (stats.avgResponseMinutes != null) lines.push(`• Respondiste en ${plural(stats.avgResponseMinutes, "minuto", "minutos")} de promedio`);
+    if (stats.autoCancelled) lines.push(`• Se cerraron solos por no responder: ${count(stats.autoCancelled)}`);
+  }
 
   const top = (stats.topProducts ?? []).slice(0, 3);
   if (top.length) {
     lines.push("", "*Lo más visto*");
     top.forEach((p, i) => lines.push(`${i + 1}. ${clean(p.name, 50)} (${plural(p.clicks, "clic", "clics")})`));
   }
+  const dwell = (stats.dwellTop ?? []).slice(0, 3);
+  if (dwell.length) {
+    lines.push("", "*Donde más se detuvieron*");
+    dwell.forEach((p, i) => lines.push(`${i + 1}. ${clean(p.name, 50)} (${seconds(p.avgSeconds)} de promedio)`));
+  }
+  const cold = (stats.viewedNoOrders ?? []).slice(0, 2);
+  if (cold.length) {
+    lines.push("", "*Muy vistos, sin pedidos todavía*");
+    for (const p of cold) lines.push(`• ${clean(p.name, 50)} (${plural(p.views, "vista", "vistas")}): revisa foto, precio y descripción`);
+  }
+  if (stats.peak) lines.push("", `🕖 Tu mejor momento: ${clean(stats.peak, 80)}. Publica un poco antes.`);
   if (pending?.length) {
     lines.push("", "*Pendiente ahora*");
     for (const p of pending.slice(0, 3)) lines.push(`• ${clean(p.label, 120)}`);
   }
-  const advice = clean(insight?.resumen, 450);
+  // El producto para compartir: el más visto, o uno de sus productos elegido para esta semana (nunca se llama "más visto").
+  const f = stats.featured;
+  if (f?.slug && f.vendorSlug) {
+    lines.push("", f.mostViewed ? "*Tu producto más visto*" : "*Tu producto destacado de la semana*", clean(f.name, 60),
+      "Compártelo en tu estado y en tus grupos de WhatsApp:", link(`/producto/${f.vendorSlug}/${f.slug}`));
+  }
+  const advice = sentences(insight?.resumen, 480);
   if (advice) lines.push("", "*Consejo de la semana*", advice);
   lines.push("", `Abre tu panel: ${link("/vendedor")}`);
   return withFooter(lines, ref);
+}
+
+// Corta un texto largo en la última oración completa que cabe (antes se cortaba a mitad de palabra: "Te invito a e…").
+export function sentences(text, max) {
+  const flat = clean(text, 5000);
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+  return end > max * 0.4 ? cut.slice(0, end + 1) : clean(flat, max);
 }
 
 // Recordatorio a la tienda que lleva una semana o más sin entrar a su panel (jobs/vendorLifecycle.job.js). Es un saludo,
@@ -339,10 +395,73 @@ function thursdayLines(d, name) {
   return ideas[Math.abs(d.week ?? 0) % ideas.length];
 }
 
-// `d`: { companyName, slug, products, noPhoto, views, orders, pending, unanswered, slot: "TUE" | "THU", week }
+// A dónde lleva el enlace de la motivación que escribe la IA (jobs/vendorMotivation.job.js): solo estas acciones existen.
+export const MOTIVATION_ACTIONS = {
+  productos: ["Revisa tus productos", "/vendedor/productos"],
+  pedidos: ["Mira tus pedidos", "/vendedor/pedidos"],
+  resenas: ["Responde tus reseñas", "/vendedor/resenas"],
+  ofertas: ["Crea una oferta", "/vendedor/ofertas-tienda"],
+  compartir: ["Comparte tu tienda", null],
+  panel: ["Abre tu panel", "/vendedor"],
+};
+
+// `d`: { companyName, slug, products, noPhoto, views, orders, pending, unanswered, slot: "TUE" | "THU", week, ai? }
+// `ai`: { title, text, action } ya revisado; sin él (la IA falló o no hay ninguna activa) sale la plantilla fija.
 export function motivationText(d, ref) {
   const name = clean(d.companyName, 60);
+  if (d.ai?.text) {
+    const [label, path] = MOTIVATION_ACTIONS[d.ai.action] ?? MOTIVATION_ACTIONS.panel;
+    const url = path ?? `/tienda/${d.slug}`;
+    return withFooter(tidy([heading(d.slot === "THU" ? "💡" : "🚀", clean(d.ai.title, 48)), clean(d.ai.text, 480), "", `${label}: ${link(url)}`]), ref);
+  }
   return withFooter(tidy(d.slot === "THU" ? thursdayLines(d, name) : tuesdayLines(d, name)), ref);
+}
+
+// Aviso corto una hora antes del mejor momento de la tienda (jobs/vendorPeakHour.job.js). `own`: la hora sale de sus propias
+// visitas; si no, de toda la plataforma (tienda nueva o con pocas visitas).
+export function peakHourText({ companyName, slug, label, own, topProduct }, ref) {
+  return withFooter(tidy([
+    heading("⏰", "En una hora llega tu mejor momento"),
+    own
+      ? `Hola, ${clean(companyName, 60)}. ${clean(label, 80)} es cuando más gente visita tu tienda.`
+      : `Hola, ${clean(companyName, 60)}. ${clean(label, 80)} es cuando más gente entra a Baznova.`,
+    topProduct
+      ? `Comparte ahora en tu estado de WhatsApp el producto en el que más se detiene la gente, ${clean(topProduct.name, 50)}:`
+      : "Comparte ahora tu tienda en tu estado y en tus grupos de WhatsApp:",
+    "",
+    link(topProduct ? `/producto/${slug}/${topProduct.slug}` : `/tienda/${slug}`),
+  ]), ref);
+}
+
+// Oferta o recordatorio de una tienda a un cliente que eligió recibirlos por WhatsApp (jobs/customerReminders.job.js).
+// `kind`: "cart" (dejó productos en el carrito) o "store" (volvió a mirar la tienda y tiene puntos u oferta).
+export function customerPromoText({ kind, customerName, vendor, items, points, offer, product, provinceName, stores }, ref) {
+  const hi = customerName ? `Hola, ${clean(String(customerName).split(" ")[0], 30)}.` : "Hola.";
+  // Bloque 160: un favorito bajó de precio, o abrieron tiendas en su provincia (jobs/customerInterest.job.js).
+  if (kind === "price_drop") {
+    return withFooter(tidy([
+      heading("🏷️", "Bajó de precio uno de tus favoritos"),
+      `${hi} ${clean(product.name, 60)}, de ${clean(vendor.companyName, 60)}, bajó de ${clean(product.fromLabel, 30)} a *${clean(product.priceLabel, 30)}*.`,
+      "", link(product.url), "", "Puedes apagar estos mensajes en tu perfil.",
+    ]), ref);
+  }
+  if (kind === "nearby") {
+    return withFooter(tidy([
+      heading("🏪", `Tiendas nuevas en ${clean(provinceName, 40)}`),
+      `${hi} Esta semana abrieron cerca de ti:`,
+      ...stores.slice(0, 3).map((s) => `• ${clean(s.companyName, 50)}${s.category ? ` (${clean(s.category, 30)})` : ""}`),
+      "", link(stores.length === 1 ? `/tienda/${stores[0].slug}` : "/tiendas"), "", "Puedes apagar estos mensajes en tu perfil.",
+    ]), ref);
+  }
+  const store = clean(vendor.companyName, 60);
+  const lines = kind === "cart"
+    ? [heading("🛒", "Tu carrito te espera"), `${hi} Dejaste ${plural(items.length, "producto", "productos")} de ${store} en tu carrito:`,
+        ...items.slice(0, 3).map((i) => `• ${clean(i.name, 50)}`)]
+    : [heading("🎁", `${store} tiene algo para ti`), `${hi} Hace unos días miraste ${store}.`];
+  if (offer) lines.push("", `${clean(offer.title, 60)}: ${clean(offer.discountLabel, 40)} con el código *${clean(offer.code, 30)}*`);
+  if (points?.usable) lines.push(`Tienes ${plural(points.balance, "punto", "puntos")} para usar en esta tienda.`);
+  lines.push("", link(kind === "cart" ? "/carrito" : `/tienda/${vendor.slug}`), "", "Puedes apagar estos mensajes en tu perfil.");
+  return withFooter(tidy(lines), ref);
 }
 
 // ── Mensaje masivo del admin a las tiendas ────────────────────────────────────────────────────────────────

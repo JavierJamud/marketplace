@@ -49,6 +49,12 @@ export const PRIVATE_VENDOR_FIELDS = [
   "reactivatedAt",
   "reactivationReason",
   "lastInactivityEmailAt",
+  // Bloque 160: último aviso y decisión del admin por inactividad, y topes de las ideas para vender más.
+  "inactivityWarnedAt",
+  "inactivityGraceUntil",
+  "inactivityReviewedAt",
+  "lastShareNudgeAt",
+  "lastStaleNudgeAt",
   "aiDocument",
   "aiDocumentName",
   "salesCount",

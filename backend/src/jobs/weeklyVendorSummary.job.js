@@ -49,7 +49,8 @@ export async function sendWeeklySummaryToVendor(vendorId, { force = false, byAdm
 }
 
 export async function runWeeklyVendorSummaryJob() {
-  const vendors = await prisma.vendor.findMany({ where: { deletedAt: null, isBlocked: false }, select: { id: true, companyName: true }, orderBy: { createdAt: "asc" } });
+  // Solo tiendas activas: una pausada (por inactividad o por pago) ya recibió el aviso de por qué está así (Bloque 160).
+  const vendors = await prisma.vendor.findMany({ where: { deletedAt: null, isBlocked: false, status: "ACTIVE" }, select: { id: true, companyName: true }, orderBy: { createdAt: "asc" } });
   let sent = 0;
   let skipped = 0;
   let failed = 0;

@@ -11,7 +11,7 @@ export function shareOrigin() {
   const h = window.location.hostname;
   return h === "localhost" || /^[\d.]+$/.test(h) || h.endsWith(".loca.lt") ? window.location.origin : SITE_ORIGIN;
 }
-export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-baznova-3.png`;
+export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-baznova-4.jpg`;
 
 function upsertMeta(attr, key, content) {
   let el = document.head.querySelector(`meta[${attr}="${key}"]`);

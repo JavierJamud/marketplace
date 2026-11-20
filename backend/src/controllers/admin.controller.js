@@ -1157,6 +1157,7 @@ export async function listSuspendedVendors(_req, res) {
       suspensionReason: true,
       billingSuspendedAt: true,
       nextPaymentDueDate: true,
+      inactivityReviewedAt: true,
       locations: { select: { province: { select: { id: true, name: true } } }, take: 1 },
       category: { select: { id: true, name: true } },
       user: { select: { fullName: true, email: true, lastLoginAt: true } },
@@ -1168,7 +1169,10 @@ export async function listSuspendedVendors(_req, res) {
 
 const reactivateVendorSchema = z.object({
   reason: z.string().trim().min(5, "Escribe un motivo de al menos 5 caracteres."),
+  // Bloque 160: pausada por inactividad, cuántos días más se muestra antes de volver a contar (30 si no se dice).
+  graceDays: z.coerce.number().int().refine((d) => [30, 60, 90].includes(d), "Elige 30, 60 o 90 días.").optional(),
 });
+const INACTIVITY_GRACE_DEFAULT_DAYS = 30;
 
 // Bloque 62: única forma de sacar a una tienda de SUSPENDED — a diferencia
 // de isBlocked (reversible con un clic desde AdminVendors.jsx), acá el
@@ -1177,18 +1181,26 @@ const reactivateVendorSchema = z.object({
 // de inactividad solo) y reactivarla sí lo es.
 export async function reactivateVendor(req, res) {
   const { id } = req.params;
-  const { reason } = reactivateVendorSchema.parse(req.body);
+  const { reason, graceDays } = reactivateVendorSchema.parse(req.body);
 
   const vendor = await prisma.vendor.findUnique({ where: { id }, include: { user: true } });
   if (!vendor || vendor.deletedAt) throw new AppError("Tienda no encontrada.", 404);
   if (vendor.status !== "SUSPENDED") throw new AppError("Esta tienda no está suspendida.", 400);
 
   const now = new Date();
+  // Bloque 160: pausada por inactividad (no por pago). Antes, al día siguiente de reactivarla el sistema la volvía a pausar,
+  // porque los días sin entrar seguían ahí. Ahora se muestra el tiempo que elige el admin y recién después vuelve a contar,
+  // con su último aviso 3 días antes (jobs/vendorLifecycle.job.js).
+  const byInactivity = !vendor.billingSuspendedAt;
+  const days = graceDays ?? INACTIVITY_GRACE_DEFAULT_DAYS;
+  const inactivityData = byInactivity
+    ? { inactivityGraceUntil: new Date(now.getTime() + days * 24 * 60 * 60 * 1000), inactivityWarnedAt: null, inactivityReviewedAt: now, lastInactivityEmailAt: now }
+    : {};
   const [updated] = await prisma.$transaction([
     prisma.vendor.update({
       where: { id },
       // Suspendida por falta de pago: además de volver a verse, recibe una semana para pagar (adminReactivationBillingData).
-      data: { status: "ACTIVE", reactivatedAt: now, reactivationReason: reason, ...adminReactivationBillingData(vendor) },
+      data: { status: "ACTIVE", reactivatedAt: now, reactivationReason: reason, ...adminReactivationBillingData(vendor), ...inactivityData },
     }),
     prisma.vendorStatusLog.create({
       data: { vendorId: id, fromStatus: "SUSPENDED", toStatus: "ACTIVE", reason, byAdminId: req.user.id },
@@ -1198,6 +1210,17 @@ export async function reactivateVendor(req, res) {
   await sendVendorReactivatedEmail({ ...updated, user: vendor.user }, reason);
   await adminNoticeToVendor(id, "Tu tienda fue reactivada", reason);
   res.json({ vendor: updated });
+}
+
+// Bloque 160: el admin decide dejar pausada una tienda que se pausó por inactividad. No cambia nada de la tienda: solo deja de
+// aparecer como pendiente en su campanita (sigue en Tiendas > Suspendidas, donde se puede reactivar cuando quiera).
+export async function keepVendorPaused(req, res) {
+  const vendor = await prisma.vendor.findUnique({ where: { id: req.params.id }, select: { id: true, status: true, deletedAt: true, companyName: true } });
+  if (!vendor || vendor.deletedAt) throw new AppError("Tienda no encontrada.", 404);
+  if (vendor.status !== "SUSPENDED") throw new AppError("Esta tienda no está pausada.", 400);
+  await prisma.vendor.update({ where: { id: vendor.id }, data: { inactivityReviewedAt: new Date() } });
+  await logActivity({ actorId: req.user.id, actorRole: "ADMIN", vendorId: vendor.id, action: "vendor_kept_paused", description: `Decidió dejar pausada la tienda ${vendor.companyName}.` });
+  res.json({ ok: true });
 }
 
 // Soft-delete: nunca se borra la fila (pedidos/reseñas históricos necesitan
@@ -2906,6 +2929,7 @@ export async function resolveSupportCase(req, res) {
 
 // Sección › subsección de cada tipo de aviso de la campanita (por el prefijo de su id) y, si corresponde, la pestaña exacta.
 const NOTICE_WHERE = [
+  ["paused-", "Tiendas › Suspendidas"],
   ["new-vendor-", "Tiendas"],
   ["trial-accepted-", "Tiendas › Prueba gratis"],
   ["trial-", "Suscripciones › Prueba gratis"],
@@ -2950,7 +2974,7 @@ export async function getSectionCounts(_req, res) {
 
 export async function listAdminNotifications(_req, res) {
   const DAY = 24 * 60 * 60 * 1000;
-  const [pendingVerifications, newSuggestions, unresolvedErrors, vendorsWithUnread, paymentClaims, reportedReviews, pendingFraudReports, recentOrders, openSupportCases, newVendors, newTrials, acceptedTrials, newTickets, renewalClaims, changeRequests] = await Promise.all([
+  const [pendingVerifications, newSuggestions, unresolvedErrors, vendorsWithUnread, paymentClaims, reportedReviews, pendingFraudReports, recentOrders, openSupportCases, newVendors, newTrials, acceptedTrials, newTickets, renewalClaims, changeRequests, pausedByInactivity] = await Promise.all([
     prisma.vendor.findMany({
       where: { verificationStatus: { in: ["PENDING_DOCS", "IN_REVIEW"] }, deletedAt: null },
       select: { id: true, companyName: true, createdAt: true },
@@ -3033,9 +3057,22 @@ export async function listAdminNotifications(_req, res) {
       orderBy: { createdAt: "desc" },
       take: 5,
     }),
+    // Bloque 160: tiendas que se pausaron solas por inactividad y esperan la decisión del admin (seguir pausada o mostrarla).
+    prisma.vendor.findMany({
+      where: { status: "SUSPENDED", billingSuspendedAt: null, inactivityReviewedAt: null, deletedAt: null, isBlocked: false },
+      select: { id: true, companyName: true, suspendedAt: true },
+      orderBy: { suspendedAt: "desc" },
+      take: 5,
+    }),
   ]);
 
   const items = [
+    ...pausedByInactivity.map((v) => ({
+      id: `paused-${v.id}`,
+      text: `Pausada por inactividad, decide qué hacer: ${v.companyName}`,
+      to: "/admin/tiendas?status=suspended",
+      createdAt: v.suspendedAt,
+    })),
     ...newVendors.map((v) => ({
       id: `new-vendor-${v.id}`,
       text: `Tienda nueva registrada: ${v.companyName}`,
@@ -3148,7 +3185,8 @@ export async function listAdminNotifications(_req, res) {
     recentOrders.length +
     newVendors.length +
     newTrials.length +
-    acceptedTrials.length;
+    acceptedTrials.length +
+    pausedByInactivity.length;
 
   res.json({ items: items.slice(0, 12), total });
 }

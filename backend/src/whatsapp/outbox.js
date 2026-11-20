@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { digitsOf, normalizePhone, samePhone } from "./phone.js";
 import {
-  adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, motivationText, vendorInactivityText,
-  vendorNoticeText, weeklySummaryText,
+  adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, customerPromoText, motivationText,
+  peakHourText, vendorInactivityText, vendorNoticeText, weeklySummaryText,
 } from "./templates.js";
 
 // Cola de mensajes de WhatsApp. La API solo deja filas aquí; el proceso de WhatsApp (worker.js) las envía.
@@ -41,8 +41,12 @@ export const WHATSAPP_KINDS = [
   { key: "VENDOR:account", label: "Tiendas: alertas de la cuenta", hint: "Tienda pausada o suspendida, reportes, avisos del equipo y otros avisos de la plataforma." },
   { key: "VENDOR:weekly", label: "Tiendas: resumen semanal", hint: "Los números de su semana, lo pendiente y el consejo, el mismo día que el correo." },
   { key: "VENDOR:inactivity", label: "Tiendas: días sin entrar al panel", hint: "Un saludo cuando la tienda lleva 7 días sin entrar a su panel. Se repite cada 7 días, junto con el correo." },
-  { key: "VENDOR:motivation", label: "Tiendas: motivación entre semana", hint: "Martes y jueves a las 10:00 de Cuba, un mensaje para cada tienda hecho con sus propios números. Sale despacio y solo de día." },
+  { key: "VENDOR:motivation", label: "Tiendas: motivación entre semana", hint: "Martes y jueves a las 10:00 de Cuba, un mensaje para cada tienda escrito por la IA con sus propios números (si la IA falla, sale una plantilla). Sale despacio y solo de día." },
+  { key: "VENDOR:growth", label: "Tiendas: ideas para vender más", hint: "Compartir un producto recién publicado (como mucho uno al día), su primera venta entregada y productos que llevan mucho tiempo sin actualizar (como mucho uno al mes)." },
+  { key: "VENDOR:peak", label: "Tiendas: aviso antes de su mejor hora", hint: "Una vez por semana, una hora antes del día y la hora en que más gente visita la tienda, para que comparta su tienda o su producto más visto." },
   { key: "CLIENT:order_status", label: "Clientes: sus pedidos", hint: "Pedido recibido, confirmado, listo, entregado, cancelado y puntos." },
+  { key: "CLIENT:favorites", label: "Clientes: lo que les interesa", hint: "Volvió a haber un producto que pidieron con \"Avísame\". Las bajadas de precio de sus favoritos van con \"Ofertas y carrito\": solo a quien lo eligió y como mucho una por semana." },
+  { key: "CLIENT:promos", label: "Clientes: ofertas y carrito", hint: "Carrito sin terminar y ofertas o puntos de tiendas que visitaron. Solo a clientes que lo eligieron en su perfil, de tiendas con un plan que incluye mensajes a sus clientes, como mucho uno por semana y de día." },
   { key: "ADMIN:vendors", label: "Admin: tiendas y verificaciones", hint: "Tiendas nuevas, verificaciones, pagos y suscripciones por revisar." },
   { key: "ADMIN:approvals", label: "Admin: solicitudes y reportes", hint: "Reseñas por aprobar, reportes, sugerencias, socios y casos de soporte." },
   { key: "ADMIN:messages", label: "Admin: mensajes de tiendas", hint: "Cuando una tienda te escribe por el chat del panel." },
@@ -166,15 +170,16 @@ export async function enqueueVendorNotice(vendorId, payload) {
   });
 }
 
-// Resumen semanal de la tienda. Todas las tiendas lo reciben el mismo día y la cola respeta los topes por hora y por día:
-// por eso puede esperar hasta un día en la cola en vez de las 6 horas de un aviso normal. Devuelve la llave o null.
+// Resumen semanal de la tienda. Todas las tiendas lo reciben el mismo día: va con los masivos, que salen despacio y solo de día
+// (desde las 8:00 de Cuba; el trabajo lo arma a las 00:00 del viernes y antes salía de madrugada), y puede esperar hasta dos
+// días en la cola. Devuelve la llave o null.
 export async function enqueueVendorWeekly(vendorId, summary) {
   const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: VENDOR_NOTICE_SELECT });
   const phone = vendorNoticePhone(vendor);
   if (!phone) return null;
   return enqueueNotice({
     phone, kind: "VENDOR:weekly", audience: "VENDOR", vendorId,
-    render: (ref) => weeklySummaryText(summary, ref), ttlMs: 24 * 60 * 60 * 1000,
+    render: (ref) => weeklySummaryText(summary, ref), ttlMs: 48 * 60 * 60 * 1000, priority: PRIORITY_BULK,
   });
 }
 
@@ -199,6 +204,37 @@ export async function enqueueVendorMotivation(vendor, data) {
     phone, kind: "VENDOR:motivation", audience: "VENDOR", vendorId: vendor.id,
     render: (ref) => motivationText(data, ref), ttlMs: 48 * 60 * 60 * 1000, priority: PRIORITY_BULK,
   });
+}
+
+// Aviso antes del mejor momento de la tienda (jobs/vendorPeakHour.job.js). Va con los masivos y vence en hora y media: pasado
+// ese rato ya no sirve. Devuelve la llave o null.
+export async function enqueueVendorPeak(vendor, data) {
+  const phone = vendorNoticePhone(vendor);
+  if (!phone) return null;
+  return enqueueNotice({
+    phone, kind: "VENDOR:peak", audience: "VENDOR", vendorId: vendor.id,
+    render: (ref) => peakHourText({ companyName: vendor.companyName, ...data }, ref), ttlMs: 90 * 60 * 1000, priority: PRIORITY_BULK,
+  });
+}
+
+// Ofertas y carrito a un cliente (jobs/customerReminders.job.js): solo si eligió recibirlos (User.whatsappPromos), con su
+// número confirmado, y como mucho uno por semana sea de la tienda que sea. `user` trae id, phone, whatsappVerifiedPhone,
+// whatsappPromos y lastWhatsappPromoAt. Devuelve la llave o null.
+export const CUSTOMER_PROMO_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+export function customerPromoPhone(user, now = Date.now()) {
+  if (!user?.whatsappPromos || !user.whatsappVerifiedPhone || !samePhone(user.whatsappVerifiedPhone, user.phone)) return null;
+  if (user.lastWhatsappPromoAt && now - new Date(user.lastWhatsappPromoAt).getTime() < CUSTOMER_PROMO_EVERY_MS) return null;
+  return user.phone;
+}
+export async function enqueueCustomerPromo(user, data) {
+  const phone = customerPromoPhone(user);
+  if (!phone) return null;
+  const key = await enqueueNotice({
+    phone, kind: "CLIENT:promos", audience: "CLIENT", userId: user.id,
+    render: (ref) => customerPromoText({ ...data, customerName: user.fullName }, ref), ttlMs: 10 * 60 * 60 * 1000, priority: PRIORITY_BULK,
+  });
+  if (key) await prisma.user.update({ where: { id: user.id }, data: { lastWhatsappPromoAt: new Date() } });
+  return key;
 }
 
 // Aviso a clientes: a cada uno, al WhatsApp que confirmó en su cuenta.

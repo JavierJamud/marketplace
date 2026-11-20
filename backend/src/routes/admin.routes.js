@@ -135,6 +135,7 @@ router.get("/vendor-staff/:id/sessions", adminController.getVendorStaffSessionsB
 // + reactivación manual con motivo obligatorio.
 router.get("/vendors/suspended", adminController.listSuspendedVendors);
 router.post("/vendors/:id/reactivate", requireActionCode("VENDOR_UNBLOCK"), adminController.reactivateVendor);
+router.post("/vendors/:id/keep-paused", adminController.keepVendorPaused);
 
 // Venta rápida: qué clientes SIN tienda tienen anuncios activos, agrupado
 // por dueño (pedido explícito).

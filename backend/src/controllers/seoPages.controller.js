@@ -16,7 +16,7 @@ import { getAllPlanConfigs, buildPlanIncludes } from "../lib/planConfig.js";
 //     se le lleva a la página real.
 
 const ORIGIN = env.frontendUrl.replace(/\/$/, "");
-const SITE_IMAGE = `${ORIGIN}/og-baznova-3.png`;
+const SITE_IMAGE = `${ORIGIN}/og-baznova-4.jpg`;
 
 const esc = (s) =>
   String(s ?? "")
@@ -94,7 +94,7 @@ export async function sitemapXml(_req, res) {
 
 // ---------------------------------------------------------------- páginas para rastreadores
 
-function shell({ title, description, canonical, image, ogType, keywords, jsonLd, body, siteName }) {
+function shell({ title, description, canonical, image, imageAlt, ogType, keywords, jsonLd, body, siteName }) {
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -111,12 +111,16 @@ ${keywords?.length ? `<meta name="keywords" content="${esc(keywords.join(", "))}
 <meta property="og:description" content="${esc(description)}" />
 <meta property="og:url" content="${esc(canonical)}" />
 <meta property="og:image" content="${esc(image)}" />
+<meta property="og:image:secure_url" content="${esc(image)}" />
+<meta property="og:image:type" content="image/jpeg" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="${esc(imageAlt)}" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${esc(title)}" />
 <meta name="twitter:description" content="${esc(description)}" />
 <meta name="twitter:image" content="${esc(image)}" />
+<meta name="twitter:image:alt" content="${esc(imageAlt)}" />
 <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>
 </head>
 <body>
@@ -168,7 +172,7 @@ export async function renderStorePage(req, res) {
       isBlocked: true,
       status: true,
       isPrivate: true,
-      businessCategory: { select: { name: true } },
+      businessCategory: { select: { name: true, icon: true } },
       locations: { take: 1, select: { stateOther: true, province: { select: { name: true } }, municipality: { select: { name: true } } } },
       products: { where: visibleProductWhere, take: 24, orderBy: { createdAt: "desc" }, select: { name: true, slug: true, price: true, currency: true } },
     },
@@ -189,8 +193,9 @@ export async function renderStorePage(req, res) {
     `${vendor.companyName}${place ? ` en ${place}, Cuba` : " en Cuba"}: ${category.toLowerCase()} en ${siteName}. Mira sus productos y precios y haz tu pedido por WhatsApp o pago contra entrega.`;
   // `v`: cambia cuando cambia algo de lo que se ve en la imagen, para que WhatsApp y Facebook (que guardan la vista previa
   // mucho tiempo) pidan la nueva. Se calcula con esos mismos datos (la tienda no guarda una fecha de última edición).
-  // "diseño-2": la imagen ganó la fila de botones del banner; cambiarlo cuando cambie el dibujo, para que la pidan de nuevo.
-  const visible = ["diseño-2", vendor.companyName, vendor.description, vendor.logoUrl, vendor.color, vendor.verificationStatus, vendor.businessCategory?.name, JSON.stringify(vendor.socialLinks), String(vendor.rating), vendor.reviewCount, (vendor.acceptedPaymentMethods ?? []).join(","), vendor.storeShippingMode, String(vendor.storeShippingLocal), String(vendor.storeShippingOther), vendor.storeShippingCurrency, vendor.products.length];
+  // "diseño-3": la imagen se rediseñó con todo en el cuadrado del centro (estados de WhatsApp); cambiarlo cuando cambie el
+  // dibujo, para que la pidan de nuevo.
+  const visible = ["diseño-3", vendor.companyName, vendor.logoUrl, vendor.color, vendor.verificationStatus, vendor.businessCategory?.name, vendor.businessCategory?.icon, String(vendor.rating), vendor.reviewCount, vendor.products.length, place, province];
   const version = crypto.createHash("sha1").update(visible.join("|")).digest("hex").slice(0, 10);
   const image = `${env.backendUrl}/og/tienda/${encodeURIComponent(slug)}/imagen.jpg?v=${version}`;
 
@@ -220,6 +225,7 @@ ${items ? `<h2>Productos de ${esc(vendor.companyName)}</h2>\n<ul>\n${items}\n</u
       description,
       canonical,
       image,
+      imageAlt: `${vendor.companyName}${place ? `, ${place}` : ""}: tienda en ${siteName}`,
       ogType: "website",
       siteName,
       body,
@@ -280,8 +286,9 @@ export async function renderProductPage(req, res) {
   }`;
   // Imagen diseñada del producto (og.controller.js). `v` cambia cuando cambia algo de lo que se dibuja, para que WhatsApp y
   // Facebook pidan la nueva en vez de la que guardaron.
+  // "diseño-2": la foto pasó al cuadrado del centro (estados de WhatsApp); cambiarlo cuando cambie el dibujo.
   const p = product;
-  const visible = [p.name, p.description, String(p.price), String(p.oldPrice), p.currency, p.images?.[0], inStock, String(p.rating), p.reviewCount, p.shippingMode, String(p.shippingLocal), String(p.shippingOther), p.shippingCurrency, p.category?.name, p.vendor.companyName, p.vendor.color, p.vendor.logoUrl, p.vendor.verificationStatus, p.vendor.storeShippingMode, String(p.vendor.storeShippingLocal), String(p.vendor.storeShippingOther), p.vendor.storeShippingCurrency, place];
+  const visible = ["diseño-2", p.name, String(p.price), String(p.oldPrice), p.currency, p.images?.[0], inStock, String(p.rating), p.reviewCount, p.shippingMode, String(p.shippingLocal), String(p.shippingOther), p.shippingCurrency, p.vendor.companyName, p.vendor.color, p.vendor.logoUrl, p.vendor.verificationStatus, p.vendor.storeShippingMode, String(p.vendor.storeShippingLocal), String(p.vendor.storeShippingOther), p.vendor.storeShippingCurrency, place];
   const version = crypto.createHash("sha1").update(visible.join("|")).digest("hex").slice(0, 10);
   const image = `${env.backendUrl}/og/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}/imagen.jpg?v=${version}`;
 
@@ -319,6 +326,7 @@ ${images.map((i) => `<img src="${esc(i)}" alt="${esc(product.name)}" width="400"
       description,
       canonical,
       image,
+      imageAlt: `${product.name}, ${money(product.price, product.currency)}, de ${product.vendor.companyName}`,
       ogType: "product",
       siteName,
       body,

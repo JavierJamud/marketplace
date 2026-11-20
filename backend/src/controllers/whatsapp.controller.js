@@ -39,12 +39,12 @@ async function subjectOf(req, target) {
   }
   const user = await prisma.user.findUnique({
     where: { id: req.user.id },
-    select: { id: true, phone: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true },
+    select: { id: true, phone: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true, whatsappPromos: true },
   });
   if (!user) throw new AppError("Inicia sesión de nuevo.", 401);
   return {
     target: "USER", userId: user.id, vendorId: null, phone: normalizePhone(user.phone),
-    verifiedPhone: user.whatsappVerifiedPhone, verifiedAt: user.whatsappVerifiedAt,
+    verifiedPhone: user.whatsappVerifiedPhone, verifiedAt: user.whatsappVerifiedAt, promos: user.whatsappPromos,
     save: (data) => prisma.user.update({ where: { id: user.id }, data }),
   };
 }
@@ -72,6 +72,8 @@ export async function getStatus(req, res) {
     optedOut,
     // Solo tiendas: le llegan si confirmó el número de ahora (o el admin se los activó), no los apagó y no respondió BAJA.
     ...(subject.target === "VENDOR" ? { noticesOn: Boolean(verified && !subject.noticesOff && !optedOut) } : {}),
+    // Solo personas: si eligió recibir ofertas y recordatorios de tiendas por WhatsApp (Bloque 157).
+    ...(subject.target === "USER" ? { promos: Boolean(subject.promos) } : {}),
   });
 }
 
@@ -197,4 +199,22 @@ export async function enableVendorWhatsapp(req, res) {
   }
   await subject.save({ whatsappNoticesOff: false });
   res.json({ noticesOn: true });
+}
+
+// Ofertas y recordatorios de tiendas por WhatsApp para la persona (Bloque 157). Encenderlos pide el número confirmado y que
+// no haya respondido BAJA; apagarlos siempre se puede.
+const promosSchema = z.object({ on: z.boolean() });
+export async function setWhatsappPromos(req, res) {
+  const { on } = promosSchema.parse(req.body ?? {});
+  const subject = await subjectOf(req, "user");
+  if (on) {
+    if (!subject.phone || !subject.verifiedPhone || !samePhone(subject.verifiedPhone, subject.phone)) {
+      throw new AppError("Primero confirma tu WhatsApp con un código.", 409, { reason: "NEEDS_CODE" });
+    }
+    if (await isOptedOut(subject.phone)) {
+      throw new AppError("Respondiste BAJA desde este número. Para volver a recibir mensajes confírmalo con un código.", 409, { reason: "OPTED_OUT" });
+    }
+  }
+  await subject.save({ whatsappPromos: on });
+  res.json({ promos: on });
 }

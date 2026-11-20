@@ -563,6 +563,13 @@ model Product {
   // es el ancla real de "cuántos días lleva activo" para la etiqueta "Nuevo"
   // automática, en vez de createdAt (que existe desde antes de tener fotos).
   activatedAt DateTime?
+  // Bloque 160: última vez que la tienda editó el producto (para recordarle actualizar lo que lleva mucho sin tocar, ver
+  // jobs/vendorGrowth.job.js). Bajada de precio: precio anterior y cuándo bajó; priceDropNotifiedAt = ya se avisó a quien lo
+  // tiene en favoritos (jobs/customerReminders.job.js).
+  editedAt            DateTime  @default(now())
+  priceDropFrom       Decimal?  @db.Decimal(12, 2)
+  priceDroppedAt      DateTime?
+  priceDropNotifiedAt DateTime?
 
   // Bloque 98 (pedido explícito): señales reales para el algoritmo de
   // "Destacados" (ver lib/productRanking.js) — contadores agregados en vez
@@ -639,6 +646,8 @@ model Product {
   // solo los contadores agregados, tal como ya explica el comentario del
   // Bloque 98 más arriba).
   clickEvents ProductClickEvent[]
+  // Vistas y tiempo en la ficha por día (ProductDailyStat, más abajo): de ahí sale "dónde se detuvieron más" esta semana.
+  dailyStats ProductDailyStat[]
   // Bloque 229 (Fase 2): anomalías de ranking detectadas contra este
   // producto — ver RankingAnomaly más abajo.
   rankingAnomalies RankingAnomaly[]
@@ -965,6 +974,10 @@ model User {
   marketingEmails      Boolean   @default(true)
   // Último de esos correos: entre uno y otro pasan al menos 3 días, sea de la tienda que sea.
   lastMarketingEmailAt DateTime?
+  // Los mismos recordatorios por WhatsApp: solo si la persona lo eligió (apagado al empezar) y con su número confirmado.
+  // Como mucho uno por semana, sea de la tienda que sea (jobs/customerReminders.job.js).
+  whatsappPromos      Boolean   @default(false)
+  lastWhatsappPromoAt DateTime?
 
   // Bloque 241: lista de clientes del admin (filtra por rol y ordena por
   // fecha de registro con miles de filas).
@@ -1406,6 +1419,15 @@ model Vendor {
   // cada 7 días de inactividad continua (día 7, 14, 21... hasta reactivar o
   // llegar a los 90 días de suspensión automática).
   lastInactivityEmailAt DateTime?
+  // Bloque 160: último aviso antes de la pausa por inactividad (la pausa solo ocurre si este aviso salió al menos 3 días
+  // antes y después del último acceso). inactivityGraceUntil: el admin decidió mostrarla más tiempo; hasta esa fecha no se
+  // pausa. inactivityReviewedAt: el admin ya decidió qué hacer con la pausa (deja de salir en su campanita).
+  inactivityWarnedAt    DateTime?
+  inactivityGraceUntil  DateTime?
+  inactivityReviewedAt  DateTime?
+  // Bloque 160: avisos para crecer (compartir un producto nuevo, actualizar productos viejos), con su propio tope.
+  lastShareNudgeAt      DateTime?
+  lastStaleNudgeAt      DateTime?
   rating      Decimal  @default(0) @db.Decimal(2, 1)
   // Cantidad de reseñas con estrellas visibles (las mismas del promedio `rating`). Sin reseñas no se muestran estrellas:
   // antes una tienda podía quedar con 5.0 y ninguna reseña (ver lib/ratings.js).
@@ -1468,6 +1490,7 @@ model Vendor {
   // solo al completarlos (services/pendingActivation.service.js). Mientras tanto, sin insignia ni funciones del plan.
   pendingActivation Json?
   dailyStats VendorDailyStat[]
+  hourlyStats VendorHourlyStat[]
   // Bloque 198 (pedido explícito — "se podrán enviar recordatorios a los
   // usuarios en caso de que el vendedor asigne un día que sea el día para
   // cuadrar la caja"): null = recordatorio desactivado. DAILY no usa ningún
@@ -3265,6 +3288,10 @@ enum VendorNotificationType {
   ORDER_AUTO_CANCELLED
   // Pedido detenido en "Vendido" o "En camino" más horas de las que fija el admin.
   ORDER_DELAYED
+  // Bloque 160: último aviso antes de pausar una tienda por inactividad, e ideas para crecer (compartir un producto nuevo,
+  // primera venta, actualizar productos viejos). En GROWTH_TIP, refCode lleva la ruta a la que abre el aviso.
+  INACTIVITY_WARNING
+  GROWTH_TIP
 }
 
 model VendorNotification {
@@ -4608,6 +4635,35 @@ model VendorDailyStat {
   vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
   @@id([vendorId, day])
+  @@index([day])
+}
+
+// Vistas y tiempo en la ficha de cada producto, por día (hora de Cuba). Las leen el resumen semanal y la motivación de la
+// tienda para decirle en qué productos se detuvo más la gente. Product.viewCount y totalDwellMs siguen siendo el total.
+model ProductDailyStat {
+  productId String
+  vendorId  String
+  day       DateTime @db.Date
+  views     Int      @default(0)
+  dwellMs   Int      @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([productId, day])
+  @@index([vendorId, day])
+}
+
+// Visitas a la tienda y a sus productos por hora (hora de Cuba): de aquí salen el día y la hora en que más gente la mira, para
+// el aviso de antes de esa hora (jobs/vendorPeakHour.job.js). Se guardan 8 semanas.
+model VendorHourlyStat {
+  vendorId String
+  day      DateTime @db.Date
+  hour     Int
+  views    Int      @default(0)
+
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@id([vendorId, day, hour])
   @@index([day])
 }
 

@@ -50,8 +50,9 @@ function stripExistingMeta(html) {
   return html
     .replace(/<title>[\s\S]*?<\/title>\s*/i, "")
     .replace(/<meta\s+name="description"[^>]*\/?>\s*/i, "")
-    .replace(/<meta\s+property="og:[a-z:]+"[^>]*\/?>\s*/gi, "")
-    .replace(/<meta\s+name="twitter:[a-z:]+"[^>]*\/?>\s*/gi, "");
+    // Con "_" para que también salga og:image:secure_url.
+    .replace(/<meta\s+property="og:[a-z_:]+"[^>]*\/?>\s*/gi, "")
+    .replace(/<meta\s+name="twitter:[a-z_:]+"[^>]*\/?>\s*/gi, "");
 }
 
 function buildMetaHtml(meta) {
@@ -63,14 +64,19 @@ function buildMetaHtml(meta) {
     `<meta property="og:title" content="${esc(meta.title)}" />`,
     `<meta property="og:description" content="${esc(meta.description)}" />`,
     `<meta property="og:image" content="${esc(meta.image)}" />`,
+    `<meta property="og:image:secure_url" content="${esc(meta.image)}" />`,
+    // Las tres imágenes (portada, tienda y producto) son JPEG de 1200x630.
+    `<meta property="og:image:type" content="image/jpeg" />`,
     `<meta property="og:image:width" content="1200" />`,
     `<meta property="og:image:height" content="630" />`,
+    `<meta property="og:image:alt" content="${esc(meta.imageAlt)}" />`,
     // En el build no hay ruta real (llega "/index.html"): sin og:url, que la portada recibe por SSI y el resto por seo.js.
     ...(meta.url.endsWith("/index.html") ? [] : [`<meta property="og:url" content="${esc(meta.url)}" />`]),
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${esc(meta.title)}" />`,
     `<meta name="twitter:description" content="${esc(meta.description)}" />`,
     `<meta name="twitter:image" content="${esc(meta.image)}" />`,
+    `<meta name="twitter:image:alt" content="${esc(meta.imageAlt)}" />`,
   ].join("\n    ");
 }
 
@@ -82,7 +88,7 @@ function buildMetaHtml(meta) {
 export function ogMetaPlugin(env = {}) {
   const apiUrl = env.VITE_API_URL ?? "http://localhost:4000";
   const siteUrl = env.FRONTEND_URL ?? "http://localhost:5173";
-  const defaultImage = `${siteUrl}/og-baznova-3.png`;
+  const defaultImage = `${siteUrl}/og-baznova-4.jpg`;
 
   // Bloque 49: nombre de la plataforma editable desde el admin (SiteSettings)
   // — un crawler no ejecuta JS ni lee usePlatformSettings(), así que este
@@ -108,6 +114,7 @@ export function ogMetaPlugin(env = {}) {
       title: `${siteName} | Marketplace para comprar y vender en Cuba`,
       description: DEFAULT_DESCRIPTION,
       image: defaultImage,
+      imageAlt: `${siteName}, marketplace para comprar y vender en Cuba`,
       url: `${siteUrl}${path}`,
       type: "website",
       siteName,
@@ -126,6 +133,7 @@ export function ogMetaPlugin(env = {}) {
             // íconos, nunca una foto real — el logo es lo más cercano a una
             // imagen de marca real que tiene cada tienda.
             image: `${apiUrl}/og/tienda/${encodeURIComponent(storeMatch[1])}/imagen.jpg`,
+            imageAlt: `${vendor.companyName}: tienda en ${siteName}`,
             url: `${siteUrl}${path}`,
             type: "website",
             siteName,
@@ -149,6 +157,7 @@ export function ogMetaPlugin(env = {}) {
             description: truncate(product.description, 200) || `${product.name}, disponible en ${siteName}.`,
             // Misma imagen diseñada que en producción (backend og.controller.js): foto, tienda, precio y datos.
             image: `${apiUrl}/og/producto/${encodeURIComponent(productMatch[1])}/${encodeURIComponent(productMatch[2])}/imagen.jpg`,
+            imageAlt: `${product.name}, de ${product.vendor?.companyName ?? siteName}`,
             url: `${siteUrl}${path}`,
             type: "product",
             siteName,

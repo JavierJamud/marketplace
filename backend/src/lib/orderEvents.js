@@ -1,5 +1,6 @@
 import { prisma } from "./prisma.js";
 import { notifyCustomerOrderEvent } from "./notify.js";
+import { celebrateFirstDelivery } from "./growthNotices.js";
 
 // Etiquetas de cada tipo de movimiento de un pedido (se muestran en el historial del panel y en los PDF).
 export const ORDER_EVENT_LABEL = {
@@ -26,6 +27,8 @@ export async function recordOrderEvent(orderId, type, detail = null, client = pr
   try {
     await client.orderEvent.create({ data: { orderId, type, detail } });
     void notifyCustomerOrderEvent(orderId, type, detail).catch(() => {});
+    // Bloque 160: la primera venta entregada de la tienda le llega como logro, con la idea de pedir reseña y compartir.
+    if (type === "DELIVERED") void celebrateFirstDelivery(orderId).catch(() => {});
   } catch {
     /* el historial es auxiliar */
   }

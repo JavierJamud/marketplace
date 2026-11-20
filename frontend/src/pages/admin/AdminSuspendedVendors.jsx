@@ -28,6 +28,8 @@ export function SuspendedVendorsList() {
   const [reactivating, setReactivating] = useState(null);
   const [reason, setReason] = useState("");
   const [notifyVendor, setNotifyVendor] = useState(false);
+  // Pausada por inactividad: cuántos días más se muestra antes de volver a contar (Bloque 160).
+  const [graceDays, setGraceDays] = useState(30);
   const { data, isLoading, isError, refetch } = useSuspendedVendors();
 
   const invalidate = () => {
@@ -36,7 +38,7 @@ export function SuspendedVendorsList() {
   };
 
   const reactivate = useMutation({
-    mutationFn: async ({ id, reason }) => (await api.post(`/admin/vendors/${id}/reactivate`, { reason }, notifyVendorConfig(notifyVendor))).data,
+    mutationFn: async ({ id, reason, graceDays: days }) => (await api.post(`/admin/vendors/${id}/reactivate`, { reason, ...(days ? { graceDays: days } : {}) }, notifyVendorConfig(notifyVendor))).data,
     onSuccess: () => {
       toast.success("Tienda reactivada");
       invalidate();
@@ -44,6 +46,16 @@ export function SuspendedVendorsList() {
       setReason("");
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo reactivar la tienda."),
+  });
+
+  const keepPaused = useMutation({
+    mutationFn: async (id) => (await api.post(`/admin/vendors/${id}/keep-paused`)).data,
+    onSuccess: () => {
+      toast.success("Queda pausada");
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["admin-notifications"] });
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar tu decisión."),
   });
 
   const unblock = useMutation({
@@ -71,6 +83,8 @@ export function SuspendedVendorsList() {
         {!isLoading && !isError && rows.length === 0 && <p className="p-5 text-body-md text-on-surface-variant">No hay tiendas suspendidas ahora mismo.</p>}
         {rows.map((v) => {
           const isBlocked = v.isBlocked;
+          const byInactivity = v.status === "SUSPENDED" && !v.billingSuspendedAt;
+          const undecided = byInactivity && !v.inactivityReviewedAt;
           return (
             <div key={v.id} className="flex flex-col gap-2 border-b border-surface-container px-4 py-3 last:border-b-0 md:flex-row md:items-center md:gap-4">
               <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -82,7 +96,8 @@ export function SuspendedVendorsList() {
                     {v.companyName}
                   </Link>
                   <div className="text-[11.5px] text-outline">
-                    <span className={`mr-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${isBlocked ? "bg-error/10 text-error" : "bg-secondary/10 text-secondary"}`}>{isBlocked ? "Bloqueada" : v.billingSuspendedAt ? "Suspendida por falta de pago" : "Suspendida por inactividad"}</span>
+                    <span className={`mr-1.5 inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-bold ${isBlocked ? "bg-error/10 text-error" : "bg-secondary/10 text-secondary"}`}>{isBlocked ? "Bloqueada" : v.billingSuspendedAt ? "Suspendida por falta de pago" : "Suspendida por inactividad"}</span>
+                    {undecided && <span className="mr-1.5 inline-block whitespace-nowrap rounded-full bg-[#fff1d6] px-2 py-0.5 text-[10.5px] font-bold text-[#6b4500]">Por decidir</span>}
                     desde {fmtDate(isBlocked ? v.blockedAt : v.suspendedAt)} · entró por última vez {fmtDate(v.user?.lastLoginAt)}
                   </div>
                 </div>
@@ -97,6 +112,11 @@ export function SuspendedVendorsList() {
                     Desbloquear
                   </button>
                 )}
+                {undecided && (
+                  <button type="button" onClick={() => keepPaused.mutate(v.id)} disabled={keepPaused.isPending} className="min-h-10 rounded-lg border border-outline-variant px-3 text-[12.5px] font-semibold text-on-surface disabled:opacity-50">
+                    Dejar pausada
+                  </button>
+                )}
                 {v.status === "SUSPENDED" && (
                   <button
                     type="button"
@@ -104,6 +124,7 @@ export function SuspendedVendorsList() {
                       setReactivating(v);
                       setReason("");
                       setNotifyVendor(false);
+                      setGraceDays(30);
                     }}
                     className="min-h-10 rounded-lg bg-verified-dark px-3 text-[12.5px] font-semibold text-white"
                   >
@@ -124,13 +145,32 @@ export function SuspendedVendorsList() {
           // igual que en la ficha de la tienda (AdminVendorManage.jsx).
           reactivating?.billingSuspendedAt
             ? "Vuelve a verse en todo el sitio y a recibir pedidos. Si su pago ya venció, tendrá una semana para pagar su plan; si no paga, se vuelve a suspender. Se le avisa por correo con el motivo que escribas."
-            : "Vuelve a verse en todo el sitio y su dueño puede volver a entrar al panel. Se le avisa por correo con el motivo que escribas."
+            : `Vuelve a verse en todo el sitio durante ${graceDays} días. Si en ese tiempo nadie entra a su panel, se le avisa 3 días antes y se vuelve a pausar. Se le avisa por correo con el motivo que escribas.`
         }
         confirmLabel={reactivate.isPending ? "Reactivando..." : "Sí, reactivar"}
         confirmDisabled={reason.trim().length < 5 || reactivate.isPending}
-        onConfirm={() => reactivate.mutate({ id: reactivating.id, reason: reason.trim() })}
+        onConfirm={() => reactivate.mutate({ id: reactivating.id, reason: reason.trim(), graceDays: reactivating.billingSuspendedAt ? null : graceDays })}
         onCancel={() => setReactivating(null)}
       >
+        {reactivating && !reactivating.billingSuspendedAt && (
+          <div className="mb-3">
+            <p className="mb-1.5 text-[12.5px] font-semibold text-on-surface">Mostrarla durante</p>
+            <div role="radiogroup" aria-label="Días que se muestra" className="flex gap-2">
+              {[30, 60, 90].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  role="radio"
+                  aria-checked={graceDays === d}
+                  onClick={() => setGraceDays(d)}
+                  className={`min-h-10 flex-1 rounded-lg border px-3 text-[13px] font-semibold ${graceDays === d ? "border-verified-dark bg-verified-dark text-white" : "border-outline-variant text-on-surface"}`}
+                >
+                  {d} días
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}

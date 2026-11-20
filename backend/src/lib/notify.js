@@ -19,6 +19,8 @@ export const PUSH_CATEGORIES = {
   stock: { audience: "VENDOR", label: "Stock bajo", hint: "Productos que se están agotando." },
   reviews: { audience: "VENDOR", label: "Reseñas", hint: "Reseñas nuevas de tus productos y de tu tienda." },
   account: { audience: "VENDOR", label: "Avisos de la plataforma", hint: "Verificación, suscripción, autorizaciones y respuestas del equipo." },
+  growth: { audience: "VENDOR", label: "Ideas para vender más", hint: "Compartir un producto nuevo, tu primera venta y productos que conviene actualizar." },
+  favorites: { audience: "CLIENT", label: "Lo que te interesa", hint: "Cuando vuelve a haber un producto que pediste o baja de precio uno de tus favoritos." },
   vendors: { audience: "ADMIN", label: "Tiendas y verificaciones", hint: "Tiendas nuevas, verificaciones y pagos por revisar." },
   approvals: { audience: "ADMIN", label: "Solicitudes y reportes", hint: "Solicitudes, sugerencias, casos de soporte y reportes." },
   errors: { audience: "ADMIN", label: "Errores", hint: "Errores de la plataforma y de la inteligencia artificial." },
@@ -51,14 +53,15 @@ export async function vendorUserIds(vendorId) {
 // instalada va el push si la persona tiene varias en el mismo dispositivo (si no, se elige por la categoría).
 // `image`: foto para el aviso del teléfono (Android la muestra grande; iOS no muestra imágenes en avisos web).
 // `type`: el tipo de aviso de la tienda (NEW_ORDER, ORDER_OVERDUE...), para que la página decida cómo mostrarlo.
-export async function notifyUsers(userIds, { category, title, body, url = "/", tag, ttl, urgency, detail, app, image, type } = {}) {
+// `whatsapp: false`: sin el WhatsApp de cliente (las promociones van por su propia cola, con su permiso y su tope semanal).
+export async function notifyUsers(userIds, { category, title, body, url = "/", tag, ttl, urgency, detail, app, image, type, whatsapp = true } = {}) {
   const ids = [...new Set(userIds.filter(Boolean))];
   if (!ids.length) return;
   for (const id of ids) sendToUser(id, "notify", { category, title, body, url, tag, detail, type, at: Date.now() });
   refreshUsers(ids);
   // WhatsApp: los avisos de cliente van también al número que cada persona confirmó. No espera ni depende de si tiene
   // la página abierta, y un fallo ahí no toca los demás canales.
-  if (PUSH_CATEGORIES[category]?.audience === "CLIENT") {
+  if (whatsapp && PUSH_CATEGORIES[category]?.audience === "CLIENT") {
     void enqueueCustomerNotice(ids, { category, title, body, url, detail, type }).catch((err) => console.error("[whatsapp] aviso a cliente:", err.message));
   }
   await pushToUsers(ids, { category, title, body, url, tag, ttl, urgency, app: app ?? APP_FOR_AUDIENCE[PUSH_CATEGORIES[category]?.audience], image });
@@ -132,7 +135,10 @@ const VENDOR_NOTIF_CATEGORY = {
   NEW_ORDER: "orders", ORDER_CANCELLED_BY_CUSTOMER: "orders", ORDER_EDITED_BY_CUSTOMER: "orders", ORDER_OVERDUE: "orders", SUPPORT_CASE: "orders",
   ORDER_REMINDER: "orders", ORDER_CANCEL_WARNING: "orders", ORDER_AUTO_CANCELLED: "orders", ORDER_DELAYED: "orders",
   NEW_CUSTOMER: "customers", NEW_MESSAGE: "messages", LOW_STOCK: "stock", VENDOR_STAFF_OUT_OF_STOCK: "stock",
+  GROWTH_TIP: "growth",
 };
+// Bloque 160: el tipo de WhatsApp de algunos avisos no sale de su categoría (ver whatsapp/outbox.js, vendorNoticeKind).
+const VENDOR_NOTIF_WHATSAPP = { INACTIVITY_WARNING: "VENDOR:inactivity", GROWTH_TIP: "VENDOR:growth" };
 const VENDOR_NOTIF_URL = {
   NEW_ORDER: "/vendedor/pedidos", ORDER_CANCELLED_BY_CUSTOMER: "/vendedor/pedidos", ORDER_EDITED_BY_CUSTOMER: "/vendedor/pedidos",
   ORDER_OVERDUE: "/vendedor/pedidos", NEW_CUSTOMER: "/vendedor/clientes", NEW_MESSAGE: "/vendedor/mensajes", LOW_STOCK: "/vendedor/productos",
@@ -172,8 +178,10 @@ async function onCreated({ model, args, result }) {
       // El de pedido atrasado lleva su propia etiqueta: si usara la del pedido nuevo, el sistema lo trataría como el mismo aviso.
       const followUp = ORDER_FOLLOW_UP_TAG[result.type];
       const tag = followUp ? `${followUp}-${result.refCode}` : planBilling ? `plan-billing-${result.vendorId}` : `vn-${result.refCode ?? result.id}`;
-      const link = followUp && result.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(result.refCode)}` : url;
-      return notifyVendor(result.vendorId, { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type, ...(planBilling ? { whatsappKind: "VENDOR:subscription" } : {}) });
+      // GROWTH_TIP lleva en refCode la ruta que abre (el producto para compartir, Productos...).
+      const growthPath = result.type === "GROWTH_TIP" && String(result.refCode ?? "").startsWith("/") ? result.refCode : null;
+      const link = growthPath ?? (followUp && result.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(result.refCode)}` : url);
+      return notifyVendor(result.vendorId, { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type, ...(planBilling ? { whatsappKind: "VENDOR:subscription" } : VENDOR_NOTIF_WHATSAPP[result.type] ? { whatsappKind: VENDOR_NOTIF_WHATSAPP[result.type] } : {}) });
     }
     case "Vendor": {
       // Por WhatsApp sale aparte, con los datos de la tienda (notifyAdminsNewVendor).
@@ -192,7 +200,8 @@ async function onCreated({ model, args, result }) {
     case "Report":
       return notifyAdmins({ category: "approvals", title: "Nuevo reporte", body: "Alguien reportó un producto, una tienda o un anuncio.", url: "/admin/reportes-fraude", tag: `rep-${result.id}` });
     case "Review":
-      return notifyVendor(result.vendorId, { category: "reviews", title: "Reseña nueva", body: String(result.comment ?? "").slice(0, 140) || "Recibiste una reseña.", url: "/vendedor/resenas", tag: `rev-${result.id}` });
+      // Bloque 160: una reseña de 4 o 5 estrellas trae la idea de compartirla.
+      return notifyVendor(result.vendorId, { category: "reviews", title: Number(result.rating) >= 4 ? "Reseña nueva: ¡te felicitan!" : "Reseña nueva", body: `${String(result.comment ?? "").slice(0, 140) || "Recibiste una reseña."}${Number(result.rating) >= 4 ? " Respóndela y compártela: una buena reseña convence a quien todavía no te conoce." : ""}`, url: "/vendedor/resenas", tag: `rev-${result.id}` });
     case "VendorCustomer": {
       const v = args?.data;
       await prisma.vendorNotification.create({ data: { vendorId: result.vendorId, type: "NEW_CUSTOMER", title: "Cliente nuevo", body: `${result.name ?? v?.name ?? "Un cliente"} te compró por primera vez.` } });
