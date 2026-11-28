@@ -26,6 +26,24 @@ export function areaFor(pathname) {
 
 const SESSION_KEY = "baznova_visit_started";
 
+// Recorrido de compra para el resumen del admin: cada paso se cuenta una vez por visita (pestaña). Solo compradores: quien
+// entra como tienda, admin o socio no puede comprar y no se cuenta (lo decide quien llama, ver countsAsShopper).
+export const countsAsShopper = (user) => !user || user.role === "CUSTOMER";
+const funnelSeen = new Set();
+
+export function trackFunnel(step) {
+  const key = `baznova_funnel_${step}`;
+  if (funnelSeen.has(key)) return;
+  funnelSeen.add(key);
+  try {
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+  } catch {
+    /* sin almacenamiento: se cuenta una vez mientras la página siga abierta */
+  }
+  api.post("/traffic/view", { area: `embudo-${step}` }).catch(() => {});
+}
+
 export function useSiteTraffic() {
   const { pathname } = useLocation();
   useEffect(() => {

@@ -12,6 +12,7 @@ import { ProductImageLinksPanel } from "./AdminLocations.jsx";
 import { MaintenanceCard } from "../../components/admin/MaintenanceCard.jsx";
 import { PwaSettingsCard } from "../../components/admin/PwaSettingsCard.jsx";
 import { CustomerRemindersCard } from "../../components/admin/CustomerRemindersCard.jsx";
+import { StoreSetupReminderCard } from "../../components/admin/StoreSetupReminderCard.jsx";
 import { OrderFollowUpCard } from "../../components/admin/OrderFollowUpCard.jsx";
 
 // Pedido explícito: una sola sección "Configuración" con TODOS los ajustes del
@@ -46,6 +47,7 @@ export default function AdminSettings() {
           <MaintenanceCard />
           <PwaSettingsCard />
           <CustomerRemindersCard />
+          <StoreSetupReminderCard />
           <AdminBranding mode="general" />
         </div>
       )}

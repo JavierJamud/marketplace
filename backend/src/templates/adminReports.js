@@ -8,6 +8,13 @@ const fmt = (n) => Number(n ?? 0).toLocaleString("es-CU", { maximumFractionDigit
 const site = () => String(env.frontendUrl).replace(/\/+$/, "");
 const strong = (t) => `<strong style="color:#1b1c1d;">${t}</strong>`;
 const yesNo = (v) => (v ? "Sí" : "No");
+const QUIET_MAX = 20;
+
+// Enlace para escribirle a la persona por WhatsApp, con el saludo ya puesto (el admin decide si lo envía).
+function waWrite(phone, text) {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  return digits.length >= 8 ? ` · <a href="https://wa.me/${digits}?text=${encodeURIComponent(text)}" style="color:#1a5f60;">Escribir por WhatsApp</a>` : "";
+}
 
 function list(title, items, render) {
   if (!items?.length) return "";
@@ -92,6 +99,11 @@ export async function adminWeeklySummaryEmail(r) {
       ${list("Provincias y países con más altas", r.geo.top, (g) => `${esc(g.name)}: ${fmt(g.vendors)} ${g.vendors === 1 ? "tienda" : "tiendas"} y ${fmt(g.customers)} ${g.customers === 1 ? "cliente" : "clientes"}`)}
       ${list("Tiendas con más pedidos", r.topStores, (v) => `${esc(v.companyName)}: ${fmt(v.orders)} ${v.orders === 1 ? "pedido" : "pedidos"}`)}
       ${list("Lo más buscado esta semana", r.searches, (t) => `${esc(t.term)} (${fmt(t.count)} ${t.count === 1 ? "búsqueda" : "búsquedas"} en total)`)}
+      ${r.purchase ? `${grid("Del carrito al pedido (visitas)", r.purchase.steps.map((x) => [esc(x.label), fmt(x.visits), before(x.previous)]))}${smallNote(`Cuenta visitas, no personas, y no incluye a quien entra como tienda o admin.${r.purchase.since ? ` Se mide desde el ${esc(r.purchase.since)}.` : ""}`)}` : ""}
+      ${list(`Tiendas que no entraron en 7 días (${fmt(r.quietStores?.length ?? 0)})`, r.quietStores?.slice(0, QUIET_MAX), (v) => `<a href="${site()}/admin/tiendas/${v.id}" style="color:#1a5f60;font-weight:700;">${esc(v.companyName)}</a>: hace ${fmt(v.days)} días${waWrite(v.whatsapp, `Hola, te escribo de ${siteName}. ¿Cómo va tu tienda ${v.companyName}? Si necesitas ayuda con tus productos o pedidos, aquí estoy.`)}`)}
+      ${r.quietStores?.length > QUIET_MAX ? smallNote(`Se muestran ${QUIET_MAX}. Todas están en Admin > Actividad.`) : ""}
+      ${list(`Registros sin terminar (${fmt(r.pending?.total ?? 0)})`, r.pending?.people, (p) => `${strong(esc(p.fullName ?? "Sin nombre"))}, ${esc(p.email)}: hace ${fmt(p.days)} ${p.days === 1 ? "día" : "días"}${waWrite(p.phone, `Hola, te escribo de ${siteName}. Vi que empezaste a crear tu tienda. ¿Te ayudo a terminarla?`)}`)}
+      ${r.pending?.total > (r.pending?.people.length ?? 0) ? smallNote(`Se muestran ${fmt(r.pending.people.length)}. Los demás están en Admin > Configuración.`) : ""}
       ${list("Panel de las tiendas: lo más usado", r.panel.top, (s) => `${esc(s.label)}: ${fmt(s.stores)} ${s.stores === 1 ? "tienda" : "tiendas"}, ${fmt(s.minutes)} min`)}
       ${list("Panel de las tiendas: lo menos usado", r.panel.least, (s) => `${esc(s.label)}: ${fmt(s.stores)} ${s.stores === 1 ? "tienda" : "tiendas"}`)}
       ${list("Revisión del sistema", r.scan, (x) => esc(x))}

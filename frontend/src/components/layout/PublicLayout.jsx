@@ -1,4 +1,6 @@
-import { Suspense } from "react";
+import { countsAsShopper, trackFunnel } from "../../lib/siteTraffic.js";
+import { useCart } from "../../context/CartContext.jsx";
+import { Suspense, useEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { PageLoader } from "../ui/PageLoader.jsx";
 import { Header } from "./Header.jsx";
@@ -25,7 +27,13 @@ export function PublicLayout() {
   // Bloque 194: /targeted-offers/me exige sesión — un visitante anónimo
   // nunca debe ni intentar la llamada (mismo criterio que cualquier otra
   // query gateada por `user` en el resto del sitio).
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  // Recorrido de compra: una visita con productos en el carrito.
+  const { items: cartItems } = useCart();
+  const hasCart = cartItems.length > 0;
+  useEffect(() => {
+    if (!authLoading && hasCart && countsAsShopper(user)) trackFunnel("carrito");
+  }, [authLoading, hasCart, user]);
   // Los avisos del sitio esperan a que el lugar esté resuelto y las cookies aceptadas (ver FlowContext).
   const { canShowPopups } = useFlow();
 

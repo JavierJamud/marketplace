@@ -231,6 +231,7 @@ enum EmailType {
   // Avisos al cliente de su programa de puntos: puntos ganados (con bono), regalados o quitados por la tienda, y devueltos
   // o quitados por un pedido anulado.
   LOYALTY_POINTS
+  STORE_SETUP_REMINDER
 }
 
 enum EmailStatus {
@@ -987,6 +988,8 @@ model User {
   // Como mucho uno por semana, sea de la tienda que sea (jobs/customerReminders.job.js).
   whatsappPromos      Boolean   @default(false)
   lastWhatsappPromoAt DateTime?
+  // Ya se le recordó que termine de crear su tienda (una sola vez).
+  storeSetupReminderAt DateTime?
 
   // Bloque 241: lista de clientes del admin (filtra por rol y ordena por
   // fecha de registro con miles de filas).
@@ -2831,6 +2834,8 @@ model SiteSettings {
   pwaEnabled Boolean @default(true)
   // Recordatorios automáticos a clientes (carrito sin terminar, puntos y ofertas de tiendas que visitaron).
   customerRemindersEnabled Boolean @default(true)
+  // Recordatorio a quien se registró para vender y no creó su tienda (jobs/storeSetupReminder.job.js).
+  storeSetupReminderEnabled Boolean @default(true)
   // Pedidos que la tienda no responde (jobs/orderOverdue.job.js): recordatorio a la tienda, aviso de que se cerrará y cierre
   // automático con aviso amable al cliente. Horas contadas desde que se hizo el pedido (o desde que la tienda lo reactivó).
   orderFollowUpEnabled    Boolean @default(true)

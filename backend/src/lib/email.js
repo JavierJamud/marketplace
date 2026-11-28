@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { storeSetupReminderEmail } from "../templates/storeSetupReminder.js";
 import { moderationNoticeEmail } from "../templates/moderationNotice.js";
 import { restockEmail, priceDropEmail } from "../templates/customerInterest.js";
 import { randomUUID } from "node:crypto";
@@ -577,6 +578,14 @@ export async function sendVendorInactivityReminderEmail(vendor, daysInactive) {
   const { subject, html } = await vendorInactivityReminderEmail({ vendor, daysInactive });
   const result = await sendViaResend({ to: vendor.user.email, subject, html });
   await logEmail({ vendorId: vendor.id, orderId: null, type: "VENDOR_INACTIVITY_REMINDER", to: vendor.user.email, subject, result });
+  return result;
+}
+
+// Registro de vendedor sin terminar (jobs/storeSetupReminder.job.js). Sin tienda todavía: vendorId null.
+export async function sendStoreSetupReminderEmail(user) {
+  const { subject, html } = await storeSetupReminderEmail({ user });
+  const result = await sendViaResend({ to: user.email, subject, html });
+  await logEmail({ vendorId: null, orderId: null, type: "STORE_SETUP_REMINDER", to: user.email, subject, result });
   return result;
 }
 

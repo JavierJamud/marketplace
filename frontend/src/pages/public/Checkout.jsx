@@ -1,3 +1,4 @@
+import { countsAsShopper, trackFunnel } from "../../lib/siteTraffic.js";
 import { useState, useMemo, useEffect } from "react";
 import { useShippingQuote } from "../../lib/useShippingQuote.js";
 import { itemsTotalsByCurrency, combineTotalsLabel, shippingRowText, lineShippingText } from "../../lib/shipping.js";
@@ -79,10 +80,19 @@ function buildOrderWhatsAppText(info) {
   return lines.join("\n");
 }
 
+// Las mismas reglas del servidor (orders.controller.js, createOrderSchema).
+const E164 = /^\+\d{7,15}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PERSON_NAME = /^[\p{L}\p{M} '’.-]+$/u;
+const isPersonName = (value) => {
+  const name = value.trim();
+  return name.length >= 2 && name.length <= 80 && PERSON_NAME.test(name);
+};
+
 export default function Checkout() {
   const { siteName } = usePlatformSettings();
   const { items, vendorId, vendorName, vendorSlug, vendorColor, clearCart, updateQuantity, removeItem, discount, setDiscount, clearDiscount, point } = useCart();
-  const { user, logout } = useAuth();
+  const { user, logout, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [done, setDone] = useState(false);
   const [confirmedInfo, setConfirmedInfo] = useState(null);
@@ -318,13 +328,34 @@ export default function Checkout() {
     return municipalitiesForProvince.find((m) => m.id === form.municipalityId)?.name ?? null;
   }, [form.municipalityId, municipalitiesForProvince]);
 
-  const allFieldsFilled =
-    form.customerName.trim() &&
-    form.customerPhone.trim() &&
-    form.customerEmail.trim() &&
-    (pickup || (form.provinceId && (form.municipalityId || (writingCity && form.cityOther.trim())) && form.address.trim())) &&
-    (!form.forSomeoneElse ||
-      (form.recipientName.trim().length >= 2 && /^\+\d{7,15}$/.test(form.recipientPhone) && isValidId(form.recipientIdType, form.recipientIdNumber)));
+  // Qué falta para confirmar, en el orden del formulario y con las mismas reglas que comprueba el servidor
+  // (createOrderSchema): así el cliente ve qué campo es y no un error después de enviar.
+  const phoneToSend = /^\+/.test(form.customerPhone.trim()) ? form.customerPhone.trim() : `+${form.customerPhone.replace(/\D/g, "")}`;
+  const missing = [
+    !isPersonName(form.customerName) && ["co-nombre", "Nombre y apellido"],
+    !E164.test(phoneToSend) && ["co-telefono", "Teléfono"],
+    !EMAIL.test(form.customerEmail.trim()) && ["co-correo", "Correo"],
+    form.forSomeoneElse && !isPersonName(form.recipientName) && ["co-recibe-nombre", "Nombre de quien recibe"],
+    form.forSomeoneElse && !E164.test(form.recipientPhone) && ["co-recibe-telefono", "Teléfono de quien recibe"],
+    form.forSomeoneElse && !isValidId(form.recipientIdType, form.recipientIdNumber) && ["co-recibe-documento", "Documento de quien recibe"],
+    !pickup && !form.provinceId && ["co-provincia", "Provincia o estado"],
+    !pickup && form.provinceId && !(form.municipalityId || (writingCity && form.cityOther.trim())) && ["co-municipio", isStateSelected ? "Ciudad" : "Municipio"],
+    !pickup && !form.address.trim() && ["co-direccion", "Dirección"],
+  ].filter(Boolean);
+  const allFieldsFilled = missing.length === 0;
+  // Lleva la pantalla al campo que falta y lo deja listo para escribir.
+  const goToField = (id) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    const field = box.matches("input, select, textarea") ? box : box.querySelector('input[type="tel"]') ?? box.querySelector("input, select, textarea, button");
+    field?.scrollIntoView({ block: "center" });
+    field?.focus({ preventScroll: true });
+  };
+  // Recorrido de compra (resumen del admin): llegó al formulario de pago con productos.
+  const shopperHere = !authLoading && countsAsShopper(user) && items.length > 0 && !done;
+  useEffect(() => {
+    if (shopperHere) trackFunnel("pago");
+  }, [shopperHere]);
   const recipientIdError = form.forSomeoneElse ? idError(form.recipientIdType, form.recipientIdNumber) : null;
 
   // Envío (servidor): cambia con los productos, las cantidades y la provincia de entrega.
@@ -353,7 +384,7 @@ export default function Checkout() {
           customerName: form.customerName,
           // El teléfono de una cuenta puede estar guardado sin el "+" del código de país: el servidor lo exige.
           customerPhone: /^\+/.test(form.customerPhone.trim()) ? form.customerPhone.trim() : `+${form.customerPhone.replace(/\D/g, "")}`,
-          customerEmail: form.customerEmail,
+          customerEmail: form.customerEmail.trim(),
           recipientName: form.forSomeoneElse ? form.recipientName.trim() : undefined,
           recipientPhone: form.forSomeoneElse ? form.recipientPhone : undefined,
           recipientIdType: form.forSomeoneElse ? form.recipientIdType : undefined,
@@ -370,7 +401,9 @@ export default function Checkout() {
           clientInfo: clientInfo(),
         })
       ).data,
+    onMutate: () => trackFunnel("confirmar"),
     onSuccess: ({ order }) => {
+      trackFunnel("pedido");
       // Bloque 68: se captura todo lo necesario para armar el mensaje de
       // WhatsApp bien formateado (con los datos reales que el cliente
       // ACABA de completar en el formulario) sin tener que reconsultar nada.
@@ -434,6 +467,7 @@ export default function Checkout() {
       window.scrollTo(0, 0);
     },
     onError: (err) => {
+      trackFunnel("fallo");
       const insufficientStock = err.response?.data?.details?.insufficientStock;
       if (err.response?.status === 409 && insufficientStock?.length) {
         for (const item of insufficientStock) {
@@ -674,22 +708,29 @@ export default function Checkout() {
             </p>
             <div className="mb-3 flex flex-col gap-3">
               <input
+                id="co-nombre"
                 data-guard="name"
                 autoComplete="name"
                 placeholder="Nombre y apellido completo *"
+                aria-label="Nombre y apellido completo"
                 value={form.customerName}
                 onChange={(e) => setForm({ ...form, customerName: e.target.value })}
                 className="h-11 w-full rounded border border-outline-variant bg-surface-container-lowest px-3.5 text-body-md outline-none focus:border-tertiary-accent"
               />
-              <PhoneInput
-                anyCountry
-                label="Tu teléfono (de cualquier país)"
-                value={form.customerPhone}
-                onChange={(val) => setForm((f) => ({ ...f, customerPhone: val }))}
-              />
+              <div id="co-telefono">
+                <PhoneInput
+                  anyCountry
+                  label="Tu teléfono (de cualquier país) *"
+                  value={form.customerPhone}
+                  onChange={(val) => setForm((f) => ({ ...f, customerPhone: val }))}
+                />
+              </div>
               <input
+                id="co-correo"
                 type="email"
+                autoComplete="email"
                 placeholder="Correo electrónico *"
+                aria-label="Correo electrónico"
                 value={form.customerEmail}
                 onChange={(e) => setForm({ ...form, customerEmail: e.target.value })}
                 className="h-11 w-full rounded border border-outline-variant bg-surface-container-lowest px-3.5 text-body-md outline-none focus:border-tertiary-accent"
@@ -719,13 +760,17 @@ export default function Checkout() {
               {form.forSomeoneElse && (
                 <div className="mt-3 flex flex-col gap-3">
                   <input
+                    id="co-recibe-nombre"
                     data-guard="name"
                     placeholder="Nombre y apellido de quien recibe *"
+                    aria-label="Nombre y apellido de quien recibe"
                     value={form.recipientName}
                     onChange={(e) => setForm((f) => ({ ...f, recipientName: e.target.value }))}
                     className="h-11 w-full rounded border border-outline-variant bg-surface-container-lowest px-3.5 text-body-md outline-none focus:border-tertiary-accent"
                   />
-                  <PhoneInput anyCountry label="Teléfono de quien recibe" value={form.recipientPhone} onChange={(val) => setForm((f) => ({ ...f, recipientPhone: val }))} />
+                  <div id="co-recibe-telefono">
+                    <PhoneInput anyCountry label="Teléfono de quien recibe *" value={form.recipientPhone} onChange={(val) => setForm((f) => ({ ...f, recipientPhone: val }))} />
+                  </div>
                   {/* Documento de quien recibe: la tienda lo comprueba al entregar, así el pedido llega a la persona correcta. */}
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
                     <select
@@ -741,6 +786,7 @@ export default function Checkout() {
                       ))}
                     </select>
                     <input
+                      id="co-recibe-documento"
                       aria-label="Número de documento de quien recibe"
                       aria-invalid={!!recipientIdError}
                       inputMode={form.recipientIdType === "CU_ID" ? "numeric" : "text"}
@@ -820,6 +866,8 @@ export default function Checkout() {
               {/* State / Province & Municipality inputs */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <select
+                  id="co-provincia"
+                  aria-label="Provincia o estado"
                   value={form.provinceId}
                   onChange={(e) => {
                     setCityIsOther(false);
@@ -838,17 +886,20 @@ export default function Checkout() {
                 {/* Provincia de Cuba: municipio de la lista. Estado de otro país: ciudad de la lista o, si no aparece (y la tienda no
                     limitó sus ciudades), escrita. Las listas largas se buscan escribiendo. */}
                 {form.provinceId && !writingCity && deliverableMunicipalities.length >= 15 && (
-                  <ComboSelect
-                    value={form.municipalityId}
-                    onChange={(v) => setForm({ ...form, municipalityId: v, cityOther: "" })}
-                    options={deliverableMunicipalities.map((m) => ({ value: m.id, label: m.name }))}
-                    maxShown={80}
-                    placeholder={isStateSelected ? "Ciudad * (escribe para buscar)" : "Municipio * (escribe para buscar)"}
-                    emptyText={isStateSelected ? "Ninguna ciudad coincide." : "Ningún municipio coincide."}
-                  />
+                  <div id="co-municipio">
+                    <ComboSelect
+                      value={form.municipalityId}
+                      onChange={(v) => setForm({ ...form, municipalityId: v, cityOther: "" })}
+                      options={deliverableMunicipalities.map((m) => ({ value: m.id, label: m.name }))}
+                      maxShown={80}
+                      placeholder={isStateSelected ? "Ciudad * (escribe para buscar)" : "Municipio * (escribe para buscar)"}
+                      emptyText={isStateSelected ? "Ninguna ciudad coincide." : "Ningún municipio coincide."}
+                    />
+                  </div>
                 )}
                 {form.provinceId && !writingCity && deliverableMunicipalities.length > 0 && deliverableMunicipalities.length < 15 && (
                   <select
+                    id="co-municipio"
                     value={form.municipalityId}
                     onChange={(e) => setForm({ ...form, municipalityId: e.target.value, cityOther: "" })}
                     aria-label={isStateSelected ? "Ciudad" : "Municipio"}
@@ -862,6 +913,7 @@ export default function Checkout() {
                 )}
                 {form.provinceId && writingCity && (
                   <input
+                    id="co-municipio"
                     placeholder="Ciudad *"
                     aria-label="Ciudad"
                     value={form.cityOther}
@@ -884,7 +936,9 @@ export default function Checkout() {
               </div>
 
               <textarea
+                id="co-direccion"
                 placeholder="Dirección exacta de entrega y referencias *"
+                aria-label="Dirección exacta de entrega y referencias"
                 value={form.address}
                 onChange={(e) => setForm({ ...form, address: e.target.value })}
                 className="min-h-[74px] w-full resize-y rounded border border-outline-variant bg-surface-container-lowest px-3.5 py-3 text-body-md outline-none focus:border-tertiary-accent"
@@ -1013,14 +1067,28 @@ export default function Checkout() {
             <button
               onClick={() => placeOrder.mutate()}
               disabled={!allFieldsFilled || placeOrder.isPending}
+              aria-describedby={allFieldsFilled ? undefined : "co-faltan"}
               className="w-full h-12 rounded-xl bg-secondary-container text-label-lg font-bold text-on-secondary-container shadow-md hover:bg-secondary-container/90 disabled:opacity-40 transition-all"
             >
               {placeOrder.isPending ? "Confirmando pedido..." : "Confirmar pedido"}
             </button>
             {!allFieldsFilled && (
-              <p className="mt-2 text-center text-[11.5px] text-outline">
-                Completa todos los campos requeridos para confirmar.
-              </p>
+              <div id="co-faltan" className="mt-3">
+                <p className="text-center text-[13px] text-on-surface-variant">Para confirmar te falta:</p>
+                <ul className="mt-1.5 flex flex-wrap justify-center gap-2">
+                  {missing.map(([id, text]) => (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        onClick={() => goToField(id)}
+                        className="min-h-11 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 text-[13px] font-semibold text-on-surface hover:border-tertiary-accent"
+                      >
+                        {text}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         </div>

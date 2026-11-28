@@ -4,6 +4,7 @@ import { unlink } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { publicCatalog } from "../lib/catalog.js";
 import { prisma } from "../lib/prisma.js";
+import { pendingRegistrations } from "../lib/pendingRegistrations.js";
 import { AppError } from "../utils/AppError.js";
 import { env } from "../config/env.js";
 import { getAllPlanConfigs, getPlanConfig, buildPlanIncludes, publicPlan, isValidPlanKey, PLAN_KEY_PATTERN } from "../lib/planConfig.js";
@@ -425,6 +426,24 @@ export async function updateCustomerRemindersSettings(req, res) {
   const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
   const settings = await getOrCreateSettings();
   await prisma.siteSettings.update({ where: { id: settings.id }, data: { customerRemindersEnabled: enabled } });
+  res.json({ enabled });
+}
+
+// Registros sin terminar (Admin > Configuración): el interruptor del recordatorio y quiénes son.
+export async function getStoreSetupReminder(_req, res) {
+  const settings = await getOrCreateSettings();
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const [sent30d, pending] = await Promise.all([
+    prisma.emailLog.count({ where: { type: "STORE_SETUP_REMINDER", status: "SENT", createdAt: { gte: since } } }),
+    pendingRegistrations({ limit: 50 }),
+  ]);
+  res.json({ enabled: settings.storeSetupReminderEnabled, sent30d, ...pending });
+}
+
+export async function updateStoreSetupReminder(req, res) {
+  const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+  const settings = await getOrCreateSettings();
+  await prisma.siteSettings.update({ where: { id: settings.id }, data: { storeSetupReminderEnabled: enabled } });
   res.json({ enabled });
 }
 
