@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/Button.jsx";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
 import { UsageOverview } from "../../components/admin/VendorUsage.jsx";
+import { AdminWeeklySummaryCard } from "../../components/admin/AdminWeeklySummaryCard.jsx";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { Chip, ChipRow } from "../../components/ui/Chip.jsx";
 
@@ -139,6 +140,8 @@ export default function AdminActivityLog() {
       <p className="mb-[22px] text-[13.5px] text-outline">
         Registro de las acciones de vendedores, clientes y administración, y qué tiendas y clientes más usan la plataforma. Toca una acción para ver la hora exacta, la sección, el motivo, la IP y el dispositivo.
       </p>
+
+      <AdminWeeklySummaryCard />
 
       <UsageOverview />
 

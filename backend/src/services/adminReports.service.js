@@ -18,6 +18,8 @@ import { enqueueAdminNewVendor, enqueueAdminWeekly } from "../whatsapp/outbox.js
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKLY_SCOPE = "weekly:admin";
+// Los envíos a mano se anotan aparte: no cuentan como "ya salió el de esta semana" y el del sábado sale igual.
+const WEEKLY_MANUAL_SCOPE = "weekly:admin:manual";
 const ERROR_ORIGIN_LABEL = { BOT_TIENDA: "chat de tiendas", BOT_GENERAL: "chat general", EMAIL_RESEND: "correo", STRIPE: "pagos con tarjeta", TRANSCRIPCION_AUDIO: "audios", AI_HEALTH_CHECK: "revisión de la IA", REPORTE_USUARIO: "reportes de usuarios", PAGINA: "páginas del sitio", OTRO: "otros", TIENDA: "tiendas", GENERAL: "general" };
 const dateLabel = (d) => new Intl.DateTimeFormat("es-ES", { timeZone: "America/Havana", day: "numeric", month: "long" }).format(d);
 const dateTimeLabel = (d) => new Intl.DateTimeFormat("es-ES", { timeZone: "America/Havana", dateStyle: "long", timeStyle: "short" }).format(d) + " (hora de Cuba)";
@@ -275,23 +277,55 @@ Máximo 5 sugerencias y 5 correcciones, cada detalle en una o dos oraciones.`;
   return { ...report, insight };
 }
 
-// `force` (envío a mano) lo manda aunque ya haya salido uno esta semana.
-export async function sendAdminWeeklySummary({ force = false } = {}) {
+// `force` (envío a mano) lo manda aunque ya haya salido uno esta semana. `build`, `deliver` y `notify` se cambian en las
+// pruebas.
+export async function sendAdminWeeklySummary({ force = false, build = buildAdminWeeklySummary, deliver = sendToAdmins, notify = enqueueAdminWeekly } = {}) {
   if (!force) {
     const last = await prisma.usageInsight.findUnique({ where: { scope: WEEKLY_SCOPE }, select: { updatedAt: true } });
     if (last && Date.now() - last.updatedAt.getTime() < 6 * DAY_MS) return { skipped: "ya_enviado" };
   }
-  const report = await buildAdminWeeklySummary();
-  const { to, ok } = await sendToAdmins("ADMIN_WEEKLY_SUMMARY", await adminWeeklySummaryEmail(report));
+  const report = await build();
+  const { to, ok } = await deliver("ADMIN_WEEKLY_SUMMARY", await adminWeeklySummaryEmail(report));
   // WhatsApp: la versión corta, a los admins que confirmaron su número. Sale aunque el correo falle.
-  const whatsapp = await enqueueAdminWeekly(report).catch((err) => {
+  const whatsapp = await notify(report).catch((err) => {
     console.error("[whatsapp] resumen semanal al admin:", err.message);
     return 0;
   });
   if (!ok && !whatsapp) return { error: "No se pudo enviar el correo.", to };
   const data = { insight: report.insight, stats: report.stats, scan: report.scan, to, whatsapp, sentAt: new Date().toISOString() };
-  await prisma.usageInsight.upsert({ where: { scope: WEEKLY_SCOPE }, create: { scope: WEEKLY_SCOPE, data }, update: { data } });
+  const scope = force ? WEEKLY_MANUAL_SCOPE : WEEKLY_SCOPE;
+  await prisma.usageInsight.upsert({ where: { scope }, create: { scope, data: { ...data, emailOk: ok } }, update: { data: { ...data, emailOk: ok } } });
   return { sent: true, to, whatsapp, emailOk: ok };
+}
+
+// --- Envío a mano desde el admin (Actividad) ------------------------------------------------------------------------------
+// Armar el resumen puede tardar (IA), más de lo que aguanta una petición web: se pone en marcha y la pantalla pregunta cómo
+// va. El estado vive en memoria: la API es un solo proceso.
+let manualSend = { sending: false, error: null };
+
+export function startManualAdminWeeklySummary({ send = sendAdminWeeklySummary } = {}) {
+  if (manualSend.sending) return false;
+  manualSend = { sending: true, error: null };
+  Promise.resolve()
+    .then(() => send({ force: true }))
+    .then((r) => {
+      manualSend = { sending: false, error: r?.error ?? null };
+    })
+    .catch((err) => {
+      console.error("[adminReports] envío a mano del resumen:", err?.message ?? err);
+      manualSend = { sending: false, error: "No se pudo preparar el resumen. Inténtalo en unos minutos." };
+    });
+  return true;
+}
+
+// Cómo va el envío a mano y cuándo salió el último resumen (a mano o el del sábado).
+export async function adminWeeklySummaryStatus() {
+  const rows = await prisma.usageInsight.findMany({ where: { scope: { in: [WEEKLY_SCOPE, WEEKLY_MANUAL_SCOPE] } }, select: { scope: true, data: true } });
+  const last = rows
+    .filter((r) => r.data?.sentAt)
+    .map((r) => ({ sentAt: r.data.sentAt, manual: r.scope === WEEKLY_MANUAL_SCOPE, emails: r.data.to?.length ?? 0, emailOk: r.data.emailOk !== false, whatsapp: r.data.whatsapp ?? 0 }))
+    .sort((a, b) => (a.sentAt < b.sentAt ? 1 : -1))[0] ?? null;
+  return { ...manualSend, last };
 }
 
 // Sábados a las 12:00, hora de Cuba.
