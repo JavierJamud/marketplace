@@ -24,7 +24,7 @@ import { StoreShippingCard } from "../../components/vendor/ShippingFields.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
 import { EmailPreferencesCard } from "../../components/customer/EmailPreferencesCard.jsx";
 import { ManageVendorMunicipalitiesModal, zoneUnit } from "../../components/ZoneMunicipalitiesModal.jsx";
-import { shareOrigin } from "../../lib/seo.js";
+import { ALL_POINTS, storeShareUrl } from "../../lib/storeLink.js";
 
 // Vendor.orderDestination: todo pedido entra siempre a "Mis pedidos" (con aviso en vivo, push y correo). La tienda solo
 // elige si al cliente, después de enviarlo, se le ofrece además mandárselo por WhatsApp. "Solo WhatsApp" se quitó porque
@@ -59,7 +59,15 @@ const DAY_ROWS = [
 // decorativo, no un QR de verdad) hacia la propia tienda pública
 // (/tienda/:slug, la misma ruta de siempre, no una URL secreta aparte).
 function VendorShareLink({ slug, isPrivate }) {
-  const url = `${shareOrigin()}/tienda/${slug}`;
+  // Con puntos de venta se puede copiar (o imprimir en QR) el enlace de cada uno. Son los mismos que ven los clientes.
+  const [punto, setPunto] = useState("");
+  const { data: sections = [] } = useQuery({
+    queryKey: ["vendor", slug, "share-points"],
+    queryFn: async () => (await api.get(`/vendors/${slug}`)).data.vendor.salePoints ?? [],
+  });
+  const points = sections.length > 1 ? sections : [];
+  const chosen = punto === ALL_POINTS || points.some((p) => p.pointId === punto) ? punto : "";
+  const url = storeShareUrl(slug, chosen);
 
   function copyLink() {
     copyToClipboard(url)
@@ -76,12 +84,31 @@ function VendorShareLink({ slug, isPrivate }) {
         <div className="mb-1.5 text-[12px] font-bold text-on-surface-variant">
           Enlace de tu tienda {isPrivate ? "privada" : "pública"}
         </div>
+        {points.length > 0 && (
+          <div className="mb-2 max-w-sm">
+            <Select label="Punto que abre el enlace" value={chosen} onChange={(e) => setPunto(e.target.value)}>
+              <option value="">El de cada cliente</option>
+              <option value={ALL_POINTS}>Todos los puntos</option>
+              {points.map((p) => (
+                <option key={p.pointId} value={p.pointId}>{p.name}</option>
+              ))}
+            </Select>
+            <p className="mt-1 text-[12px] text-outline">
+              {chosen === ""
+                ? "Cada persona ve el punto que hay en su lugar."
+                : chosen === ALL_POINTS
+                  ? "Quien lo abra ve los productos de todos tus puntos."
+                  : "Quien lo abra entra directo en este punto y puede cambiar dentro."}
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <input
             readOnly
+            aria-label="Enlace de tu tienda"
             value={url}
             onFocus={(e) => e.target.select()}
-            className="h-9 min-w-0 flex-1 rounded border border-outline-variant bg-surface-container-lowest px-3 text-[12.5px] text-on-surface-variant outline-none"
+            className="h-9 min-w-0 flex-1 basis-full rounded border border-outline-variant bg-surface-container-lowest px-3 text-[12.5px] text-on-surface-variant outline-none sm:basis-0"
           />
           <Button variant="outline" className="flex-shrink-0 rounded-lg px-3 py-2" onClick={copyLink}>
             <Copy className="mr-1.5 h-3.5 w-3.5" /> Copiar

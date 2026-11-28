@@ -1,5 +1,6 @@
 import { presentProducts } from "../lib/salePointPublic.js";
 import { seoProduct } from "../lib/salePointSeo.js";
+import { sharedSelection, sharedProductPoint, selectionTexts, storeProductsWhere } from "../lib/storeSections.js";
 import { conditionSchemaUrl } from "../constants/productCondition.js";
 import { currencyLabel } from "../lib/catalog.js";
 import crypto from "node:crypto";
@@ -96,7 +97,9 @@ export async function sitemapXml(_req, res) {
 
 // ---------------------------------------------------------------- páginas para rastreadores
 
-function shell({ title, description, canonical, image, imageAlt, ogType, keywords, jsonLd, body, siteName }) {
+// `shareUrl`: dirección propia de este enlace cuando no es la canónica (tienda compartida con un punto de venta). Facebook
+// abre og:url, así que ahí va la compartida; Google sigue indexando la canónica.
+function shell({ title, description, canonical, shareUrl = canonical, image, imageAlt, ogType, keywords, jsonLd, body, siteName }) {
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -111,7 +114,7 @@ ${keywords?.length ? `<meta name="keywords" content="${esc(keywords.join(", "))}
 <meta property="og:site_name" content="${esc(siteName)}" />
 <meta property="og:title" content="${esc(title)}" />
 <meta property="og:description" content="${esc(description)}" />
-<meta property="og:url" content="${esc(canonical)}" />
+<meta property="og:url" content="${esc(shareUrl)}" />
 <meta property="og:image" content="${esc(image)}" />
 <meta property="og:image:secure_url" content="${esc(image)}" />
 <meta property="og:image:type" content="image/jpeg" />
@@ -130,7 +133,7 @@ ${keywords?.length ? `<meta name="keywords" content="${esc(keywords.join(", "))}
 <main>
 ${body}
 </main>
-<script>if (/^\\/(api\\/)?og\\//.test(location.pathname)) location.replace(${JSON.stringify(canonical)});</script>
+<script>if (/^\\/(api\\/)?og\\//.test(location.pathname)) location.replace(${JSON.stringify(shareUrl)});</script>
 </body>
 </html>`;
 }
@@ -147,7 +150,8 @@ const money = (n, cur) => `${Number(n).toLocaleString("es-CU")} ${currencyLabel(
 export async function renderStorePage(req, res) {
   // Enlace anterior de la tienda: redirección permanente al actual (es otra dirección, no hay bucle).
   const slug = await resolveVendorSlug(req.params.slug);
-  if (slug !== req.params.slug) return res.redirect(301, `${ORIGIN}/tienda/${encodeURIComponent(slug)}`);
+  const requested = typeof req.query.punto === "string" ? req.query.punto.slice(0, 40) : "";
+  if (slug !== req.params.slug) return res.redirect(301, `${ORIGIN}/tienda/${encodeURIComponent(slug)}${requested ? `?punto=${encodeURIComponent(requested)}` : ""}`);
   const brand = await getBrandSettings();
   const siteName = brand.siteName || "Baznova";
   const canonical = `${ORIGIN}/tienda/${encodeURIComponent(slug)}`;
@@ -174,6 +178,7 @@ export async function renderStorePage(req, res) {
       isBlocked: true,
       status: true,
       isPrivate: true,
+      menuPublic: true,
       businessCategory: { select: { name: true, icon: true } },
       locations: { take: 1, select: { stateOther: true, province: { select: { name: true } }, municipality: { select: { name: true } } } },
       products: { where: visibleProductWhere, take: 24, orderBy: { createdAt: "desc" }, select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, currency: true } },
@@ -189,17 +194,33 @@ export async function renderStorePage(req, res) {
   const category = vendor.businessCategory?.name ?? (vendor.isRestaurant ? "Restaurante" : "Tienda");
   const agg = await prisma.review.aggregate({ where: { vendorId: vendor.id, rating: { not: null }, isHidden: false }, _avg: { rating: true }, _count: { rating: true } });
 
-  const title = `${vendor.companyName}${place ? ` en ${place}` : ""} | ${siteName}`;
+  // Enlace compartido desde un punto de venta o desde "Todos": la vista previa dice cuál y muestra sus productos.
+  const selection = await sharedSelection(vendor, requested);
+  const texts = selection ? selectionTexts(selection) : null;
+  const point = selection?.point ?? null;
+  const pointProducts = point
+    ? await prisma.product.findMany({ where: storeProductsWhere(vendor, { id: point.pointId, isMain: point.isMain }), take: 24, orderBy: { createdAt: "desc" }, select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, currency: true } })
+    : null;
+  const shareUrl = selection ? `${canonical}?punto=${encodeURIComponent(selection.key)}` : canonical;
+  const selectionLine = texts
+    ? [texts.label, texts.where, point?.address, point ? `${point.productCount} ${point.productCount === 1 ? "producto" : "productos"} con sus precios` : "Mira sus productos y precios"]
+        .filter(Boolean)
+        .map((t) => t.trim().replace(/\.+$/, ""))
+        .join(". ") + "."
+    : null;
+
+  const title = texts ? `${vendor.companyName}. ${texts.label} | ${siteName}` : `${vendor.companyName}${place ? ` en ${place}` : ""} | ${siteName}`;
   const description =
+    (selectionLine && clip(selectionLine, 200)) ||
     clip(vendor.description, 200) ||
     `${vendor.companyName}${place ? ` en ${place}, Cuba` : " en Cuba"}: ${category.toLowerCase()} en ${siteName}. Mira sus productos y precios y haz tu pedido por WhatsApp o pago contra entrega.`;
   // `v`: cambia cuando cambia algo de lo que se ve en la imagen, para que WhatsApp y Facebook (que guardan la vista previa
   // mucho tiempo) pidan la nueva. Se calcula con esos mismos datos (la tienda no guarda una fecha de última edición).
   // "diseño-3": la imagen se rediseñó con todo en el cuadrado del centro (estados de WhatsApp); cambiarlo cuando cambie el
   // dibujo, para que la pidan de nuevo.
-  const visible = ["diseño-3", vendor.companyName, vendor.logoUrl, vendor.color, vendor.verificationStatus, vendor.businessCategory?.name, vendor.businessCategory?.icon, String(vendor.rating), vendor.reviewCount, vendor.products.length, place, province];
+  const visible = ["diseño-3", vendor.companyName, vendor.logoUrl, vendor.color, vendor.verificationStatus, vendor.businessCategory?.name, vendor.businessCategory?.icon, String(vendor.rating), vendor.reviewCount, vendor.products.length, place, province, ...(texts ? [texts.label, texts.where, point?.productCount] : [])];
   const version = crypto.createHash("sha1").update(visible.join("|")).digest("hex").slice(0, 10);
-  const image = `${env.backendUrl}/og/tienda/${encodeURIComponent(slug)}/imagen.jpg?v=${version}`;
+  const image = `${env.backendUrl}/og/tienda/${encodeURIComponent(slug)}/imagen.jpg?v=${version}${selection ? `&punto=${encodeURIComponent(selection.key)}` : ""}`;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -213,12 +234,12 @@ export async function renderStorePage(req, res) {
   };
 
   // Con puntos de venta, el precio es el de donde se vende.
-  const items = (await presentProducts(vendor.products))
+  const items = (await presentProducts(pointProducts ?? vendor.products, {}, { pointId: point?.pointId ?? null }))
     .map((p) => `<li><a href="${esc(`${ORIGIN}/producto/${encodeURIComponent(slug)}/${encodeURIComponent(p.slug)}`)}">${esc(p.name)}</a> · ${esc(money(p.price, p.currency))}</li>`)
     .join("\n");
   const body = `<h1>${esc(vendor.companyName)}</h1>
 <p>${esc(category)}${place ? ` en ${esc(place)}, Cuba` : ""}</p>
-<p>${esc(description)}</p>
+${texts ? `<p>${esc(texts.label)}</p>\n` : ""}<p>${esc(description)}</p>
 ${items ? `<h2>Productos de ${esc(vendor.companyName)}</h2>\n<ul>\n${items}\n</ul>` : ""}`;
 
   res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" });
@@ -227,8 +248,9 @@ ${items ? `<h2>Productos de ${esc(vendor.companyName)}</h2>\n<ul>\n${items}\n</u
       title,
       description,
       canonical,
+      shareUrl,
       image,
-      imageAlt: `${vendor.companyName}${place ? `, ${place}` : ""}: tienda en ${siteName}`,
+      imageAlt: texts ? `${vendor.companyName}, ${texts.label}: tienda en ${siteName}` : `${vendor.companyName}${place ? `, ${place}` : ""}: tienda en ${siteName}`,
       ogType: "website",
       siteName,
       body,
@@ -241,7 +263,8 @@ ${items ? `<h2>Productos de ${esc(vendor.companyName)}</h2>\n<ul>\n${items}\n</u
 export async function renderProductPage(req, res) {
   const { productSlug } = req.params;
   const vendorSlug = await resolveVendorSlug(req.params.vendorSlug);
-  if (vendorSlug !== req.params.vendorSlug) return res.redirect(301, `${ORIGIN}/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}`);
+  const requested = typeof req.query.punto === "string" ? req.query.punto.slice(0, 40) : "";
+  if (vendorSlug !== req.params.vendorSlug) return res.redirect(301, `${ORIGIN}/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}${requested ? `?punto=${encodeURIComponent(requested)}` : ""}`);
   const brand = await getBrandSettings();
   const siteName = brand.siteName || "Baznova";
   const canonical = `${ORIGIN}/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}`;
@@ -278,7 +301,11 @@ export async function renderProductPage(req, res) {
   const loc = product.vendor.locations[0];
   // Tienda con puntos de venta: precio, existencias y lugares de sus puntos.
   const shop = await seoProduct(product);
+  // Enlace compartido desde un punto de venta: la vista previa muestra su precio y sus existencias. Los datos para Google
+  // (canónica) siguen siendo los generales.
+  const point = await sharedProductPoint(product, requested);
   Object.assign(product, { price: shop.price, oldPrice: shop.oldPrice, currency: shop.currency });
+  const shareUrl = point ? `${canonical}?punto=${encodeURIComponent(point.pointId)}` : canonical;
   const place = shop.places.length ? shop.places.join(" y ") : loc?.municipality?.name ?? loc?.province?.name ?? loc?.stateOther ?? null;
   const agg = await prisma.review.aggregate({ where: { productId: product.id, rating: { not: null }, isHidden: false }, _avg: { rating: true }, _count: { rating: true } });
   const images = (product.images ?? []).map(abs).filter(Boolean);
@@ -288,6 +315,7 @@ export async function renderProductPage(req, res) {
   const title = `${product.name} | ${product.vendor.companyName} | ${siteName}`;
   // Al compartir, WhatsApp muestra el título y esta línea debajo: precio y disponibilidad primero, luego la descripción.
   const priceLine = `${money(product.price, product.currency)}${inStock ? "" : " · Agotado"}`;
+  const sharedPrice = point ? `${money(point.price, point.currency)}${point.inStock ? "" : " · Agotado"}` : null;
   const description = `${priceLine}. ${
     clip(product.description, 170) ||
     `${product.name} en ${product.vendor.companyName}${place ? `, ${place}` : ""}. Pídelo con pago contra entrega o por WhatsApp en ${siteName}.`
@@ -296,9 +324,14 @@ export async function renderProductPage(req, res) {
   // Facebook pidan la nueva en vez de la que guardaron.
   // "diseño-2": la foto pasó al cuadrado del centro (estados de WhatsApp); cambiarlo cuando cambie el dibujo.
   const p = product;
-  const visible = ["diseño-2", p.name, String(p.price), String(p.oldPrice), p.currency, p.images?.[0], inStock, String(p.rating), p.reviewCount, p.shippingMode, String(p.shippingLocal), String(p.shippingOther), p.shippingCurrency, p.vendor.companyName, p.vendor.color, p.vendor.logoUrl, p.vendor.verificationStatus, p.vendor.storeShippingMode, String(p.vendor.storeShippingLocal), String(p.vendor.storeShippingOther), p.vendor.storeShippingCurrency, place];
+  const visible = ["diseño-2", p.name, String(p.price), String(p.oldPrice), p.currency, p.images?.[0], inStock, String(p.rating), p.reviewCount, p.shippingMode, String(p.shippingLocal), String(p.shippingOther), p.shippingCurrency, p.vendor.companyName, p.vendor.color, p.vendor.logoUrl, p.vendor.verificationStatus, p.vendor.storeShippingMode, String(p.vendor.storeShippingLocal), String(p.vendor.storeShippingOther), p.vendor.storeShippingCurrency, place,
+    ...(point ? [point.label, point.where, String(point.price), String(point.oldPrice), point.currency, point.inStock, point.delivery, point.shipping?.mode, String(point.shipping?.local), String(point.shipping?.other), point.shipping?.currency] : [])];
   const version = crypto.createHash("sha1").update(visible.join("|")).digest("hex").slice(0, 10);
-  const image = `${env.backendUrl}/og/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}/imagen.jpg?v=${version}`;
+  const image = `${env.backendUrl}/og/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}/imagen.jpg?v=${version}${point ? `&punto=${encodeURIComponent(point.pointId)}` : ""}`;
+  const sharedTitle = point ? `${product.name} | ${product.vendor.companyName}. ${point.label}` : title;
+  const sharedDescription = point
+    ? `${sharedPrice}. ${[point.label, point.where].filter(Boolean).join(". ").replace(/\.+$/, "")}. ${clip(product.description, 120) || `${product.name} en ${product.vendor.companyName}.`}`
+    : description;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -322,19 +355,20 @@ export async function renderProductPage(req, res) {
   };
 
   const body = `<h1>${esc(product.name)}</h1>
-<p>${esc(money(product.price, product.currency))} · ${inStock ? "Disponible" : "Agotado"}</p>
-<p>${esc(description)}</p>
+<p>${esc(point ? money(point.price, point.currency) : money(product.price, product.currency))} · ${(point ? point.inStock : inStock) ? "Disponible" : "Agotado"}</p>
+${point ? `<p>${esc(point.label)}</p>\n` : ""}<p>${esc(sharedDescription)}</p>
 <p>Vendido por <a href="${esc(`${ORIGIN}/tienda/${encodeURIComponent(vendorSlug)}`)}">${esc(product.vendor.companyName)}</a>${place ? ` en ${esc(place)}, Cuba` : ""}.</p>
 ${images.map((i) => `<img src="${esc(i)}" alt="${esc(product.name)}" width="400" />`).join("\n")}`;
 
   res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" });
   res.send(
     shell({
-      title,
-      description,
+      title: sharedTitle,
+      description: sharedDescription,
       canonical,
+      shareUrl,
       image,
-      imageAlt: `${product.name}, ${money(product.price, product.currency)}, de ${product.vendor.companyName}`,
+      imageAlt: `${product.name}, ${point ? money(point.price, point.currency) : money(product.price, product.currency)}, de ${product.vendor.companyName}`,
       ogType: "product",
       siteName,
       body,

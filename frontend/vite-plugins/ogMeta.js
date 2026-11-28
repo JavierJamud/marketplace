@@ -106,6 +106,8 @@ export function ogMetaPlugin(env = {}) {
 
   async function resolveMeta(rawUrl) {
     const path = (rawUrl ?? "/").split("?")[0].split("#")[0];
+    // Punto de venta del enlace compartido: la imagen de la tienda lo anuncia.
+    const punto = new URLSearchParams((rawUrl ?? "").split("#")[0].split("?")[1] ?? "").get("punto");
     const siteName = await fetchSiteName();
     const fallback = {
       // Bloque 54 (pedido explícito): mismo formato que el <title> estático
@@ -132,7 +134,7 @@ export function ogMetaPlugin(env = {}) {
             // Bloque 207: el banner de la tienda es color + patrón de
             // íconos, nunca una foto real — el logo es lo más cercano a una
             // imagen de marca real que tiene cada tienda.
-            image: `${apiUrl}/og/tienda/${encodeURIComponent(storeMatch[1])}/imagen.jpg`,
+            image: `${apiUrl}/og/tienda/${encodeURIComponent(storeMatch[1])}/imagen.jpg${punto ? `?punto=${encodeURIComponent(punto)}` : ""}`,
             imageAlt: `${vendor.companyName}: tienda en ${siteName}`,
             url: `${siteUrl}${path}`,
             type: "website",
@@ -156,7 +158,7 @@ export function ogMetaPlugin(env = {}) {
             title: `${product.name} | ${product.vendor?.companyName ?? siteName}`,
             description: truncate(product.description, 200) || `${product.name}, disponible en ${siteName}.`,
             // Misma imagen diseñada que en producción (backend og.controller.js): foto, tienda, precio y datos.
-            image: `${apiUrl}/og/producto/${encodeURIComponent(productMatch[1])}/${encodeURIComponent(productMatch[2])}/imagen.jpg`,
+            image: `${apiUrl}/og/producto/${encodeURIComponent(productMatch[1])}/${encodeURIComponent(productMatch[2])}/imagen.jpg${punto ? `?punto=${encodeURIComponent(punto)}` : ""}`,
             imageAlt: `${product.name}, de ${product.vendor?.companyName ?? siteName}`,
             url: `${siteUrl}${path}`,
             type: "product",

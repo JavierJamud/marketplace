@@ -6,6 +6,7 @@ import { env } from "../config/env.js";
 import { renderStoreOgImage, renderProductOgImage } from "../lib/ogImage.js";
 import { effectiveShipping } from "../lib/shipping.js";
 import { brandingLogoDiskPath, productImageDiskPath } from "../lib/uploadFiles.js";
+import { sharedSelection, sharedProductPoint, selectionTexts, storeProductsWhere } from "../lib/storeSections.js";
 
 // Imagen de vista previa (1200x630) de cada tienda y de cada producto al compartir su enlace, con lo importante en el cuadrado
 // del centro para los estados de WhatsApp (lib/ogImage.js). Las páginas para rastreadores (título, descripción, datos
@@ -26,7 +27,10 @@ const imageCache = new Map();
 
 export async function renderStoreOgImageJpg(req, res) {
   const slug = await resolveVendorSlug(req.params.slug);
-  const cached = imageCache.get(slug);
+  // ?punto=: la tarjeta del enlace compartido desde un punto de venta (o desde "Todos").
+  const requested = typeof req.query.punto === "string" ? req.query.punto.slice(0, 40) : "";
+  const cacheKey = requested ? `${slug}?${requested}` : slug;
+  const cached = imageCache.get(cacheKey);
   let png = cached && cached.expires > Date.now() ? cached.png : null;
 
   if (!png) {
@@ -43,6 +47,10 @@ export async function renderStoreOgImageJpg(req, res) {
     // Misma ubicación que la cabecera de la tienda: municipio y provincia de su primera ubicación.
     const loc = vendor.locations[0];
     const place = loc ? [loc.municipality?.name, loc.province?.name ?? loc.stateOther ?? loc.country?.name].filter(Boolean).join(", ") || null : null;
+    const selection = await sharedSelection(vendor, requested);
+    const texts = selection ? selectionTexts(selection) : null;
+    const point = selection?.point ?? null;
+    const productCount = point ? point.productCount : vendor._count.products;
     // Solo el logo subido a /uploads/vendor-branding, leído del disco. La ruta es pública y logoUrl lo escribe la tienda:
     // el servidor nunca descarga una dirección elegida por ella (auditoría run-2). Un logo externo deja la imagen sin logo.
     const logoUrl = brandingLogoDiskPath(vendor.logoUrl);
@@ -55,14 +63,16 @@ export async function renderStoreOgImageJpg(req, res) {
       categorySlug: vendor.businessCategory?.slug ?? null,
       categoryIcon: vendor.businessCategory?.icon ?? null,
       isRestaurant: vendor.isRestaurant,
-      place,
+      place: texts ? texts.where || null : place,
+      pointLabel: texts?.label ?? null,
       verified: vendor.verificationStatus === "VERIFIED",
       rating: Number(vendor.rating),
       reviewCount: vendor.reviewCount,
-      productCount: vendor._count.products,
+      productCount,
     });
     if (imageCache.size >= IMAGE_CACHE_MAX) imageCache.delete(imageCache.keys().next().value);
-    imageCache.set(slug, { png, expires: Date.now() + IMAGE_TTL_MS });
+    // Un ?punto= que no corresponde a nada da la imagen general y no ocupa sitio en la memoria.
+    if (!requested || selection) imageCache.set(cacheKey, { png, expires: Date.now() + IMAGE_TTL_MS });
   }
 
   // JPEG como la del producto: sin canal transparente y más liviana, que es lo que WhatsApp lee mejor para la vista
@@ -82,8 +92,11 @@ const SITE_HOST = (() => {
 })();
 
 // Mismo texto corto que la tarjeta y la ficha (frontend lib/shipping.js shippingLabel), ya con la regla de la tienda.
-function productShippingText(product, vendor) {
-  const s = effectiveShipping(product, vendor);
+// Con puntos de venta (`point`): si ahí solo se recoge, se dice; si el punto tiene envío propio, manda el suyo.
+function productShippingText(product, vendor, point = null) {
+  if (point && !point.delivery) return "Solo recogida";
+  const own = point?.shipping;
+  const s = effectiveShipping(product, own ? { ...vendor, storeShippingMode: own.mode, storeShippingLocal: own.local, storeShippingOther: own.other, storeShippingCurrency: own.currency } : vendor);
   if (s.mode === "COORDINATE") return "Envío a coordinar";
   if (s.mode === "FIXED") return s.local === s.other ? `Envío ${money(s.local, s.currency)}` : `Envío desde ${money(Math.min(s.local, s.other), s.currency)}`;
   return "Envío gratis";
@@ -91,7 +104,9 @@ function productShippingText(product, vendor) {
 
 export async function renderProductOgImageJpg(req, res) {
   const vendorSlug = await resolveVendorSlug(req.params.vendorSlug);
-  const key = `${vendorSlug}/${req.params.productSlug}`;
+  // ?punto=: la tarjeta del enlace compartido desde un punto de venta, con su precio y sus existencias.
+  const requested = typeof req.query.punto === "string" ? req.query.punto.slice(0, 40) : "";
+  const key = `${vendorSlug}/${req.params.productSlug}${requested ? `?${requested}` : ""}`;
   const cached = productImageCache.get(key);
   let jpg = cached && cached.expires > Date.now() ? cached.jpg : null;
 
@@ -122,20 +137,25 @@ export async function renderProductOgImageJpg(req, res) {
     const loc = v.locations[0];
     // Tienda con puntos de venta: precio, existencias y lugares de sus puntos.
     const shop = await seoProduct(product);
-    const place = shop.places.length ? shop.places.join(" y ") : loc ? [loc.municipality?.name, loc.province?.name ?? loc.stateOther].filter(Boolean).join(", ") || null : null;
+    const point = await sharedProductPoint(product, requested);
+    const shown = point ?? shop;
+    // El envío es el del punto que se muestra (el del enlace o, sin él, el elegido por defecto).
+    const shippingPoint = point ?? shop.salePoints?.find((o) => o.pointId === shop.pointId) ?? null;
+    const place = point ? point.where || null : shop.places.length ? shop.places.join(" y ") : loc ? [loc.municipality?.name, loc.province?.name ?? loc.stateOther].filter(Boolean).join(", ") || null : null;
     const sizeTotal = product.sizeStock && typeof product.sizeStock === "object" ? Object.values(product.sizeStock).reduce((a, n) => a + Number(n || 0), 0) : 0;
-    const price = Number(shop.price);
-    const old = shop.oldPrice ? Number(shop.oldPrice) : null;
+    const price = Number(shown.price);
+    const old = shown.oldPrice ? Number(shown.oldPrice) : null;
     const hasDiscount = old && old > price;
     jpg = await renderProductOgImage({
       name: product.name,
-      priceText: money(price, shop.currency),
-      oldPriceText: hasDiscount ? money(old, shop.currency) : null,
+      priceText: money(price, shown.currency),
+      oldPriceText: hasDiscount ? money(old, shown.currency) : null,
       discount: hasDiscount ? Math.round((1 - price / old) * 100) : 0,
-      inStock: shop.inStock ?? (product.unlimitedStock || product.stock > 0 || sizeTotal > 0),
+      inStock: point ? point.inStock : shop.inStock ?? (product.unlimitedStock || product.stock > 0 || sizeTotal > 0),
+      pointLabel: point?.label ?? null,
       rating: Number(product.rating),
       reviewCount: product.reviewCount,
-      shippingText: productShippingText(product, v),
+      shippingText: productShippingText(product, v, shippingPoint),
       place,
       // Solo la foto subida al servidor, leída del disco: una dirección externa nunca se descarga.
       photoPath: productImageDiskPath(product.images?.[0]),
@@ -152,7 +172,8 @@ export async function renderProductOgImageJpg(req, res) {
       },
     });
     if (productImageCache.size >= IMAGE_CACHE_MAX) productImageCache.delete(productImageCache.keys().next().value);
-    productImageCache.set(key, { jpg, expires: Date.now() + IMAGE_TTL_MS });
+    // Un ?punto= que no corresponde a nada da la imagen general y no ocupa sitio en la memoria.
+    if (!requested || point) productImageCache.set(key, { jpg, expires: Date.now() + IMAGE_TTL_MS });
   }
 
   res.set({ "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=600" });

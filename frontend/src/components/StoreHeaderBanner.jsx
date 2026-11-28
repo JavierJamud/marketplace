@@ -17,17 +17,25 @@ import { StarRating } from "./ui/StarRating.jsx";
 import { ReportFraudModal } from "./ReportFraudModal.jsx";
 import { BannerIcons } from "./BannerIcons.jsx";
 import { Breadcrumbs } from "./Breadcrumbs.jsx";
-import { shareOrigin } from "../lib/seo.js";
+import { ALL_POINTS, storeShareUrl } from "../lib/storeLink.js";
 
 function imgUrl(path) {
   if (!path) return null;
   return /^https?:\/\//.test(path) ? path : `${api.defaults.baseURL}${path}`;
 }
 
-function showLinkCopiedToast() {
+// `point`: solo en tiendas con puntos de venta. { id, name } del elegido, o id null si está en "Todos".
+function showLinkCopiedToast(point) {
+  const what = !point
+    ? "para compartir esta tienda."
+    : point.id
+      ? `Quien lo abra verá la tienda en el punto de venta ${point.name}.`
+      : "Quien lo abra verá la tienda con todos sus puntos de venta.";
+  // El título va en una pastilla corta: con un nombre de punto largo queda el general (el nombre ya va en el texto).
+  const named = point?.id ? `Enlace de ${point.name} copiado` : "";
   toast.success(
-    "¡Enlace copiado!",
-    "Pégalo donde quieras (WhatsApp, redes sociales o mensaje directo) para compartir esta tienda.",
+    named && named.length <= 34 ? named : "¡Enlace copiado!",
+    point ? `Pégalo en WhatsApp, en tus redes o en un mensaje. ${what}` : `Pégalo donde quieras (WhatsApp, redes sociales o mensaje directo) ${what}`,
     { icon: "link" }
   );
 }
@@ -54,7 +62,7 @@ function showLinkCopiedToast() {
 // solo alargan la pantalla. `minimal` corta el banner a la zona de
 // identidad únicamente (avatar, nombre, insignias, descripción) — Store.jsx
 // sigue usando la versión completa de siempre, sin este prop.
-export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, underHeader = true }) {
+export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, underHeader = true, point = null }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -85,8 +93,9 @@ export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, unde
   function handleShare() {
     // El enlace público de la tienda. La vista previa (imagen, título) para WhatsApp o Facebook la pone el servidor: Nginx
     // les entrega /api/og/tienda/... a esos bots cuando abren esta misma dirección, así que no hace falta compartir aquella.
-    copyToClipboard(`${shareOrigin()}/tienda/${encodeURIComponent(v.slug)}`)
-      .then(showLinkCopiedToast)
+    // En una tienda con puntos de venta, el enlace lleva el que está elegido.
+    copyToClipboard(storeShareUrl(v.slug, point ? point.id ?? ALL_POINTS : null))
+      .then(() => showLinkCopiedToast(point))
       .catch(() => toast.error("No se pudo copiar el enlace."));
   }
 
@@ -227,6 +236,12 @@ export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, unde
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-primary shadow-sm">
                     <CategoryIcon name={v.businessCategory.icon} className="h-3.5 w-3.5 text-tertiary-accent" />
                     {v.businessCategory.name}
+                  </span>
+                )}
+                {point?.id && (
+                  <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary-container px-2.5 py-0.5 text-[11px] font-extrabold text-[#2b1700]">
+                    <MapPin className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 truncate">Punto de venta: {point.name}</span>
                   </span>
                 )}
                 {hasSchedule && (

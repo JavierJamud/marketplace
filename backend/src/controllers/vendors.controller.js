@@ -1,5 +1,6 @@
 import { orderIsAtPoint, staffPointOfRequest } from "../lib/staffPoint.js";
-import { pointsOfVendors, presentProducts, priceWhere, vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
+import { presentProducts, priceWhere, vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
+import { storeProductsWhere, storeSections } from "../lib/storeSections.js";
 import { logVendorLifecycle, LIFECYCLE_ACTIONS } from "../lib/vendorLifecycle.js";
 import { emailTakenInRealm } from "../lib/accountRealm.js";
 import { assertVendorUnique, findVendorConflicts } from "../services/vendorUniqueness.service.js";
@@ -528,19 +529,6 @@ export async function listVendorProducts(req, res) {
   res.json({ products, page, pageSize: STORE_PAGE_SIZE, total, hasMore });
 }
 
-async function storeSections(vendor) {
-  const points = (await pointsOfVendors([vendor.id])).get(vendor.id) ?? [];
-  if (points.length < 2) return [];
-  const counted = await Promise.all(
-    points.map((p) => prisma.product.count({ where: storeProductsWhere(vendor, { id: p.pointId, isMain: p.isMain }) })),
-  );
-  return points.map((p, i) => ({ ...p, productCount: counted[i] })).filter((p) => p.productCount > 0);
-}
-
-// Productos que un visitante puede ver en la página de la tienda. Bloque 157: hiddenFromStore = "solo por pedido de mesa".
-// overQuota = fuera del cupo del plan. Bloque 208: si el menú digital es solo por QR, los productos del menú no salen de
-// este endpoint (antes se filtraban después de traer los 200 candidatos, y una tienda con mucho menú se quedaba con
-// menos candidatos de los que tocaban). getTableByToken (el QR real) consulta sus productos por su cuenta.
 // Un producto del inventario sumando todos los sitios donde se vende. `lowAt`: texto de dónde queda poco ("" = tienda sin
 // puntos) o null si no queda poco en ninguno.
 function withPlaces({ soldAtMain, stock, unlimitedStock, pointOffers, ...p }, mainName) {
@@ -562,17 +550,6 @@ async function lowStockWithPlaces(vendorId, products) {
 
 // Con puntos de venta, un producto no está agotado si otro punto tiene más de `n` unidades.
 const noPointAbove = (n) => ({ pointOffers: { none: { OR: [{ unlimitedStock: true }, { stock: { gt: n } }] } } });
-
-function storeProductsWhere(vendor, point = null) {
-  return {
-    ...(point ? (point.isMain ? { soldAtMain: true } : { pointOffers: { some: { pointId: point.id } } }) : {}),
-    vendorId: vendor.id,
-    isActive: true,
-    hiddenFromStore: false,
-    overQuota: false,
-    ...(vendor.menuPublic ? {} : { availableForTableMenu: false }),
-  };
-}
 
 // 60 por página, como el corte de antes. El ranking compara hasta 200 candidatos (los más nuevos) para que un producto
 // viejo que vende bien no quede fuera por su fecha (2026-10-24, pedido del dueño) sin rankear el catálogo entero en cada

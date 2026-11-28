@@ -139,6 +139,16 @@ export function shippingLabel(product, vendor) {
   return { kind: "free", short: "Envío gratis", text: "Envío gratis" };
 }
 
+// Lo mismo para un producto que se muestra en un punto de venta: si ahí solo se recoge, se dice; si el punto tiene envío
+// propio, manda el suyo (igual que al cobrar el pedido). Sin punto, el de siempre.
+export function shippingAt(product, vendor, point) {
+  if (point && point.delivery === false) return { kind: "pickup", short: "Solo recogida", text: `Solo recogida en ${point.name}` };
+  const own = point?.shipping;
+  if (!own) return shippingLabel(product, vendor);
+  const label = shippingLabel(product, { ...vendor, storeShippingMode: own.mode, storeShippingLocal: own.local, storeShippingOther: own.other, storeShippingCurrency: own.currency });
+  return { ...label, text: label.text.replace("en la provincia de la tienda", "en la provincia del punto") };
+}
+
 export const formatFees = (fees) => fees.map((f) => money(f.amount, f.currency)).join(" + ");
 
 // Suma de productos por moneda: { USD: 70, CUP: 500 }.

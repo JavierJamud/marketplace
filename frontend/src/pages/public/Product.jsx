@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { shippingLabel } from "../../lib/shipping.js";
-import { Link, useParams, useNavigate } from "react-router-dom";
+import { shippingAt } from "../../lib/shipping.js";
+import { Link, useParams, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { Minus, Plus, ShoppingCart, MapPin, ShieldAlert, CheckCircle2, Star, Camera, Clock, Globe2, MessageCircle, Tag, TrendingUp, Truck, Share2, X as XIcon, BadgeCheck } from "lucide-react";
@@ -54,10 +54,26 @@ export default function Product() {
   const queryClient = useQueryClient();
   const { addItem, updateQuantity, items, point: cartPoint } = useCart();
   const { user } = useAuth();
-  const { zoneParams, zoneKey } = useZone();
-  // Tiendas con puntos de venta: de cuál lo quiere el cliente (null = el que corresponde a su zona).
-  const [pointChoice, setPointChoice] = useState(null);
-  useEffect(() => setPointChoice(null), [vendorSlug, productSlug, zoneKey]);
+  const { zoneParams, zoneKey, loading: zoneLoading } = useZone();
+  // Tiendas con puntos de venta: de cuál lo quiere el cliente (null = el que corresponde a su zona). Manda la dirección
+  // (?punto=, que viaja en el enlace compartido); desde la sección de un punto en la tienda llega en el estado de la ruta.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkPoint = searchParams.get("punto");
+  const routeState = useLocation().state;
+  const pointChoice = linkPoint ?? routeState?.punto ?? null;
+  const choosePoint = (pointId) => {
+    const next = new URLSearchParams(searchParams);
+    if (pointId) next.set("punto", pointId);
+    else next.delete("punto");
+    setSearchParams(next, { replace: true });
+  };
+  // Un cambio de lugar vuelve al punto de ese lugar. La primera lectura (al cargar la lista de lugares) no cuenta.
+  const zoneSeen = useRef(null);
+  useEffect(() => {
+    if (zoneLoading) return;
+    if (zoneSeen.current !== null && zoneSeen.current !== zoneKey && pointChoice) choosePoint(null);
+    zoneSeen.current = zoneKey;
+  }, [zoneKey, zoneLoading]); // eslint-disable-line react-hooks/exhaustive-deps
   const { siteName, reviewDedupHours, maxReviewsPerProductPerPeriod } = usePlatformSettings();
   const [qty, setQty] = useState(1);
   // Texto que se está escribiendo en el campo de cantidad (null = no se está escribiendo).
@@ -273,7 +289,7 @@ export default function Product() {
   // el `?.` en cada paso.
   const fetched = data?.product;
   const salePoints = fetched?.salePoints ?? [];
-  const selectedPoint = salePoints.find((o) => o.pointId === (pointChoice ?? fetched.pointId)) ?? null;
+  const selectedPoint = salePoints.find((o) => o.pointId === pointChoice) ?? salePoints.find((o) => o.pointId === fetched?.pointId) ?? null;
   // La ficha muestra el precio y las existencias del punto elegido.
   const product = selectedPoint
     ? {
@@ -392,7 +408,7 @@ export default function Product() {
     condition && { key: "condition", Icon: BadgeCheck, text: `Estado: ${condition.label}. ${condition.hint}` },
     { key: "stock", Icon: CheckCircle2, text: stockText },
     // Envío vigente: el de la tienda manda sobre el del producto (ver lib/shipping.js).
-    { key: "shipping", Icon: Truck, text: shippingLabel(product, v).text },
+    { key: "shipping", Icon: Truck, text: shippingAt(product, v, selectedPoint).text },
     product.salesCount > 0 && { key: "sales", Icon: TrendingUp, text: `${product.salesCount} ${product.salesCount === 1 ? "vendido" : "vendidos"}` },
     store?.isOpenNow === true && { key: "open", Icon: Clock, text: "Tienda abierta ahora" },
     store?.isOpenNow === false && { key: "closed", Icon: Clock, text: store.nextOpenLabel ? `Tienda cerrada ahora. ${store.nextOpenLabel}` : "Tienda cerrada ahora" },
@@ -455,10 +471,20 @@ export default function Product() {
   // Enlace directo a este producto en esta tienda. La vista previa que se ve en WhatsApp o Facebook (foto, nombre, precio,
   // tienda) la arma el servidor: Nginx les entrega /api/og/producto/... cuando abren esta misma dirección.
   function handleShare() {
-    const url = `${shareOrigin()}/producto/${encodeURIComponent(v.slug)}/${encodeURIComponent(product.slug ?? productSlug)}`;
-    shareLink({ url, title: product.name, text: `${product.name} en ${v.companyName}` })
+    // Si el producto se vende en varios puntos, el enlace lleva el elegido: quien lo abra ve ese precio.
+    const point = salePoints.length > 1 ? selectedPoint : null;
+    const url = `${shareOrigin()}/producto/${encodeURIComponent(v.slug)}/${encodeURIComponent(product.slug ?? productSlug)}${point ? `?punto=${encodeURIComponent(point.pointId)}` : ""}`;
+    shareLink({ url, title: product.name, text: `${product.name} en ${v.companyName}${point ? `, punto de venta ${point.name}` : ""}` })
       .then((result) => {
-        if (result === "copied") toast.success("¡Enlace copiado!", "Pégalo en WhatsApp, en tus redes o en un mensaje para compartir este producto.", { icon: "link" });
+        if (result !== "copied") return;
+        const named = point ? `Enlace de ${point.name} copiado` : "";
+        toast.success(
+          named && named.length <= 34 ? named : "¡Enlace copiado!",
+          point
+            ? `Pégalo en WhatsApp, en tus redes o en un mensaje. Quien lo abra verá este producto en el punto de venta ${point.name}, con su precio.`
+            : "Pégalo en WhatsApp, en tus redes o en un mensaje para compartir este producto.",
+          { icon: "link" }
+        );
       })
       .catch(() => toast.error("No se pudo copiar el enlace."));
   }
@@ -569,7 +595,7 @@ export default function Product() {
             {/* El nombre se corta a un largo fijo (y además por ancho) para que uno muy largo no desborde la pantalla; el
                 completo queda en el título y para los lectores de pantalla. */}
             <Link
-              to={`/tienda/${v.slug}`}
+              to={`/tienda/${v.slug}${pointChoice && selectedPoint?.pointId === pointChoice ? `?punto=${pointChoice}` : ""}`}
               title={`Visita la tienda ${v.companyName}`}
               aria-label={`Visita la tienda ${v.companyName}${v.isVerified ? ", tienda verificada" : ""}`}
               className="group inline-flex min-h-11 min-w-0 max-w-full items-center gap-1.5 text-label-md font-bold text-tertiary-accent"
@@ -649,6 +675,11 @@ export default function Product() {
 
           {salePoints.length > 0 && (
             <div className="mb-5">
+              {linkPoint && !salePoints.some((o) => o.pointId === linkPoint) && (
+                <p role="status" className="mb-2 rounded-lg bg-surface-container px-3 py-2 text-[13px] text-on-surface">
+                  El punto de venta de este enlace no tiene este producto ahora. Estás viendo el de {selectedPoint?.name}.
+                </p>
+              )}
               {product.availableInZone === false && (
                 <p role="status" className="mb-2 rounded-lg bg-[#fff1d6] px-3 py-2 text-[13px] text-[#4a3000]">
                   No llega a tu zona. Se vende en {salePoints.map((o) => o.name).join(", ")}.
@@ -657,7 +688,7 @@ export default function Product() {
               {salePoints.length > 1 ? (
                 <>
                   <span className="mb-1.5 block text-label-md font-semibold text-on-surface">¿Dónde lo quieres?</span>
-                  <SalePointOptions options={salePoints} size={hasSizes ? selectedSize : null} value={selectedPoint?.pointId} onChange={setPointChoice} name="punto-de-venta" />
+                  <SalePointOptions options={salePoints} size={hasSizes ? selectedSize : null} value={selectedPoint?.pointId} onChange={choosePoint} name="punto-de-venta" />
                 </>
               ) : (
                 <p className="text-[13.5px] text-on-surface-variant">

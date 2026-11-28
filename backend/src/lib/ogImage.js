@@ -360,14 +360,16 @@ const FOOT_H = 24;
 // de la marca y, en el cuadrado del centro, una tarjeta blanca como la página de la tienda: arriba su banner (su color e
 // íconos de su rubro) con el logo encima, y debajo el nombre con el sello, el rubro, la valoración con los productos y la
 // ubicación. Abajo, la marca. No lleva "abierto/cerrado": WhatsApp guarda la vista previa y a otra hora diría algo falso.
+// Enlace compartido desde un punto de venta (`pointLabel`): una franja azul marino lo anuncia y `place` es dónde queda.
 // vendor: { id, companyName, color, logoUrl (ruta del disco), category, categorySlug, categoryIcon, isRestaurant, place,
-//           verified, rating, reviewCount, productCount, siteHost? }
+//           pointLabel?, verified, rating, reviewCount, productCount, siteHost? }
 export async function renderStoreOgImage(vendor) {
   const bold = font(800);
   const semi = font(600);
   const color = /^#[0-9a-f]{6}$/i.test(vendor.color ?? "") ? vendor.color : "#232F3E";
   const inner = CARD_W - PAD * 2;
-  const banner = 132;
+  // Con la franja del punto, el banner se acorta para que la tarjeta siga dentro del cuadrado.
+  const banner = vendor.pointLabel ? 108 : 132;
   const avatar = 128;
   const ring = 6;
   const sealR = 17;
@@ -380,15 +382,21 @@ export async function renderStoreOgImage(vendor) {
   if (vendor.reviewCount > 0) stats.push({ icon: "Star", star: true, text: `${Number(vendor.rating).toFixed(1)} (${vendor.reviewCount})` });
   stats.push({ icon: "Package", text: `${vendor.productCount} ${vendor.productCount === 1 ? "producto" : "productos"}` });
   const statsRow = rowThatFits(semi, stats, rowSize, inner);
-  const placeRow = vendor.place ? rowThatFits(semi, [{ icon: "MapPin", text: vendor.place }], rowSize, inner) : null;
+  // Con la franja del punto, el ícono de ubicación ya va en ella.
+  const placeRow = vendor.place ? rowThatFits(semi, [{ icon: vendor.pointLabel ? null : "MapPin", text: vendor.place }], rowSize, inner) : null;
   const pillSize = 21;
   const pillH = 44;
   const pillLabel = vendor.category ? fit(semi, vendor.category, pillSize, inner - 80) : null;
+  // "Punto de venta: X": baja de tamaño antes de cortar un nombre largo.
+  const pointH = 52;
+  let pointSize = 23;
+  while (vendor.pointLabel && pointSize > 19 && advance(bold, vendor.pointLabel, pointSize) > inner - 76) pointSize -= 1;
+  const pointText = vendor.pointLabel ? fit(bold, vendor.pointLabel, pointSize, inner - 76) : null;
 
   // Alto de la tarjeta según lo que lleva; la tarjeta y el pie se centran juntos en el cuadrado.
   const nameH = nameLH * (nameLines.length - 1) + nameSize * 0.74;
   const cardH =
-    banner + avatar / 2 + ring + 20 + nameH + 20 + (pillLabel ? pillH + 20 : 0) + rowSize * 0.74 + (placeRow ? 16 + rowSize * 0.74 : 0) + 34;
+    banner + avatar / 2 + ring + 20 + nameH + 20 + (pillLabel ? pillH + 20 : 0) + rowSize * 0.74 + (pointText ? 18 + pointH : 0) + (placeRow ? 16 + rowSize * 0.74 : 0) + (pointText ? 24 : 34);
   const top = Math.max(18, (SQ - (cardH + FOOT_GAP + FOOT_H)) / 2);
 
   const parts = [cardSvg(top, cardH)];
@@ -429,6 +437,15 @@ export async function renderStoreOgImage(vendor) {
   // Valoración y productos; debajo, la ubicación.
   y += rowSize * 0.74;
   parts.push(dataRow(semi, statsRow, CX, y, rowSize, { center: true }));
+  if (pointText) {
+    y += 18;
+    const pw = advance(bold, pointText, pointSize) + 72;
+    const px = CX - pw / 2;
+    parts.push(`<rect x="${px.toFixed(1)}" y="${y.toFixed(1)}" width="${pw.toFixed(1)}" height="${pointH}" rx="${pointH / 2}" fill="${NAVY}"/>`);
+    parts.push(iconSvg("MapPin", px + 22, y + (pointH - 26) / 2, 26, { stroke: ORANGE, strokeWidth: 2.4 }));
+    parts.push(textPath(bold, pointText, px + 54, y + pointH / 2 + pointSize * 0.36, pointSize, "#fff"));
+    y += pointH;
+  }
   if (placeRow) {
     y += 16 + rowSize * 0.74;
     parts.push(dataRow(semi, placeRow, CX, y, rowSize, { center: true }));
@@ -481,8 +498,9 @@ async function photoBlock(photoPath, w, h, gray) {
 // Imagen de vista previa al compartir el enlace de un producto (1200x630, JPEG). Con el estilo de la web: fondo azul marino
 // de la marca y, en el cuadrado del centro, una tarjeta blanca como la del producto: arriba la foto entera con la rebaja o
 // "Agotado", y debajo la tienda con su sello, el nombre, el precio con el anterior tachado y una línea con la valoración, el
-// envío y la ubicación. Abajo, la marca. Todo sale de la base; lo que falta no se dibuja.
-// p: { name, priceText, oldPriceText, discount, inStock, rating, reviewCount, shippingText, place, photoPath, siteHost,
+// envío y la ubicación. Abajo, la marca. Todo sale de la base; lo que falta no se dibuja. Enlace compartido desde un punto de
+// venta (`pointLabel`): una franja azul marino sobre la foto lo anuncia.
+// p: { name, priceText, oldPriceText, discount, inStock, rating, reviewCount, shippingText, place, pointLabel?, photoPath, siteHost,
 //      store: { id, companyName, color, logoPath, verified, isRestaurant, category, categorySlug } }
 export async function renderProductOgImage(p) {
   const bold = font(800);
@@ -517,8 +535,9 @@ export async function renderProductOgImage(p) {
   if (!photo) {
     // Sin foto: el mismo aviso que la web.
     parts.push(`<path d="${topRounded(CARD_X, top, CARD_W, photoH, 30)}" fill="${SURFACE}"/>`);
-    parts.push(iconSvg("ImageOff", CX - 32, top + photoH / 2 - 52, 64, { stroke: "#6b7280", strokeWidth: 1.6 }));
-    parts.push(centerText(semi, "Sin fotos todavía", top + photoH / 2 + 46, 22, INK2));
+    const lift = p.pointLabel ? 24 : 0;
+    parts.push(iconSvg("ImageOff", CX - 32, top + photoH / 2 - 52 - lift, 64, { stroke: "#6b7280", strokeWidth: 1.6 }));
+    parts.push(centerText(semi, "Sin fotos todavía", top + photoH / 2 + 46 - lift, 22, INK2));
   }
   // Etiquetas sobre la foto, arriba a la izquierda, como en la tarjeta de la web: rebaja en rojo y agotado en azul marino.
   let bx = CARD_X + 18;
@@ -531,6 +550,17 @@ export async function renderProductOgImage(p) {
   };
   if (p.discount > 0) badge(`-${p.discount}%`, ERROR);
   if (!p.inStock) badge("Agotado", NAVY);
+  if (p.pointLabel) {
+    const size = 22;
+    const text = fit(bold, p.pointLabel, size, CARD_W - 36 - 70);
+    const w = advance(bold, text, size) + 70;
+    const px = CARD_X + 18;
+    const py = top + photoH - 18 - 46;
+    // El borde blanco la separa de las fotos oscuras.
+    parts.push(`<rect x="${px}" y="${py.toFixed(1)}" width="${w.toFixed(1)}" height="46" rx="23" fill="${NAVY}" stroke="#fff" stroke-width="2"/>`);
+    parts.push(iconSvg("MapPin", px + 20, py + 11, 24, { stroke: ORANGE, strokeWidth: 2.4 }));
+    parts.push(textPath(bold, text, px + 50, py + 23 + size * 0.36, size, "#fff"));
+  }
 
   // Quién lo vende: logo (o la inicial), nombre y sello.
   let y = top + photoH + 20;

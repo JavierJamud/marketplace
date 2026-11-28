@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { ALL_POINTS } from "../../lib/storeLink.js";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { ShieldAlert, Star, Tag, Clock, Camera, Zap, X as XIcon, Globe } from "lucide-react";
@@ -349,7 +350,7 @@ export default function Store() {
   const trackedVisitRef = useRef(null);
   const reviewsRef = useRef(null);
 
-  const { zoneParams, zoneKey, provinceId: zoneProvinceId } = useZone();
+  const { zoneParams, zoneKey, provinceId: zoneProvinceId, loading: zoneLoading } = useZone();
   const { data, isLoading } = useQuery({
     // Clave propia ("store" y la semilla de la visita): el carrito y el pago leen la misma tienda sin semilla, y compartir la
     // clave mezclaría los dos órdenes. Las invalidaciones con ["vendor", slug] la siguen alcanzando.
@@ -357,14 +358,40 @@ export default function Store() {
     queryFn: async () => (await api.get(`/vendors/${slug}`, { params: { seed: VISIT_SEED, ...zoneParams } })).data.vendor,
   });
 
-  // Secciones por punto de venta (solo con dos o más). Se abre en la del lugar del cliente si hay una sola allí; "Todos" (null)
-  // muestra cada producto una vez. `chosenSection` undefined = todavía no eligió.
-  const [chosenSection, setChosenSection] = useState(undefined);
-  useEffect(() => setChosenSection(undefined), [slug, zoneKey]);
+  // Secciones por punto de venta (solo con dos o más). Manda la dirección (?punto=, que viaja en el enlace compartido); sin
+  // ella se abre en la del lugar del cliente si hay una sola allí. "Todos" (null) muestra cada producto una vez.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkPoint = searchParams.get("punto");
   const sections = data?.salePoints?.length > 1 ? data.salePoints : [];
   const here = sections.filter((p) => zoneProvinceId && p.provinceId === zoneProvinceId);
-  const wanted = chosenSection === undefined ? (here.length === 1 ? here[0].pointId : null) : chosenSection;
-  const activeSection = sections.some((p) => p.pointId === wanted) ? wanted : null;
+  const linked = sections.some((p) => p.pointId === linkPoint) ? linkPoint : null;
+  const activeSection = linkPoint === ALL_POINTS ? null : linked ?? (here.length === 1 ? here[0].pointId : null);
+  const activePoint = sections.find((p) => p.pointId === activeSection) ?? null;
+  // El enlace traía un punto que ya no está a la vista (borrado, apagado o sin productos).
+  const linkPointGone = !!data && !!linkPoint && linkPoint !== ALL_POINTS && !linked;
+  const choosePoint = (pointId) => {
+    const next = new URLSearchParams(searchParams);
+    if (pointId === undefined) next.delete("punto");
+    else next.set("punto", pointId ?? ALL_POINTS);
+    setSearchParams(next, { replace: true });
+  };
+  // Si el cliente cambia de lugar estando en la tienda, la sección vuelve a ser la de su lugar. La primera lectura (al
+  // cargar la lista de lugares) no cuenta: el punto del enlace se respeta.
+  const zoneSeen = useRef(null);
+  useEffect(() => {
+    if (zoneLoading) return;
+    if (zoneSeen.current !== null && zoneSeen.current !== zoneKey && linkPoint) choosePoint(undefined);
+    zoneSeen.current = zoneKey;
+  }, [zoneKey, zoneLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // En el celular la fila de puntos se desliza: el elegido queda a la vista (sin mover la página).
+  const sectionsRow = useRef(null);
+  useEffect(() => {
+    const row = sectionsRow.current;
+    const chip = row?.querySelector('[aria-pressed="true"]');
+    if (!chip) return;
+    const gap = chip.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    row.scrollLeft += gap - (row.clientWidth - chip.offsetWidth) / 2;
+  }, [activeSection, sections.length]);
   const sectionQuery = useQuery({
     queryKey: ["vendor", slug, "store-point", activeSection, zoneKey, VISIT_SEED],
     queryFn: async () => (await api.get(`/vendors/${data.slug}/products`, { params: { point: activeSection, rankSeed: data.productSeed || undefined, seed: VISIT_SEED, ...zoneParams } })).data,
@@ -568,7 +595,7 @@ export default function Store() {
 
   return (
     <div>
-      <StoreHeaderBanner vendor={v} />
+      <StoreHeaderBanner vendor={v} point={sections.length > 0 ? { id: activeSection, name: activePoint?.name ?? null } : null} />
 
       {/* HOJA DE CONTENIDO — esquinas superiores redondeadas (pedido
           explícito, con captura: "redondea más las esquinas" — 28px subió a
@@ -613,16 +640,24 @@ export default function Store() {
         </div>
       )}
 
+      {linkPointGone && (
+        <div className="container-app pt-8">
+          <p role="status" className="rounded-xl bg-surface-container px-4 py-3 text-body-md text-on-surface">
+            El punto de venta de este enlace no está disponible ahora.{sections.length > 0 ? " Puedes ver los demás puntos de la tienda." : " Estos son los productos de la tienda."}
+          </p>
+        </div>
+      )}
+
       {sections.length > 0 && (
         <div className="container-app pt-8">
           <p id="secciones-por-punto" className="mb-2 text-label-md font-semibold text-on-surface">Dónde quieres comprar</p>
-          <div role="group" aria-labelledby="secciones-por-punto" className="flex gap-2 overflow-x-auto pb-1">
+          <div ref={sectionsRow} role="group" aria-labelledby="secciones-por-punto" className="flex gap-2 overflow-x-auto pb-1">
             {[{ pointId: null, name: "Todos" }, ...sections].map((p) => (
               <button
                 key={p.pointId ?? "todos"}
                 type="button"
                 aria-pressed={activeSection === p.pointId}
-                onClick={() => setChosenSection(p.pointId)}
+                onClick={() => choosePoint(p.pointId)}
                 className={`min-h-11 flex-shrink-0 whitespace-nowrap rounded-full border px-4 text-label-md font-bold transition-colors ${
                   activeSection === p.pointId ? "border-primary bg-primary text-on-primary" : "border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container"
                 }`}

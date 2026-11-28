@@ -8,7 +8,7 @@ import { VerifiedBadge } from "./ui/VerifiedBadge.jsx";
 import { StarRating } from "./ui/StarRating.jsx";
 import { AddToCartControl } from "./AddToCartControl.jsx";
 import { Skeleton, SkeletonGroup } from "./ui/Skeleton.jsx";
-import { shippingLabel } from "../lib/shipping.js";
+import { shippingAt } from "../lib/shipping.js";
 import { conditionLabel, isNotNew } from "../lib/productCondition.js";
 
 // Mismo umbral que LOW_STOCK_THRESHOLD en VendorProducts.jsx/vendors.controller.js.
@@ -110,7 +110,7 @@ export function ProductCard({ product, trackSource = "catalog", vendor, hideVend
   const morePlaces = Math.max(0, points.length - 1);
   const productHref = `/producto/${v?.slug}/${product.slug}`;
   // Envío vigente (el de la tienda manda sobre el del producto, ver lib/shipping.js).
-  const shipping = shippingLabel(product, v);
+  const shipping = shippingAt(product, v, shownPoint);
   // Cualquier cosa que no sea el <Link> de la tarjeta (carrito, corazón,
   // pedir producto) corta el clic antes de que navegue — ver el comentario
   // largo del Bloque 155 más abajo.
@@ -130,6 +130,8 @@ export function ProductCard({ product, trackSource = "catalog", vendor, hideVend
     // corta la propagación del clic para que agregar al carrito no navegue.
     <Link
       to={productHref}
+      // Desde la sección de un punto de venta, la ficha se abre en ese punto.
+      state={product.chosenPointId ? { punto: product.chosenPointId } : undefined}
       onClick={() => api.post(`/products/${product.id}/track-click`, { source: trackSource }).catch(() => {})}
       className="group flex h-full flex-col overflow-hidden rounded-[22px] bg-surface-container-lowest shadow-[0_1px_3px_rgba(27,27,29,0.07),0_1px_2px_rgba(27,27,29,0.05)] transition-shadow hover:shadow-lg"
     >
