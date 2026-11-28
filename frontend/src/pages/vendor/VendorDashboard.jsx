@@ -1,3 +1,4 @@
+import { PointReportCard } from "../../components/vendor/PointReportCard.jsx";
 import { WelcomeHeading } from "../../components/WelcomeSummary.jsx";
 import { Tabs } from "../../components/ui/Tabs.jsx";
 import { RatingBreakdown } from "../../components/RatingBreakdown.jsx";
@@ -288,13 +289,17 @@ function SalesChartCard() {
 // no, ese fue otro bloque; acá: listas cortas repetidas 4 veces en esta
 // página con el mismo layout foto+nombre+badge) — un solo componente
 // reusado en vez de copiar el mismo JSX 4 veces.
-function MiniProductRow({ image, name, badge, badgeColor }) {
+function MiniProductRow({ image, name, detail, badge, badgeColor }) {
   return (
     <div className="flex items-center gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-surface-container/50">
       <div className="h-10 w-10 flex-shrink-0 overflow-hidden rounded-xl bg-surface-container">
         {image && <img src={imgUrl(image)} alt="" className="h-full w-full object-cover" />}
       </div>
-      <div className="flex-1 truncate text-[13px] font-semibold text-on-surface">{name}</div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-semibold text-on-surface">{name}</div>
+        {/* Con puntos de venta: dónde queda poco. */}
+        {detail && <div className="break-words text-[11.5px] text-on-surface-variant first-letter:uppercase">{detail}</div>}
+      </div>
       {badge && (
         <span className="flex-shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold" style={{ background: `${badgeColor}1a`, color: badgeColor }}>
           {badge}
@@ -327,7 +332,7 @@ function InventoryDetailModal({ title, subtitle, color, products, badge, onClose
         </div>
         <div className="mt-3 flex flex-col">
           {products.length > 0 ? (
-            products.map((p) => <MiniProductRow key={p.id} image={p.images?.[0]} name={p.name} badge={badge(p)} badgeColor={color} />)
+            products.map((p) => <MiniProductRow key={p.id} image={p.images?.[0]} name={p.name} detail={p.lowAt} badge={badge(p)} badgeColor={color} />)
           ) : (
             <p className="py-3 text-body-md text-on-surface-variant">No hay productos en esta categoría.</p>
           )}
@@ -513,6 +518,8 @@ export default function VendorDashboard() {
         </div>
         </>
       )}
+
+      {dashTab === "rendimiento" && <PointReportCard className="mb-5" />}
 
       {dashTab === "rendimiento" && (
         <>
@@ -738,11 +745,12 @@ export default function VendorDashboard() {
         {analytics?.inventory && (
           <div className="mb-7 grid grid-cols-2 gap-3.5 lg:grid-cols-5">
             {INVENTORY_STATS.map((s) => (
-              <div key={s.key} className={`${CARD} p-4`}>
+              <div key={s.key} className={`${CARD} flex flex-col p-4`}>
                 <div className="mb-1.5 flex items-center justify-between gap-1.5">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <Boxes className="h-3.5 w-3.5 flex-shrink-0" style={{ color: s.color }} />
-                    <span className="truncate text-[10.5px] font-bold uppercase tracking-wide text-outline">{s.label}</span>
+                    {/* El nombre pasa a dos líneas en el celular: cortado no se sabía qué contaba cada número. */}
+                    <span className="min-w-0 text-[10.5px] font-bold uppercase leading-[14px] tracking-wide text-outline">{s.label}</span>
                   </div>
                   {/* Bloque 230 (pedido explícito, con captura — "quiero que
                       cada uno tenga un botón de ver y al hacer clic... se
@@ -751,12 +759,12 @@ export default function VendorDashboard() {
                   <button
                     onClick={() => setOpenInventoryStat(s.key)}
                     title={`Ver detalle de ${s.label.toLowerCase()}`}
-                    className="flex-shrink-0 rounded-full p-1 text-outline transition-colors hover:bg-surface-container hover:text-on-surface"
+                    className="-m-2 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-outline transition-colors hover:bg-surface-container hover:text-on-surface"
                   >
                     <Eye className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="font-display text-xl font-extrabold" style={{ color: s.color }}>{s.value(analytics.inventory)}</div>
+                <div className="mt-auto font-display text-xl font-extrabold" style={{ color: s.color }}>{s.value(analytics.inventory)}</div>
               </div>
             ))}
           </div>
@@ -896,7 +904,7 @@ export default function VendorDashboard() {
             <CardHeader icon={AlertTriangle} tone="orange" title="Productos por agotarse" to="/vendedor/productos" linkLabel="Ver productos" />
             <div className="mt-3 flex flex-col">
               {data?.lowStockProducts?.length ? (
-                data.lowStockProducts.map((p) => <MiniProductRow key={p.id} image={p.images?.[0]} name={p.name} badge={`${p.stock} ${p.stock === 1 ? "unidad" : "unidades"}`} badgeColor="#8A5100" />)
+                data.lowStockProducts.map((p) => <MiniProductRow key={p.id} image={p.images?.[0]} name={p.name} detail={p.lowAt} badge={`${p.stock} ${p.stock === 1 ? "unidad" : "unidades"}`} badgeColor="#8A5100" />)
               ) : (
                 <p className="py-2 text-body-md text-on-surface-variant">Ningún producto está por agotarse.</p>
               )}

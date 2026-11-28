@@ -1,3 +1,4 @@
+import { presentProducts } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import { detectConditionsInText, conditionLabel } from "../constants/productCondition.js";
 import { resolveSessionUser } from "../middleware/auth.js";
@@ -96,6 +97,8 @@ function resolveCatalogSearchTerms(message, history) {
 }
 
 const PRODUCT_SELECT_FIELDS = {
+  vendorId: true,
+  soldAtMain: true,
   id: true,
   name: true,
   slug: true,
@@ -288,6 +291,9 @@ async function loadVendorForChat(vendorId, message, history, cartQuantities) {
     });
     products = [...missingProducts, ...products];
   }
+
+  // Puntos de venta: precio y existencias del punto que se muestra, y la lista de dónde hay cada producto.
+  products = await presentProducts(products);
 
   return { ...vendor, products, searchNote, unclearQuery };
 }
@@ -559,7 +565,11 @@ function catalogText(products, cartQuantities, vendor) {
       // completa, sin cambios.
       const descText = p.description?.length > 150 ? `${p.description.slice(0, 150)}…` : p.description;
       const desc = descText ? ` — ${descText}` : "";
-      return `[${i + 1}] ${p.name} · ${price} · estado: ${conditionLabel(p.condition) ?? "Nuevo"} · ${stock}${productShippingText(p, vendor)}${tags}${options}${desc}`;
+      // Con varios puntos de venta, el modelo sabe dónde hay y a qué precio en cada uno.
+      const places = p.salePoints?.length
+        ? ` · se vende en: ${p.salePoints.map((o) => `${o.name} (${fmtPrice(o.price, o.currency)}, ${o.unlimitedStock ? "disponible" : o.stock > 0 ? `${o.stock} disponibles` : "agotado"}${o.pickup ? ", recogida" : ""}${o.delivery ? ", entrega" : ""})`).join("; ")}`
+        : "";
+      return `[${i + 1}] ${p.name} · ${price} · estado: ${conditionLabel(p.condition) ?? "Nuevo"} · ${stock}${productShippingText(p, vendor)}${places}${tags}${options}${desc}`;
     })
     .join("\n");
 }
@@ -680,6 +690,7 @@ function toCardProduct(p) {
     stock: p.stock,
     unlimitedStock: p.unlimitedStock ?? false,
     condition: p.condition ?? "NEW",
+    ...(p.salePoints ? { salePoints: p.salePoints, pointId: p.pointId } : {}),
   };
 }
 
@@ -920,10 +931,10 @@ export async function getChatHistory(req, res) {
   // momento por postChatMessage.
   const allProductIds = [...new Set(messages.flatMap((m) => m.productIds ?? []))];
   const products = allProductIds.length
-    ? await prisma.product.findMany({
+    ? await presentProducts(await prisma.product.findMany({
         where: { id: { in: allProductIds } },
-        select: { id: true, name: true, slug: true, price: true, oldPrice: true, currency: true, description: true, images: true, stock: true, unlimitedStock: true, condition: true },
-      })
+        select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, oldPrice: true, currency: true, description: true, images: true, stock: true, unlimitedStock: true, condition: true },
+      }))
     : [];
   const productById = new Map(products.map((p) => [p.id, p]));
 

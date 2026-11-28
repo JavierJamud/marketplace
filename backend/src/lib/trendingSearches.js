@@ -1,3 +1,4 @@
+import { productPlaceWhere } from "./salePointPublic.js";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { vendorZoneWhere } from "./vendorZone.js";
@@ -112,7 +113,7 @@ async function collectTerms(zone) {
       isActive: true,
       hiddenFromStore: false,
       overQuota: false,
-      OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }],
+      AND: [productPlaceWhere(zone)],
       vendor: { isBlocked: false, status: "ACTIVE", isPrivate: false, locations: vendorZoneWhere(zone) },
     },
     orderBy: [{ salesCount: "desc" }, { viewCount: "desc" }],

@@ -42,6 +42,7 @@ export function CartDrawer() {
     isDrawerOpen,
     closeCart,
     discount,
+    point,
   } = useCart();
   const [confirmingClear, setConfirmingClear] = useState(false);
 
@@ -68,7 +69,7 @@ export function CartDrawer() {
   const count = items.reduce((a, i) => a + i.quantity, 0);
   const subtotal = items.reduce((sum, i) => sum + resolveUnitPrice(i.price, i.priceTiers, i.quantity) * i.quantity, 0);
   // Envío (servidor), solo con el carrito abierto. Sin provincia, un fijo queda "según tu provincia".
-  const shippingQuote = useShippingQuote({ vendorId: isDrawerOpen ? cartVendorId : null, items });
+  const shippingQuote = useShippingQuote({ vendorId: isDrawerOpen ? cartVendorId : null, items, pointId: point?.pointId ?? null });
   const shippingText = shippingQuote.data ? shippingRowText(shippingQuote.data) : null;
   const productTotals = discount
     ? { [discount.currency]: Math.max(0, subtotal - discount.amount) }
@@ -159,7 +160,7 @@ export function CartDrawer() {
                   {vendorName?.[0]}
                 </div>
                 <div className="flex min-w-0 items-center gap-1">
-                  <span className="truncate text-label-sm font-bold text-on-surface">{vendorName}</span>
+                  <span className="truncate text-label-sm font-bold text-on-surface">{vendorName}{point ? `, ${point.name}` : ""}</span>
                   {isVerified && <VerifiedBadge size="sm" className="flex-shrink-0" />}
                 </div>
               </div>

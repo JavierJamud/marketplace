@@ -1,4 +1,5 @@
 import { currencyLabel } from "../lib/catalog.js";
+import { seoProduct } from "../lib/salePointSeo.js";
 import { prisma } from "../lib/prisma.js";
 import { resolveVendorSlug } from "../lib/vendorSlug.js";
 import { env } from "../config/env.js";
@@ -119,17 +120,19 @@ export async function renderProductOgImageJpg(req, res) {
 
     const v = product.vendor;
     const loc = v.locations[0];
-    const place = loc ? [loc.municipality?.name, loc.province?.name ?? loc.stateOther].filter(Boolean).join(", ") || null : null;
+    // Tienda con puntos de venta: precio, existencias y lugares de sus puntos.
+    const shop = await seoProduct(product);
+    const place = shop.places.length ? shop.places.join(" y ") : loc ? [loc.municipality?.name, loc.province?.name ?? loc.stateOther].filter(Boolean).join(", ") || null : null;
     const sizeTotal = product.sizeStock && typeof product.sizeStock === "object" ? Object.values(product.sizeStock).reduce((a, n) => a + Number(n || 0), 0) : 0;
-    const price = Number(product.price);
-    const old = product.oldPrice ? Number(product.oldPrice) : null;
+    const price = Number(shop.price);
+    const old = shop.oldPrice ? Number(shop.oldPrice) : null;
     const hasDiscount = old && old > price;
     jpg = await renderProductOgImage({
       name: product.name,
-      priceText: money(price, product.currency),
-      oldPriceText: hasDiscount ? money(old, product.currency) : null,
+      priceText: money(price, shop.currency),
+      oldPriceText: hasDiscount ? money(old, shop.currency) : null,
       discount: hasDiscount ? Math.round((1 - price / old) * 100) : 0,
-      inStock: product.unlimitedStock || product.stock > 0 || sizeTotal > 0,
+      inStock: shop.inStock ?? (product.unlimitedStock || product.stock > 0 || sizeTotal > 0),
       rating: Number(product.rating),
       reviewCount: product.reviewCount,
       shippingText: productShippingText(product, v),

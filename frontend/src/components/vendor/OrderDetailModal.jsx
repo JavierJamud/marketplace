@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { orderTotalLabel, orderShippingText, orderLineShippingText } from "../../lib/shipping.js";
+import { orderTotalLabel, orderShippingText, orderLineShippingText, orderPointText } from "../../lib/shipping.js";
 import { channelLabel } from "../../lib/catalog.js";
 
 function fmtCUP(n, currency = "CUP") {
@@ -108,7 +108,8 @@ export function OrderDetailModal({ order, onClose }) {
                 )}
               </div>
             )}
-            {(o.provinceName || o.municipalityName) && (
+            {orderPointText(o) && <div className="mt-1.5 border-t border-outline-variant/40 pt-1.5"><span className="font-semibold text-on-surface">Punto de venta:</span> {orderPointText(o)}</div>}
+            {o.fulfillment !== "PICKUP" && (o.provinceName || o.municipalityName) && (
               <div className="mt-1.5 border-t border-outline-variant/40 pt-1.5">
                 <span className="font-semibold text-on-surface">Entrega en:</span> {[o.municipalityName, o.provinceName, o.countryName && !/^cuba$/i.test(o.countryName) ? o.countryName : null].filter(Boolean).join(", ")}
               </div>

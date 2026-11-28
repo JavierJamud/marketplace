@@ -1,5 +1,5 @@
 import { WelcomeHeading } from "../../components/WelcomeSummary.jsx";
-import { orderTotalLabel, orderShippingText, orderLineShippingText } from "../../lib/shipping.js";
+import { orderTotalLabel, orderShippingText, orderLineShippingText, orderPointText } from "../../lib/shipping.js";
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -578,6 +578,12 @@ export default function CustomerPanel() {
                         <span>{formatPrice(Number(it.price) * it.quantity, it.currency)}</span>
                       </div>
                     ))}
+                    {orderPointText(o) && (
+                      <div className="flex justify-between gap-3 text-[12.5px] text-on-surface-variant">
+                        <span>{o.fulfillment === "PICKUP" ? "Recoges en" : "Sale de"}</span>
+                        <span className="text-right font-semibold text-on-surface">{o.fulfillment === "PICKUP" ? o.pointName : orderPointText(o)}</span>
+                      </div>
+                    )}
                     {o.shippingSource && (
                       <div className="flex justify-between gap-3 text-[12.5px] text-on-surface-variant">
                         <span>Envío</span>

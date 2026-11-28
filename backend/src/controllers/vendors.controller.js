@@ -1,3 +1,5 @@
+import { orderIsAtPoint, staffPointOfRequest } from "../lib/staffPoint.js";
+import { pointsOfVendors, presentProducts, priceWhere, vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { logVendorLifecycle, LIFECYCLE_ACTIONS } from "../lib/vendorLifecycle.js";
 import { emailTakenInRealm } from "../lib/accountRealm.js";
 import { assertVendorUnique, findVendorConflicts } from "../services/vendorUniqueness.service.js";
@@ -45,6 +47,7 @@ import { plansOffering, plansSentence } from "../lib/planUpsell.js";
 import { getOrGenerateVendorDailyTips } from "../services/vendorDailyTips.service.js";
 import { getTrialChecklist, maybeAutoActivateTrial, hasHadPremium } from "../services/trialEligibility.service.js";
 import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
+import { lowButSellingWhere, placesOf, PLACES_SELECT } from "../lib/stockAlerts.js";
 import { completenessScore, rankFeaturedProducts, rotationSeed } from "../lib/productRanking.js";
 import { loadRankingSignals } from "../services/productRankingSignals.service.js";
 import { bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
@@ -425,8 +428,11 @@ export async function getVendorBySlug(req, res) {
   // La semilla completa (visita + hora) se calcula una sola vez y se devuelve como productSeed: "Ver más" la reenvía en
   // rankSeed y las páginas siguientes usan el mismo orden aunque entre medio cambie la hora.
   const productSeed = rotationSeed(req.query.seed);
-  const firstPage = await rankedStoreProducts(vendor, { page: 1, rankSeed: productSeed });
+  const zone = zoneFromQuery(req.query);
+  const firstPage = await rankedStoreProducts(vendor, { page: 1, rankSeed: productSeed, zone });
   vendor.products = firstPage.products;
+  // Secciones de la tienda cuando vende desde dos puntos o más: cada punto visible con cuántos productos tiene.
+  const storePoints = await storeSections(vendor);
 
   // Bloque 64 (regla de visibilidad, independiente de verificationStatus):
   // una tienda sin ningún producto publicado no muestra su perfil completo
@@ -491,6 +497,7 @@ export async function getVendorBySlug(req, res) {
       productCount: firstPage.total,
       hasMoreProducts: firstPage.hasMore,
       productSeed,
+      salePoints: storePoints,
     }),
   });
 }
@@ -511,16 +518,54 @@ export async function listVendorProducts(req, res) {
   await expireNewBadges(vendor.id);
   const page = Math.min(STORE_MAX_PAGE, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
   const rankSeed = typeof req.query.rankSeed === "string" && RANK_SEED_REGEX.test(req.query.rankSeed) ? req.query.rankSeed : rotationSeed(req.query.seed);
-  const { products, total, hasMore } = await rankedStoreProducts(vendor, { page, rankSeed });
+  // ?point=<id>: la sección de un punto de venta. Sin él, "Todos": cada producto una sola vez.
+  let point = null;
+  if (req.query.point) {
+    point = await prisma.salePoint.findFirst({ where: { id: String(req.query.point), vendorId: vendor.id, OR: [{ isMain: true }, { isActive: true, pausedByPlan: false }] }, select: { id: true, isMain: true } });
+    if (!point) throw new AppError("Ese punto de venta ya no está disponible.", 404);
+  }
+  const { products, total, hasMore } = await rankedStoreProducts(vendor, { page, rankSeed, zone: zoneFromQuery(req.query), point });
   res.json({ products, page, pageSize: STORE_PAGE_SIZE, total, hasMore });
+}
+
+async function storeSections(vendor) {
+  const points = (await pointsOfVendors([vendor.id])).get(vendor.id) ?? [];
+  if (points.length < 2) return [];
+  const counted = await Promise.all(
+    points.map((p) => prisma.product.count({ where: storeProductsWhere(vendor, { id: p.pointId, isMain: p.isMain }) })),
+  );
+  return points.map((p, i) => ({ ...p, productCount: counted[i] })).filter((p) => p.productCount > 0);
 }
 
 // Productos que un visitante puede ver en la página de la tienda. Bloque 157: hiddenFromStore = "solo por pedido de mesa".
 // overQuota = fuera del cupo del plan. Bloque 208: si el menú digital es solo por QR, los productos del menú no salen de
 // este endpoint (antes se filtraban después de traer los 200 candidatos, y una tienda con mucho menú se quedaba con
 // menos candidatos de los que tocaban). getTableByToken (el QR real) consulta sus productos por su cuenta.
-function storeProductsWhere(vendor) {
+// Un producto del inventario sumando todos los sitios donde se vende. `lowAt`: texto de dónde queda poco ("" = tienda sin
+// puntos) o null si no queda poco en ninguno.
+function withPlaces({ soldAtMain, stock, unlimitedStock, pointOffers, ...p }, mainName) {
+  const places = placesOf({ soldAtMain, stock, unlimitedStock, pointOffers }, mainName);
+  const low = places.filter((x) => !x.unlimited && x.stock <= LOW_STOCK_THRESHOLD);
   return {
+    ...p,
+    stock: places.reduce((sum, x) => sum + (x.unlimited ? 0 : x.stock), 0),
+    unlimitedStock: places.some((x) => x.unlimited),
+    lowAt: low.length ? low.filter((x) => x.name).map((x) => (x.stock <= 0 ? `agotado en ${x.name}` : `${x.stock} en ${x.name}`)).join(", ") : null,
+  };
+}
+
+async function lowStockWithPlaces(vendorId, products) {
+  if (!products.length) return [];
+  const mainName = (await prisma.salePoint.findFirst({ where: { vendorId, isMain: true }, select: { name: true } }))?.name ?? null;
+  return products.map((p) => withPlaces(p, mainName)).filter((p) => p.lowAt !== null);
+}
+
+// Con puntos de venta, un producto no está agotado si otro punto tiene más de `n` unidades.
+const noPointAbove = (n) => ({ pointOffers: { none: { OR: [{ unlimitedStock: true }, { stock: { gt: n } }] } } });
+
+function storeProductsWhere(vendor, point = null) {
+  return {
+    ...(point ? (point.isMain ? { soldAtMain: true } : { pointOffers: { some: { pointId: point.id } } }) : {}),
     vendorId: vendor.id,
     isActive: true,
     hiddenFromStore: false,
@@ -539,8 +584,8 @@ const STORE_PRODUCT_ORDER = [{ createdAt: "desc" }, { id: "desc" }];
 
 // `vendor` necesita id, menuPublic y verificationStatus. `rankSeed` es la semilla ya armada por rotationSeed (visita + hora).
 // Devuelve la página pedida, el total visible y si hay más.
-async function rankedStoreProducts(vendor, { page = 1, rankSeed } = {}) {
-  const where = storeProductsWhere(vendor);
+async function rankedStoreProducts(vendor, { page = 1, rankSeed, zone = {}, point = null } = {}) {
+  const where = storeProductsWhere(vendor, point);
   const total = await prisma.product.count({ where });
   const start = (page - 1) * STORE_PAGE_SIZE;
   const end = start + STORE_PAGE_SIZE;
@@ -565,6 +610,8 @@ async function rankedStoreProducts(vendor, { page = 1, rankSeed } = {}) {
     const rest = await prisma.product.findMany({ where, orderBy: STORE_PRODUCT_ORDER, skip: from, take: end - from, include: productPriceTiersInclude });
     products = products.concat(rest);
   }
+  // Precio, moneda y existencias del punto de la sección, o del que le toca a este comprador.
+  products = await presentProducts(products, zone, { pointId: point?.id ?? null });
   return { products, total, hasMore: end < total };
 }
 
@@ -611,11 +658,11 @@ export async function listVendors(req, res) {
     // de arriba): una tienda sin ningún producto publicado no aparece acá,
     // verificada o no, Plan Business o Regular. Si además se pide un rango de precios, basta con que UN producto visible
     // esté dentro del rango.
+    // Con puntos de venta vale el precio general o el de cualquiera de sus puntos.
     products: {
       some: {
         ...LIST_VISIBLE_PRODUCT_WHERE,
-        currency: currencyFilter,
-        price: min || max ? { gte: min, lte: max } : undefined,
+        AND: priceWhere({ minPrice: min, maxPrice: max, currency: currencyFilter }),
       },
     },
     isRestaurant: isRestaurant !== undefined ? isRestaurant === "true" : undefined,
@@ -626,6 +673,8 @@ export async function listVendors(req, res) {
     acceptedPaymentMethods: acceptedMethods.length ? { hasSome: acceptedMethods } : undefined,
     rating: ratingMin ? { gte: ratingMin } : undefined,
     locations: vendorZoneWhere({ countryId, provinceId, municipalityId }),
+    // Con puntos de venta, la tienda sale en un lugar solo si algún producto suyo se vende en un punto que sirve allí.
+    AND: [vendorPlaceWhere({ countryId, provinceId, municipalityId }, LIST_VISIBLE_PRODUCT_WHERE) ?? {}],
   };
   // Bloque 23: cantidad de productos/servicios activos — se muestra en
   // StoreCard.jsx. Filtrado por isActive (no cuenta lo pausado/oculto,
@@ -750,7 +799,7 @@ export async function searchMyVendor(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   // Un usuario del equipo solo encuentra lo de las secciones que tiene asignadas (el dueño, todo).
   const sections = req.vendorStaff ? req.vendorStaff.allowedSections : null;
-  res.json(await searchVendorPanel(vendor, req.query.q, sections));
+  res.json(await searchVendorPanel(vendor, req.query.q, sections, await staffPointOfRequest(req)));
 }
 
 // Bloque 17 (auditoría de seguridad): este endpoint era el único de todo el
@@ -1397,8 +1446,8 @@ export async function computeVendorHealthScore(vendorId, windowAgo) {
       take: 200,
     }),
     prisma.product.count({ where: { vendorId, isActive: true, unlimitedStock: false } }),
-    prisma.product.count({ where: { vendorId, isActive: true, unlimitedStock: false, stock: { gt: 0, lte: LOW_STOCK_THRESHOLD } } }),
-    prisma.product.count({ where: { vendorId, isActive: true, unlimitedStock: false, stock: { lte: 0 } } }),
+    prisma.product.count({ where: { vendorId, isActive: true, ...lowButSellingWhere() } }),
+    prisma.product.count({ where: { vendorId, isActive: true, unlimitedStock: false, stock: { lte: 0 }, ...noPointAbove(0) } }),
     prisma.order.count({ where: { vendorId, createdAt: { gte: windowAgo } } }),
     prisma.order.count({ where: { vendorId, createdAt: { gte: windowAgo }, status: "CANCELLED" } }),
     prisma.tableOrder.count({ where: { table: { vendorId }, createdAt: { gte: windowAgo } } }),
@@ -1472,13 +1521,13 @@ export async function getDashboard(req, res) {
     // Bloque 56: un producto "disponible siempre" nunca aparece acá — es
     // justamente lo que significa no llevarle seguimiento de stock.
     prisma.product.findMany({
-      where: { vendorId: vendor.id, isActive: true, unlimitedStock: false, stock: { gt: 0, lte: LOW_STOCK_THRESHOLD } },
+      where: { vendorId: vendor.id, isActive: true, ...lowButSellingWhere() },
       orderBy: { stock: "asc" },
-      select: { id: true, name: true, stock: true, images: true },
+      select: { id: true, name: true, images: true, ...PLACES_SELECT },
       take: 10,
     }),
     prisma.product.findMany({
-      where: { vendorId: vendor.id, isActive: true, unlimitedStock: false, stock: { lte: 0 } },
+      where: { vendorId: vendor.id, isActive: true, unlimitedStock: false, stock: { lte: 0 }, ...noPointAbove(0) },
       orderBy: { createdAt: "desc" },
       select: { id: true, name: true, stock: true, images: true },
       take: 10,
@@ -1579,7 +1628,8 @@ export async function getDashboard(req, res) {
     isVerified: vendor.verificationStatus === "VERIFIED",
     planType: vendor.planType,
     recentOrders: merged,
-    lowStockProducts,
+    // Con puntos de venta: unidades sumadas y, en `lowAt`, dónde queda poco.
+    lowStockProducts: await lowStockWithPlaces(vendor.id, lowStockProducts),
     outOfStockProducts,
     topProducts,
     potentialCustomers,
@@ -1764,7 +1814,7 @@ export async function getDashboardAnalytics(req, res) {
     // nunca entra a los conteos de stock, se muestra aparte.
     prisma.product.findMany({
       where: { vendorId: vendor.id, isActive: true },
-      select: { id: true, name: true, slug: true, images: true, stock: true, unlimitedStock: true },
+      select: { id: true, name: true, slug: true, images: true, ...PLACES_SELECT },
       orderBy: { name: "asc" },
       take: 300,
     }),
@@ -1776,10 +1826,13 @@ export async function getDashboardAnalytics(req, res) {
   // consultas de conteo/suma aparte — se reemplazan por UNA sola lista
   // (arriba) y el resto se deriva en JS, así el mismo dato que arma cada
   // número también alimenta el detalle del modal, sin volver a consultar.
-  const tracked = inventoryProducts.filter((p) => !p.unlimitedStock);
-  const lowStock = tracked.filter((p) => p.stock > 0 && p.stock <= LOW_STOCK_THRESHOLD);
+  // Con puntos de venta, `stock` es la suma de todos y `lowAt` dice dónde queda poco.
+  const mainName = (await prisma.salePoint.findFirst({ where: { vendorId: vendor.id, isMain: true }, select: { name: true } }))?.name ?? null;
+  const counted = inventoryProducts.map((p) => withPlaces(p, mainName));
+  const tracked = counted.filter((p) => !p.unlimitedStock);
   const outOfStock = tracked.filter((p) => p.stock <= 0);
-  const unlimited = inventoryProducts.filter((p) => p.unlimitedStock);
+  const lowStock = counted.filter((p) => p.stock > 0 || p.unlimitedStock).filter((p) => p.lowAt !== null);
+  const unlimited = counted.filter((p) => p.unlimitedStock);
   const totalUnits = tracked.reduce((sum, p) => sum + p.stock, 0);
 
   res.json({
@@ -1890,8 +1943,18 @@ export async function listMyNotifications(req, res) {
     prisma.vendorNotification.findMany({ where: { vendorId: vendor.id, resolvedAt: null }, orderBy: { createdAt: "desc" }, take: 50 }),
     prisma.vendorNotification.count({ where: { vendorId: vendor.id, readAt: null, resolvedAt: null } }),
   ]);
-  res.json({ notifications, unreadCount });
+  // Personal asignado a un punto: sin los avisos de pedidos de otros puntos.
+  const point = await staffPointOfRequest(req);
+  if (!point) return res.json({ notifications, unreadCount });
+  const codes = notifications.filter((n) => isOrderNotice(n.type) && n.refCode).map((n) => n.refCode);
+  const elsewhere = codes.length
+    ? new Set((await prisma.order.findMany({ where: { vendorId: vendor.id, code: { in: codes } }, select: { code: true, pointId: true } })).filter((o) => !orderIsAtPoint(o, point)).map((o) => o.code))
+    : new Set();
+  const mine = notifications.filter((n) => !(isOrderNotice(n.type) && elsewhere.has(n.refCode)));
+  res.json({ notifications: mine, unreadCount: Math.max(0, unreadCount - notifications.filter((n) => !n.readAt && !mine.includes(n)).length) });
 }
+
+const isOrderNotice = (type) => type === "NEW_ORDER" || String(type).startsWith("ORDER_");
 
 // Se llama cuando el vendedor efectivamente abre el dropdown de la
 // campanita — no cuando se crea la notificación en el backend.

@@ -34,13 +34,13 @@ function singleCurrencySubtotal(items) {
 }
 
 export default function Cart() {
-  const { items, vendorId, vendorName, vendorSlug, vendorColor, vendorVerified, updateQuantity, removeItem, clearCart, discount, setDiscount, clearDiscount } = useCart();
+  const { items, vendorId, vendorName, vendorSlug, vendorColor, vendorVerified, updateQuantity, removeItem, clearCart, discount, setDiscount, clearDiscount, point } = useCart();
   const [itemToRemove, setItemToRemove] = useState(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [codeInput, setCodeInput] = useState("");
   const subtotal = singleCurrencySubtotal(items);
   // Envío (servidor). Sin provincia todavía: el fijo se muestra como "según tu provincia" y se calcula en el checkout.
-  const shippingQuote = useShippingQuote({ vendorId, items });
+  const shippingQuote = useShippingQuote({ vendorId, items, pointId: point?.pointId ?? null });
   const quote = shippingQuote.data;
   const lineFor = (productId) => (quote?.source === "PRODUCT" ? quote.lines.find((l) => l.productId === productId) : null);
   const unitPriceOf = (i) => resolveUnitPrice(i.price, i.priceTiers, i.quantity);
@@ -130,6 +130,7 @@ export default function Cart() {
             </div>
             <div className="flex-1">
               <div className="text-label-md font-bold text-on-surface">{vendorName}</div>
+              {point && <div className="text-label-sm text-on-surface-variant">Pedido desde {point.name}</div>}
               <div className="text-[12px] text-outline">Pedido a esta tienda{locationLabel ? ` · ${locationLabel}` : ""}</div>
             </div>
             {isVerified && <VerifiedBadge size="sm" />}

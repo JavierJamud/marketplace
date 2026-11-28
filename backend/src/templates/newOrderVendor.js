@@ -2,7 +2,7 @@ import { channelLabel } from "../lib/catalog.js";
 import { env } from "../config/env.js";
 import { emailShell, ctaButton, smallNote, paragraph, itemsTable, totalRow, metaList, esc, resolveAssetUrl } from "./_shared.js";
 import { getBrandSettings } from "../controllers/settings.controller.js";
-import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace, ID_TYPE_LABEL } from "../lib/orderSummary.js";
+import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace, pickupPlace, ID_TYPE_LABEL } from "../lib/orderSummary.js";
 
 
 // Aviso a la TIENDA de que recibió un pedido nuevo (web de Baznova o API de un socio). Va al correo de la tienda, nunca al
@@ -49,12 +49,13 @@ export async function orderDetailsMjml(order) {
         ["Teléfono", esc(order.customerPhone)],
         order.customerEmail ? ["Correo", esc(order.customerEmail)] : null,
       ])}
-      ${paragraph("<strong>Entrega</strong>", { padding: "8px 0 0" })}
+      ${paragraph(pickupPlace(order) ? `<strong>Recogida</strong>` : "<strong>Entrega</strong>", { padding: "8px 0 0" })}
       ${metaList([
         order.recipientName ? ["Recibe", `${esc(order.recipientName)} (otra persona)`] : ["Recibe", "La misma persona que compra"],
         order.recipientName && order.recipientPhone ? ["Teléfono de quien recibe", esc(order.recipientPhone)] : null,
         order.recipientName && order.recipientIdNumber ? [ID_TYPE_LABEL[order.recipientIdType] ?? "Documento", `${esc(order.recipientIdNumber)} (compruébalo al entregar)`] : null,
-        ["Dirección", esc(order.shippingAddress)],
+        order.pointName ? ["Punto de venta", esc(order.pointName)] : null,
+        pickupPlace(order) ? ["Recoge en", esc(pickupPlace(order))] : ["Dirección", esc(order.shippingAddress)],
         place ? ["Provincia", esc(place)] : null,
         ["Pago", esc(channelLabel(order.channel))],
       ])}

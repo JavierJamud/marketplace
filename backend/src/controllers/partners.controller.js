@@ -1,3 +1,4 @@
+import { emailTakenInRealm } from "../lib/accountRealm.js";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";

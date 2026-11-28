@@ -43,6 +43,7 @@ import { ProductCard, ProductGridSkeleton, PRODUCT_GRID_CLASS } from "../../comp
 import { useSeo } from "../../lib/seo.js";
 import { storeSeo } from "../../lib/seoBuilders.js";
 import { VISIT_SEED } from "../../lib/visitSeed.js";
+import { useZone } from "../../context/LocationContext.jsx";
 
 const MAX_REVIEW_IMAGES = 2;
 
@@ -348,11 +349,26 @@ export default function Store() {
   const trackedVisitRef = useRef(null);
   const reviewsRef = useRef(null);
 
+  const { zoneParams, zoneKey, provinceId: zoneProvinceId } = useZone();
   const { data, isLoading } = useQuery({
     // Clave propia ("store" y la semilla de la visita): el carrito y el pago leen la misma tienda sin semilla, y compartir la
     // clave mezclaría los dos órdenes. Las invalidaciones con ["vendor", slug] la siguen alcanzando.
-    queryKey: ["vendor", slug, "store", VISIT_SEED],
-    queryFn: async () => (await api.get(`/vendors/${slug}`, { params: { seed: VISIT_SEED } })).data.vendor,
+    queryKey: ["vendor", slug, "store", VISIT_SEED, zoneKey],
+    queryFn: async () => (await api.get(`/vendors/${slug}`, { params: { seed: VISIT_SEED, ...zoneParams } })).data.vendor,
+  });
+
+  // Secciones por punto de venta (solo con dos o más). Se abre en la del lugar del cliente si hay una sola allí; "Todos" (null)
+  // muestra cada producto una vez. `chosenSection` undefined = todavía no eligió.
+  const [chosenSection, setChosenSection] = useState(undefined);
+  useEffect(() => setChosenSection(undefined), [slug, zoneKey]);
+  const sections = data?.salePoints?.length > 1 ? data.salePoints : [];
+  const here = sections.filter((p) => zoneProvinceId && p.provinceId === zoneProvinceId);
+  const wanted = chosenSection === undefined ? (here.length === 1 ? here[0].pointId : null) : chosenSection;
+  const activeSection = sections.some((p) => p.pointId === wanted) ? wanted : null;
+  const sectionQuery = useQuery({
+    queryKey: ["vendor", slug, "store-point", activeSection, zoneKey, VISIT_SEED],
+    queryFn: async () => (await api.get(`/vendors/${data.slug}/products`, { params: { point: activeSection, rankSeed: data.productSeed || undefined, seed: VISIT_SEED, ...zoneParams } })).data,
+    enabled: !!activeSection && !!data,
   });
 
   // "Ver más productos": /vendors/:slug trae la primera página (60). Las siguientes se piden con el productSeed de esa
@@ -366,15 +382,15 @@ export default function Store() {
     setMorePage(1);
     setMoreHasMore(null);
     setMoreStatus("idle");
-  }, [data?.id, data?.productSeed]);
+  }, [data?.id, data?.productSeed, activeSection, zoneKey]);
   const loadMoreProducts = async () => {
     if (!data || moreStatus === "loading") return;
     setMoreStatus("loading");
     try {
       const next = morePage + 1;
-      const res = (await api.get(`/vendors/${data.slug}/products`, { params: { page: next, rankSeed: data.productSeed || undefined, seed: VISIT_SEED } })).data;
+      const res = (await api.get(`/vendors/${data.slug}/products`, { params: { page: next, rankSeed: data.productSeed || undefined, seed: VISIT_SEED, point: activeSection || undefined, ...zoneParams } })).data;
       setMoreProducts((prev) => {
-        const seen = new Set([...(data.products ?? []), ...prev].map((p) => p.id));
+        const seen = new Set([...((activeSection ? sectionQuery.data?.products : data.products) ?? []), ...prev].map((p) => p.id));
         return [...prev, ...res.products.filter((p) => !seen.has(p.id))];
       });
       setMorePage(next);
@@ -533,8 +549,10 @@ export default function Store() {
   // con botón "Solicitar" en vez de "Agregar al carrito".
   // Bloque 56: "disponible siempre" siempre cae en "disponibles", sin
   // importar lo que tenga guardado en `stock` (no se le lleva seguimiento).
-  const allProducts = [...(v.products ?? []), ...moreProducts];
-  const canLoadMore = moreHasMore ?? !!v.hasMoreProducts;
+  const firstPage = activeSection ? sectionQuery.data?.products ?? [] : v.products ?? [];
+  const allProducts = [...firstPage, ...moreProducts].map((p) => (activeSection ? { ...p, chosenPointId: activeSection } : p));
+  const sectionPending = !!activeSection && !sectionQuery.data;
+  const canLoadMore = !sectionPending && (moreHasMore ?? (activeSection ? !!sectionQuery.data?.hasMore : !!v.hasMoreProducts));
   const availableProducts = allProducts.filter((p) => p.unlimitedStock || p.stock > 0);
   const outOfStockProducts = allProducts.filter((p) => !p.unlimitedStock && p.stock <= 0);
 
@@ -595,6 +613,40 @@ export default function Store() {
         </div>
       )}
 
+      {sections.length > 0 && (
+        <div className="container-app pt-8">
+          <p id="secciones-por-punto" className="mb-2 text-label-md font-semibold text-on-surface">Dónde quieres comprar</p>
+          <div role="group" aria-labelledby="secciones-por-punto" className="flex gap-2 overflow-x-auto pb-1">
+            {[{ pointId: null, name: "Todos" }, ...sections].map((p) => (
+              <button
+                key={p.pointId ?? "todos"}
+                type="button"
+                aria-pressed={activeSection === p.pointId}
+                onClick={() => setChosenSection(p.pointId)}
+                className={`min-h-11 flex-shrink-0 whitespace-nowrap rounded-full border px-4 text-label-md font-bold transition-colors ${
+                  activeSection === p.pointId ? "border-primary bg-primary text-on-primary" : "border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container"
+                }`}
+              >
+                {p.name}{p.pointId ? ` (${p.productCount})` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {sectionPending ? (
+        <div className="container-app pt-8">
+          {sectionQuery.isError ? (
+            <div className="flex flex-col items-start gap-2">
+              <p role="alert" className="text-body-md text-error">No se pudieron cargar los productos de este punto.</p>
+              <button type="button" onClick={() => sectionQuery.refetch()} className="min-h-11 rounded-lg border border-outline-variant px-4 text-label-md font-semibold">Reintentar</button>
+            </div>
+          ) : (
+            <ProductGridSkeleton />
+          )}
+        </div>
+      ) : (
+      <>
       {/* PRODUCTOS — Bloque 141/208 (pedido explícito: secciones distintas
           para el menú de mesa (availableForTableMenu) y el catálogo fijo,
           SIN mezclarlos — Bloque 208 lo pasa de 2 secciones apiladas a un
@@ -697,6 +749,9 @@ export default function Store() {
             {moreStatus === "loading" ? "Cargando..." : moreStatus === "error" ? "Reintentar" : "Ver más productos"}
           </button>
         </div>
+      )}
+
+      </>
       )}
 
       {/* PRÓXIMAMENTE DISPONIBLES (Bloque 23) — productos sin stock, con

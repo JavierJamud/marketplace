@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { channelLabel } from "../lib/catalog.js";
-import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace } from "../lib/orderSummary.js";
+import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace, pickupPlace } from "../lib/orderSummary.js";
 
 // Rastreo público de un pedido (/rastrear-pedido), sin cuenta: hace falta el correo con el que se hizo Y el número del pedido.
 // Los dos tienen que coincidir en el mismo pedido; si no, la respuesta es la misma sea cual sea el dato que falló, para que
@@ -103,8 +103,9 @@ export async function trackOrder(req, res) {
       },
       delivery: {
         // Los pedidos de antes unían municipio y dirección con una raya larga; se muestran con coma como los nuevos.
-        address: order.shippingAddress ? order.shippingAddress.replace(/\s+—\s+/g, ", ") : null,
-        place: await deliveryPlace(order),
+        pickup: order.fulfillment === "PICKUP",
+        address: pickupPlace(order) ?? (order.shippingAddress ? order.shippingAddress.replace(/\s+—\s+/g, ", ") : null),
+        place: order.fulfillment === "PICKUP" ? null : await deliveryPlace(order),
         recipient: order.recipientName ?? null,
       },
       customerName: order.customerName ?? null,

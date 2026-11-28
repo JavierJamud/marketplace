@@ -1,6 +1,6 @@
 import { Resend } from "resend";
 import { moderationNoticeEmail } from "../templates/moderationNotice.js";
-import { restockEmail, priceDropEmail, nearbyStoresEmail } from "../templates/customerInterest.js";
+import { restockEmail, priceDropEmail } from "../templates/customerInterest.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "./prisma.js";
 import { env } from "../config/env.js";
@@ -729,7 +729,7 @@ export async function sendAccountDeletionCompletedEmail(user) {
 
 // Recordatorios automáticos al cliente (jobs/customerReminders.job.js). Salen con el nombre de la tienda.
 // Bloque 160: lo que le interesa al cliente (lib/growthNotices.js y jobs/customerReminders.job.js). La reposición la pidió él;
-// la bajada de precio y las tiendas nuevas son promociones: quien las llama mira User.marketingEmails y el tope de 3 días.
+// la bajada de precio de un favorito es una promoción: quien las llama mira User.marketingEmails y el tope de 3 días.
 export async function sendRestockEmail({ customer, vendor, product, url }) {
   if (!customer.email) return { ok: false, error: "Cliente sin correo" };
   const { subject, html } = await restockEmail({ customer, vendor, product, url });
@@ -743,14 +743,6 @@ export async function sendPriceDropEmail({ customer, vendor, product, url, unsub
   const { subject, html } = await priceDropEmail({ customer, vendor, product, url, unsubscribeUrl });
   const result = await sendViaResend({ to: customer.email, subject, html, fromName: vendor.companyName });
   await logEmail({ vendorId: vendor.id, orderId: null, type: "STORE_REMINDER", to: customer.email, subject, result });
-  return result;
-}
-
-export async function sendNearbyStoresEmail({ customer, provinceName, stores, unsubscribeUrl }) {
-  if (!customer.email) return { ok: false, error: "Cliente sin correo" };
-  const { subject, html } = await nearbyStoresEmail({ customer, provinceName, stores, unsubscribeUrl });
-  const result = await sendViaResend({ to: customer.email, subject, html });
-  await logEmail({ vendorId: null, orderId: null, type: "STORE_REMINDER", to: customer.email, subject, result });
   return result;
 }
 

@@ -71,17 +71,17 @@ function buildOrderWhatsAppText(info) {
   if (info.loyaltyPoints) {
     lines.push(`⭐ Puntos usados (${info.loyaltyPoints}): -${formatPrice(info.loyaltyDiscount, info.loyaltyCurrency)}`);
   }
-  if (info.shippingText) lines.push(`🚚 Envío: ${info.shippingText}`);
+  if (info.shippingText && !info.pickup) lines.push(`🚚 Envío: ${info.shippingText}`);
   lines.push(`💰 *Total:* ${info.totalLabel}`, WA_SEPARATOR, "👤 *Cliente*", `Nombre: ${info.customerName}`, `Teléfono: ${info.customerPhone}`);
   if (info.customerEmail) lines.push(`Correo: ${info.customerEmail}`);
   if (info.recipient) lines.push(`Recibe: ${info.recipient.name} (${info.recipient.phone})`, `${info.recipient.idLabel}: ${info.recipient.idNumber}`);
-  lines.push(`📍 Entrega: ${[info.address, info.provinceName].filter(Boolean).join(", ")}`, WA_SEPARATOR, `💳 Pago: ${info.payTitle}`);
+  lines.push(info.pickup ? `📍 ${info.address}` : `📍 Entrega: ${[info.address, info.provinceName].filter(Boolean).join(", ")}`, WA_SEPARATOR, `💳 Pago: ${info.payTitle}`);
   return lines.join("\n");
 }
 
 export default function Checkout() {
   const { siteName } = usePlatformSettings();
-  const { items, vendorId, vendorName, vendorSlug, vendorColor, clearCart, updateQuantity, removeItem, discount, setDiscount, clearDiscount } = useCart();
+  const { items, vendorId, vendorName, vendorSlug, vendorColor, clearCart, updateQuantity, removeItem, discount, setDiscount, clearDiscount, point } = useCart();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [done, setDone] = useState(false);
@@ -127,6 +127,13 @@ export default function Checkout() {
     recipientIdType: "CU_ID",
     recipientIdNumber: "",
   });
+
+  // Tiendas con puntos de venta: el pedido sale del punto del carrito, y el cliente recoge allí o pide entrega.
+  const [chosenWay, setChosenWay] = useState(null);
+  const fulfillment = !point ? null : chosenWay && (chosenWay === "PICKUP" ? point.pickup : point.delivery) ? chosenWay : point.delivery ? "DELIVERY" : "PICKUP";
+  const pickup = fulfillment === "PICKUP";
+  const covered = useMemo(() => (point ? new Set(point.covers.map((c) => c.provinceId).filter(Boolean)) : null), [point]);
+  const coveredCountries = useMemo(() => (point ? new Set(point.covers.map((c) => c.countryId).filter(Boolean)) : null), [point]);
 
   const { data: provinces } = useQuery({
     queryKey: ["provinces"],
@@ -186,12 +193,13 @@ export default function Checkout() {
         map.set(dc.country.id, dc.country);
       }
     });
-    return Array.from(map.values());
-  }, [vendor]);
+    // Con punto de venta, solo los países a los que llega ese punto.
+    return Array.from(map.values()).filter((c) => !coveredCountries?.size || coveredCountries.has(c.id));
+  }, [vendor, coveredCountries]);
 
   // Default to first country
   useEffect(() => {
-    if (vendorCountries.length > 0 && !selectedCountryId) {
+    if (vendorCountries.length > 0 && !vendorCountries.some((c) => c.id === selectedCountryId)) {
       setSelectedCountryId(vendorCountries[0].id);
     }
   }, [vendorCountries, selectedCountryId]);
@@ -226,8 +234,18 @@ export default function Checkout() {
         .filter((p) => !selectedCountryId || p.countryId === selectedCountryId || p.country?.id === selectedCountryId)
         .forEach((p) => provMap.set(p.id, p));
     }
-    return Array.from(provMap.values());
-  }, [vendor, selectedCountryId, provinces]);
+    return Array.from(provMap.values()).filter((p) => !covered?.size || covered.has(p.id));
+  }, [vendor, selectedCountryId, provinces, covered]);
+
+  // Si el punto no llega a la provincia elegida (cambió el punto), se vuelve a elegir; si solo llega a una, queda puesta.
+  useEffect(() => {
+    if (!covered?.size) return;
+    setForm((f) => {
+      if (f.provinceId && !covered.has(f.provinceId)) return { ...f, provinceId: "", municipalityId: "", cityOther: "" };
+      if (!f.provinceId && vendorProvincesForCountry.length === 1) return { ...f, provinceId: vendorProvincesForCountry[0].id };
+      return f;
+    });
+  }, [covered, vendorProvincesForCountry]);
 
   const discountSubtotal = singleCurrencySubtotal(items);
   const applyDiscount = useMutation({
@@ -304,15 +322,13 @@ export default function Checkout() {
     form.customerName.trim() &&
     form.customerPhone.trim() &&
     form.customerEmail.trim() &&
-    form.provinceId &&
-    (form.municipalityId || (writingCity && form.cityOther.trim())) &&
-    form.address.trim() &&
+    (pickup || (form.provinceId && (form.municipalityId || (writingCity && form.cityOther.trim())) && form.address.trim())) &&
     (!form.forSomeoneElse ||
       (form.recipientName.trim().length >= 2 && /^\+\d{7,15}$/.test(form.recipientPhone) && isValidId(form.recipientIdType, form.recipientIdNumber)));
   const recipientIdError = form.forSomeoneElse ? idError(form.recipientIdType, form.recipientIdNumber) : null;
 
   // Envío (servidor): cambia con los productos, las cantidades y la provincia de entrega.
-  const shippingQuote = useShippingQuote({ vendorId, items, provinceId: form.provinceId || null });
+  const shippingQuote = useShippingQuote({ vendorId, items, provinceId: pickup ? null : form.provinceId || null, pointId: point?.pointId ?? null, fulfillment });
   const quote = shippingQuote.data;
   const lineFor = (productId) => (quote?.source === "PRODUCT" ? quote.lines.find((l) => l.productId === productId) : null);
   // Productos por moneda, ya con descuento o puntos (los puntos solo existen con una sola moneda).
@@ -342,10 +358,12 @@ export default function Checkout() {
           recipientPhone: form.forSomeoneElse ? form.recipientPhone : undefined,
           recipientIdType: form.forSomeoneElse ? form.recipientIdType : undefined,
           recipientIdNumber: form.forSomeoneElse ? form.recipientIdNumber.replace(/\s+/g, "").toUpperCase() : undefined,
-          shippingProvinceId: form.provinceId || undefined,
-          shippingMunicipalityId: form.municipalityId || undefined,
+          pointId: point?.pointId,
+          fulfillment: fulfillment ?? undefined,
+          shippingProvinceId: pickup ? undefined : form.provinceId || undefined,
+          shippingMunicipalityId: pickup ? undefined : form.municipalityId || undefined,
           // Municipio y dirección separados con coma: este texto se muestra tal cual en el panel de la tienda, los correos y el WhatsApp.
-          shippingAddress: [form.municipalityId ? selectedMunicipalityName : form.cityOther, form.address].filter(Boolean).join(", ") || undefined,
+          shippingAddress: pickup ? undefined : [form.municipalityId ? selectedMunicipalityName : form.cityOther, form.address].filter(Boolean).join(", ") || undefined,
           items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, selectedOptions: i.selectedOptions, size: i.size ?? undefined })),
           discountCode: discount?.code ?? undefined,
           loyaltyPoints: loyalty.used || undefined,
@@ -372,7 +390,8 @@ export default function Checkout() {
       if (loyaltyDiscount > 0 && loyaltyCurrency) orderTotals[loyaltyCurrency] = Math.max(0, (orderTotals[loyaltyCurrency] ?? 0) - loyaltyDiscount);
       const shippingFees = order.shippingFees ?? [];
       const totalLabel = combineTotalsLabel(orderTotals, shippingFees);
-      const shippingText = shippingRowText({ fees: shippingFees, coordinate: order.shippingCoordinate });
+      const picksUp = order.fulfillment === "PICKUP";
+      const shippingText = picksUp ? "Sin envío (lo recoges)" : shippingRowText({ fees: shippingFees, coordinate: order.shippingCoordinate });
       setConfirmedInfo({
         vendorName,
         // Bug real preexistente (encontrado de paso): `vendorSlug` del
@@ -383,10 +402,13 @@ export default function Checkout() {
         // tienda vive en `/tienda/:slug`, ver App.jsx). Se captura acá,
         // antes de limpiar el carrito.
         vendorSlug,
-        provinceName: selectedProvince?.name ?? "",
+        pickup: picksUp,
+        provinceName: picksUp ? "" : selectedProvince?.name ?? "",
+        pointName: order.pointName ?? null,
         panelUrl: `${shareOrigin()}/vendedor/pedidos?ver=${order.id}&tipo=orden`,
         orderDestination,
-        vendorWhatsapp: vendor?.whatsapp,
+        // El punto puede tener su propio WhatsApp.
+        vendorWhatsapp: point?.whatsapp || vendor?.whatsapp,
         orderCode: order.code,
         createdAt: order.createdAt,
         items: orderItems,
@@ -404,7 +426,7 @@ export default function Checkout() {
           ? { name: form.recipientName.trim(), phone: form.recipientPhone, idLabel: ID_TYPE_LABEL[form.recipientIdType], idNumber: form.recipientIdNumber.replace(/\s+/g, "").toUpperCase() }
           : null,
         customerEmail: form.customerEmail?.trim() || null,
-        address: [form.address, form.municipalityId ? selectedMunicipalityName : form.cityOther].filter(Boolean).join(", "),
+        address: picksUp ? order.shippingAddress : [form.address, form.municipalityId ? selectedMunicipalityName : form.cityOther].filter(Boolean).join(", "),
         payTitle: checkoutChoices({ activeOnly: false }).find((p) => p.id === pay)?.title ?? pay,
       });
       clearCart();
@@ -510,8 +532,8 @@ export default function Checkout() {
             </div>
             <div className="mt-4 grid grid-cols-1 gap-3 text-[12.5px] text-on-surface sm:grid-cols-2">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wide text-outline">Entrega en</div>
-                <div className="mt-0.5 font-semibold">{[confirmedInfo.address, confirmedInfo.provinceName].filter(Boolean).join(", ") || "Por coordinar con la tienda"}</div>
+                <div className="text-[10px] font-bold uppercase tracking-wide text-outline">{confirmedInfo.pickup ? "Recoges en" : "Entrega en"}</div>
+                <div className="mt-0.5 font-semibold">{confirmedInfo.pickup ? confirmedInfo.address.replace(/^Recogida en /, "") : [confirmedInfo.address, confirmedInfo.provinceName].filter(Boolean).join(", ") || "Por coordinar con la tienda"}</div>
               </div>
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wide text-outline">Forma de pago</div>
@@ -736,10 +758,37 @@ export default function Checkout() {
               )}
             </fieldset>
 
+            {point && (
+              <div className="mb-4">
+                <p className="mb-2 text-[13px] text-on-surface-variant">
+                  Tu pedido sale de <strong className="text-on-surface">{point.name}</strong>.
+                </p>
+                {point.pickup && point.delivery && (
+                  <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <legend className="mb-1.5 text-[13px] font-bold text-on-surface">Cómo lo recibes</legend>
+                    {[["DELIVERY", "Entrega a domicilio"], ["PICKUP", `Recoger en ${point.name}`]].map(([value, label]) => (
+                      <label key={value} className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-[13.5px] font-semibold ${fulfillment === value ? "border-primary bg-surface-container-low ring-1 ring-primary" : "border-outline-variant"}`}>
+                        <input type="radio" name="como-recibes" className="h-4 w-4 flex-shrink-0 accent-primary" checked={fulfillment === value} onChange={() => setChosenWay(value)} />
+                        <span className="min-w-0 break-words">{label}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+                {pickup && (
+                  <div className="mt-3 rounded-lg bg-surface-container px-3.5 py-3 text-[13.5px] text-on-surface">
+                    <p className="font-bold">Recoges en {point.name}</p>
+                    <p className="break-words text-on-surface-variant">
+                      {[point.address, point.municipalityName, point.provinceName].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", ") || "La tienda te indicará la dirección."}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Dónde se entrega: solo los lugares donde reparte la tienda (tu contacto puede ser de cualquier país). */}
-            <p className="mb-2 text-[13px] font-bold text-on-surface">Dónde se entrega</p>
-            <p className="mb-2 text-[12px] text-outline">Solo aparecen los lugares donde {vendorName || "la tienda"} hace entregas.</p>
-            <div className="mb-3 flex flex-col gap-3">
+            {!pickup && <p className="mb-2 text-[13px] font-bold text-on-surface">Dónde se entrega</p>}
+            {!pickup && <p className="mb-2 text-[12px] text-outline">Solo aparecen los lugares donde {point ? point.name : vendorName || "la tienda"} hace entregas.</p>}
+            <div className={pickup ? "hidden" : "mb-3 flex flex-col gap-3"}>
               {/* Country Selector */}
               {vendorCountries.length > 1 ? (
                 <div>

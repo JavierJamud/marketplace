@@ -1,6 +1,6 @@
 import { channelLabel, currencyLabel } from "./catalog.js";
 import PDFDocument from "pdfkit";
-import { orderShippingText } from "./orderSummary.js";
+import { orderShippingText, pickupPlace } from "./orderSummary.js";
 import { getBrandSettings } from "../controllers/settings.controller.js";
 import { env } from "../config/env.js";
 import { ORDER_EVENT_LABEL } from "./orderEvents.js";
@@ -302,7 +302,8 @@ function orderRows(order, province, deliveredAt) {
     ["Estado actual", STATUS_LABEL[order.status] ?? order.status],
     ["Entregado", deliveredAt ? fmtDateTime(deliveredAt) : order.status === "DELIVERED" ? "Entregado (sin hora registrada)" : "Aún sin entregar"],
     ["Forma de pago", channelLabel(order.channel) || null],
-    ["Lugar de entrega", [order.shippingAddress, province?.name].filter(Boolean).join(", ") || null],
+    ["Punto de venta", order.pointName ?? null],
+    pickupPlace(order) ? ["Recogida", pickupPlace(order)] : ["Lugar de entrega", [order.shippingAddress, province?.name].filter(Boolean).join(", ") || null],
   ];
 }
 

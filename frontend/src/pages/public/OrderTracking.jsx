@@ -271,7 +271,7 @@ function OrderResult({ order, updatedAt, refreshing }) {
             <div className="flex gap-2.5">
               <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0 text-outline" aria-hidden="true" />
               <div className="min-w-0">
-                <dt className="text-outline">Dónde se entrega</dt>
+                <dt className="text-outline">{order.delivery.pickup ? "Dónde se recoge" : "Dónde se entrega"}</dt>
                 <dd className="break-words font-semibold text-on-surface">{[order.delivery.address, order.delivery.place].filter(Boolean).join(", ") || "Por coordinar con la tienda"}</dd>
                 {order.delivery.recipient && <dd className="text-on-surface-variant">Recibe: {order.delivery.recipient}</dd>}
               </div>

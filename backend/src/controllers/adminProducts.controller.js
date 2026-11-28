@@ -239,6 +239,9 @@ export async function updateAdminProduct(req, res) {
   const parsed = productSchema.partial().parse(req.body);
   const hasTiersInPayload = parsed.priceTiers !== undefined;
   const rawTiers = extractPriceTiers(parsed);
+  // Los puntos de venta los edita la tienda en su panel; desde aquí no se tocan.
+  delete parsed.pointOffers;
+  delete parsed.soldAtMain;
   // Con tallas, el stock es la suma de cada talla (ver reconcileStock) y se edita desde el panel de la tienda. Un
   // `stock` suelto, sin las tallas, no se acepta: pisaría la suma y, con ventas entre que se abrió el formulario y se
   // guardó, devolvería unidades ya vendidas.

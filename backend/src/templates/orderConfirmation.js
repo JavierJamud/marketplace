@@ -1,7 +1,7 @@
 import { channelLabel } from "../lib/catalog.js";
 import { env } from "../config/env.js";
 import { emailShell, ctaButton, itemsTable, totalRow, metaList, paragraph, smallNote, resolveAssetUrl, esc, orderProgress } from "./_shared.js";
-import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace, ID_TYPE_LABEL } from "../lib/orderSummary.js";
+import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace, pickupPlace, ID_TYPE_LABEL } from "../lib/orderSummary.js";
 
 // Comprobante del pedido para el cliente. Lleva todo lo que necesita para seguirlo sin abrir la web: productos con su precio en
 // la moneda del pedido, descuentos y puntos usados, quién recibe (si es otra persona, con su documento), dónde y cómo se paga,
@@ -31,12 +31,12 @@ export async function orderConfirmationEmail(order) {
       ${totalRow("Envío", orderShippingText(order))}
       ${totalRow("Total", orderGrandTotal(order))}
       ${order.shippingCoordinate ? smallNote("El envío a coordinar no está incluido en el total: se acuerda entre la tienda y el cliente según el lugar de entrega.") : ""}
-      ${paragraph("<strong>Entrega</strong>", { padding: "16px 0 0" })}
+      ${paragraph(pickupPlace(order) ? "<strong>Recogida</strong>" : "<strong>Entrega</strong>", { padding: "16px 0 0" })}
       ${metaList([
         order.recipientName ? ["Recibe", esc(order.recipientName)] : ["Recibe", `${esc(order.customerName)} (tú)`],
         order.recipientName && order.recipientPhone ? ["Teléfono de quien recibe", esc(order.recipientPhone)] : null,
         order.recipientName && order.recipientIdNumber ? [ID_TYPE_LABEL[order.recipientIdType] ?? "Documento", esc(order.recipientIdNumber)] : null,
-        order.shippingAddress ? ["Dirección", esc(order.shippingAddress)] : null,
+        pickupPlace(order) ? ["Recoges en", esc(pickupPlace(order))] : order.shippingAddress ? ["Dirección", esc(order.shippingAddress)] : null,
         place ? ["Provincia", esc(place)] : null,
       ])}
       ${paragraph("<strong>Tu pedido</strong>", { padding: "8px 0 0" })}
@@ -47,7 +47,7 @@ export async function orderConfirmationEmail(order) {
         ["Tus datos", [esc(order.customerName), esc(order.customerPhone), esc(order.customerEmail)].filter(Boolean).join(" · ")],
       ])}
       ${ctaButton("Rastrear mi pedido", `${env.frontendUrl}/rastrear-pedido?pedido=${encodeURIComponent(order.code)}`)}
-      ${whatsapp ? smallNote(`¿Dudas sobre la entrega? Escribe a la tienda por WhatsApp: <a href="https://wa.me/${whatsapp}" style="color:#337475;">+${whatsapp}</a>`) : ""}
+      ${whatsapp ? smallNote(`¿Dudas sobre ${pickupPlace(order) ? "la recogida" : "la entrega"}? Escribe a la tienda por WhatsApp: <a href="https://wa.me/${whatsapp}" style="color:#337475;">+${whatsapp}</a>`) : ""}
     `,
   });
   return { subject, html };

@@ -1,3 +1,4 @@
+import { emailTakenInRealm } from "../lib/accountRealm.js";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { randomInt } from "node:crypto";

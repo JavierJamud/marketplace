@@ -866,7 +866,8 @@ export async function applyPlanUpdate(planType, input, { actorId = null } = {}) 
     await prisma.vendor.updateMany({ where: privateOnWhere(planType), data: { isPrivate: false } });
   }
   // Al cambiar el cupo de productos se recalcula qué productos quedan a la vista en TODAS las tiendas del plan.
-  if ("maxProducts" in data && (data.maxProducts ?? null) !== (before.maxProducts ?? null)) {
+  const limitChanged = (key) => key in data && (data[key] ?? null) !== (before[key] ?? null);
+  if (limitChanged("maxProducts") || limitChanged("maxSalePoints")) {
     const vendorIds = await prisma.vendor.findMany({ where: { planType }, select: { id: true } });
     for (const { id } of vendorIds) await recalcVendorProductQuota(id);
   }

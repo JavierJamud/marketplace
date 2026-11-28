@@ -411,6 +411,9 @@ export function StoreChatWidget({ vendor }) {
               image: item.images?.[0] ?? null,
               slug: item.slug ?? null,
               price: Number(item.price),
+              currency: item.currency,
+              // Tiendas con puntos de venta: el carrito pregunta de cuál si no está claro.
+              salePoints: item.salePoints,
               // Bloque 56: `null` (no un número) le dice a CartContext que
               // este producto no tiene techo real de stock que respetar.
               stock: item.unlimitedStock ? null : item.stock,

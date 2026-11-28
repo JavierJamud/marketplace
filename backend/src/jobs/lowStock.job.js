@@ -16,15 +16,24 @@ import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
 // largo en schema.prisma). Se agrupan por tienda para mandar UN solo
 // correo con todos sus productos bajos, no uno por producto.
 export async function runLowStockJob() {
-  const products = await prisma.product.findMany({
-    where: {
-      isActive: true,
-      unlimitedStock: false,
-      stock: { gt: 0, lte: LOW_STOCK_THRESHOLD },
-      lowStockNotifiedAt: null,
-    },
-    select: { id: true, name: true, stock: true, vendorId: true },
-  });
+  // Con puntos de venta cada sitio avisa por separado, también si ya llegó a cero. En una tienda sin puntos el aviso sigue
+  // siendo solo antes de agotarse.
+  const [mainRows, pointRows] = await Promise.all([
+    prisma.product.findMany({
+      where: { isActive: true, unlimitedStock: false, soldAtMain: true, stock: { gte: 0, lte: LOW_STOCK_THRESHOLD }, lowStockNotifiedAt: null },
+      select: { id: true, name: true, stock: true, vendorId: true, vendor: { select: { salePoints: { where: { isMain: true }, select: { name: true } } } } },
+    }),
+    prisma.productPoint.findMany({
+      where: { unlimitedStock: false, stock: { lte: LOW_STOCK_THRESHOLD }, lowStockNotifiedAt: null, product: { isActive: true }, point: { isActive: true, pausedByPlan: false } },
+      select: { id: true, stock: true, point: { select: { name: true } }, product: { select: { id: true, name: true, vendorId: true } } },
+    }),
+  ]);
+  const products = [
+    ...mainRows
+      .map((p) => ({ id: p.id, name: p.name, stock: p.stock, vendorId: p.vendorId, place: p.vendor.salePoints[0]?.name ?? null }))
+      .filter((p) => p.stock > 0 || p.place),
+    ...pointRows.map((r) => ({ offerId: r.id, id: r.product.id, name: r.product.name, stock: r.stock, vendorId: r.product.vendorId, place: r.point.name })),
+  ];
 
   // Bloque 194: si un producto YA notificado vuelve a subir por encima del
   // umbral (reposición, o el vendedor sube la cantidad a mano), se limpia
@@ -32,10 +41,12 @@ export async function runLowStockJob() {
   // nuevo. Se hace en cada corrida del cron, no en el momento en que el
   // vendedor edita el stock (más simple, sin tocar productsController solo
   // por esto, y el cron ya corre a diario).
-  const restockedCount = await prisma.product.updateMany({
-    where: { lowStockNotifiedAt: { not: null }, OR: [{ stock: { gt: LOW_STOCK_THRESHOLD } }, { unlimitedStock: true }] },
-    data: { lowStockNotifiedAt: null },
-  });
+  const restocked = { lowStockNotifiedAt: { not: null }, OR: [{ stock: { gt: LOW_STOCK_THRESHOLD } }, { unlimitedStock: true }] };
+  const [restockedMain, restockedPoints] = await Promise.all([
+    prisma.product.updateMany({ where: restocked, data: { lowStockNotifiedAt: null } }),
+    prisma.productPoint.updateMany({ where: restocked, data: { lowStockNotifiedAt: null } }),
+  ]);
+  const restockedCount = { count: restockedMain.count + restockedPoints.count };
 
   if (products.length === 0) {
     console.log(`[lowStockJob] productos bajos nuevos=0 marcas limpiadas=${restockedCount.count}`);
@@ -56,12 +67,14 @@ export async function runLowStockJob() {
     const sorted = [...vendorProducts].sort((a, b) => a.stock - b.stock);
     await sendLowStockAlertEmail(vendor, sorted);
     // Mismo aviso en la campana del panel (y como push, ver lib/notify.js).
-    const names = sorted.slice(0, 3).map((p) => `${p.name} (${p.stock})`).join(", ");
+    const names = sorted.slice(0, 3).map((p) => `${p.name} (${p.place ? `${p.stock} en ${p.place}` : p.stock})`).join(", ");
     const more = sorted.length > 3 ? ` y ${sorted.length - 3} más` : "";
     await prisma.vendorNotification
       .create({ data: { vendorId, type: "LOW_STOCK", title: sorted.length === 1 ? "Un producto se está agotando" : `${sorted.length} productos se están agotando`, body: `${names}${more}.` } })
       .catch(() => {});
-    await prisma.product.updateMany({ where: { id: { in: sorted.map((p) => p.id) } }, data: { lowStockNotifiedAt: new Date() } });
+    const now = new Date();
+    await prisma.product.updateMany({ where: { id: { in: sorted.filter((p) => !p.offerId).map((p) => p.id) } }, data: { lowStockNotifiedAt: now } });
+    await prisma.productPoint.updateMany({ where: { id: { in: sorted.filter((p) => p.offerId).map((p) => p.offerId) } }, data: { lowStockNotifiedAt: now } });
     vendorsNotified++;
   }
 

@@ -1,3 +1,5 @@
+import { presentProducts } from "../lib/salePointPublic.js";
+import { seoProduct } from "../lib/salePointSeo.js";
 import { conditionSchemaUrl } from "../constants/productCondition.js";
 import { currencyLabel } from "../lib/catalog.js";
 import crypto from "node:crypto";
@@ -174,7 +176,7 @@ export async function renderStorePage(req, res) {
       isPrivate: true,
       businessCategory: { select: { name: true, icon: true } },
       locations: { take: 1, select: { stateOther: true, province: { select: { name: true } }, municipality: { select: { name: true } } } },
-      products: { where: visibleProductWhere, take: 24, orderBy: { createdAt: "desc" }, select: { name: true, slug: true, price: true, currency: true } },
+      products: { where: visibleProductWhere, take: 24, orderBy: { createdAt: "desc" }, select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, currency: true } },
     },
   });
   // Sin datos reales que mostrar: 404 de verdad (Google deja de listar la dirección). Nunca una redirección a la misma URL,
@@ -210,7 +212,8 @@ export async function renderStorePage(req, res) {
     ...(agg._count.rating > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: Math.round(agg._avg.rating * 10) / 10, reviewCount: agg._count.rating } } : {}),
   };
 
-  const items = vendor.products
+  // Con puntos de venta, el precio es el de donde se vende.
+  const items = (await presentProducts(vendor.products))
     .map((p) => `<li><a href="${esc(`${ORIGIN}/producto/${encodeURIComponent(slug)}/${encodeURIComponent(p.slug)}`)}">${esc(p.name)}</a> · ${esc(money(p.price, p.currency))}</li>`)
     .join("\n");
   const body = `<h1>${esc(vendor.companyName)}</h1>
@@ -247,6 +250,8 @@ export async function renderProductPage(req, res) {
     where: { slug: productSlug, ...visibleProductWhere, vendor: { slug: vendorSlug, ...publicVendorWhere } },
     select: {
       id: true,
+      vendorId: true,
+      soldAtMain: true,
       name: true,
       description: true,
       price: true,
@@ -271,11 +276,14 @@ export async function renderProductPage(req, res) {
   if (!product) return notFound(res, siteName);
 
   const loc = product.vendor.locations[0];
-  const place = loc?.municipality?.name ?? loc?.province?.name ?? loc?.stateOther ?? null;
+  // Tienda con puntos de venta: precio, existencias y lugares de sus puntos.
+  const shop = await seoProduct(product);
+  Object.assign(product, { price: shop.price, oldPrice: shop.oldPrice, currency: shop.currency });
+  const place = shop.places.length ? shop.places.join(" y ") : loc?.municipality?.name ?? loc?.province?.name ?? loc?.stateOther ?? null;
   const agg = await prisma.review.aggregate({ where: { productId: product.id, rating: { not: null }, isHidden: false }, _avg: { rating: true }, _count: { rating: true } });
   const images = (product.images ?? []).map(abs).filter(Boolean);
   const sizeStockTotal = product.sizeStock && typeof product.sizeStock === "object" ? Object.values(product.sizeStock).reduce((a, v) => a + Number(v || 0), 0) : 0;
-  const inStock = product.unlimitedStock || product.stock > 0 || sizeStockTotal > 0;
+  const inStock = shop.inStock ?? (product.unlimitedStock || product.stock > 0 || sizeStockTotal > 0);
 
   const title = `${product.name} | ${product.vendor.companyName} | ${siteName}`;
   // Al compartir, WhatsApp muestra el título y esta línea debajo: precio y disponibilidad primero, luego la descripción.
@@ -301,9 +309,9 @@ export async function renderProductPage(req, res) {
     ...(product.category?.name ? { category: product.category.name } : {}),
     brand: { "@type": "Brand", name: product.vendor.companyName },
     offers: {
-      "@type": "Offer",
+      // Precios distintos según el punto de venta (misma moneda): rango.
+      ...(shop.priceRange ? { "@type": "AggregateOffer", lowPrice: shop.priceRange.low, highPrice: shop.priceRange.high, offerCount: shop.priceRange.count } : { "@type": "Offer", price: Number(product.price) }),
       url: canonical,
-      price: Number(product.price),
       priceCurrency: product.currency,
       availability: inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
       // El estado real del producto (antes siempre "nuevo", aunque fuera de uso).
@@ -388,7 +396,7 @@ async function buildSeoHome() {
       where: { ...visibleProductWhere, vendor: publicVendorWhere },
       orderBy: [{ salesCount: "desc" }, { createdAt: "desc" }],
       take: 12,
-      select: { name: true, slug: true, price: true, currency: true, vendor: { select: { slug: true, companyName: true } } },
+      select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, currency: true, vendor: { select: { slug: true, companyName: true } } },
     }),
     prisma.businessCategory.findMany({
       where: { active: true, vendors: { some: listedVendorWhere } },
@@ -429,7 +437,7 @@ async function buildSeoHome() {
       return `<li><a href="${esc(`${ORIGIN}/tienda/${encodeURIComponent(v.slug)}`)}">${esc(v.companyName)}</a> · ${esc(kind)}${place ? ` en ${esc(place)}` : ""}${verified}</li>`;
     })
     .join("\n");
-  const productLinks = products
+  const productLinks = (await presentProducts(products))
     .map((p) => `<li><a href="${esc(`${ORIGIN}/producto/${encodeURIComponent(p.vendor.slug)}/${encodeURIComponent(p.slug)}`)}">${esc(p.name)}</a> · ${esc(money(p.price, p.currency))} en ${esc(p.vendor.companyName)}</li>`)
     .join("\n");
 

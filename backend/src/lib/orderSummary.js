@@ -46,6 +46,9 @@ export function isValidIdNumber(type, value) {
   return type === "CU_ID" ? isValidCubanId(value) : type === "OTHER" ? isValidOtherId(value) : false;
 }
 
+// Pedido para recoger: nombre y dirección del punto (shippingAddress empieza con "Recogida en ").
+export const pickupPlace = (order) => (order.fulfillment === "PICKUP" ? String(order.shippingAddress ?? order.pointName ?? "").replace(/^Recogida en /, "") : null);
+
 // Lugar de entrega legible: municipio/ciudad (ya va al inicio de shippingAddress), provincia y país.
 export async function deliveryPlace(order) {
   if (!order.shippingProvinceId) return null;
@@ -72,13 +75,17 @@ export async function orderNoticeDetail(order) {
     more: Math.max(0, (order.items?.length ?? 0) - 4),
     buyer: order.customerName ?? null,
     recipient: order.recipientName ? { name: order.recipientName, phone: order.recipientPhone ?? null } : null,
-    place,
+    // Tiendas con puntos de venta: de cuál sale y, si el cliente recoge, dónde.
+    point: order.pointName ?? null,
+    pickup: order.fulfillment === "PICKUP" ? order.shippingAddress ?? `Recogida en ${order.pointName}` : null,
+    place: order.fulfillment === "PICKUP" ? null : place,
     image: firstImage,
   };
 }
 
 // Envío de un pedido ya creado (ver lib/shipping.js): texto para avisos, correos y PDF.
 export function orderShippingText(order) {
+  if (order.shippingSource === "PICKUP") return "Sin envío (recoge el cliente)";
   const fees = Array.isArray(order.shippingFees) ? order.shippingFees : [];
   const feeText = fees.map((f) => money(f.amount, f.currency)).join(" + ");
   if (fees.length && order.shippingCoordinate) return `${feeText} + parte a coordinar`;

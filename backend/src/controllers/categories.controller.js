@@ -1,3 +1,4 @@
+import { productPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { vendorZoneWhere } from "../lib/vendorZone.js";
@@ -49,7 +50,7 @@ export async function listCategories(req, res) {
       hiddenFromStore: false,
       overQuota: false,
       NOT: { availableForTableMenu: true, vendor: { menuPublic: false } },
-      OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }],
+      AND: [productPlaceWhere(zoneFromQuery(req.query))],
       vendor: { isBlocked: false, status: "ACTIVE", isPrivate: false, ...(zone ? { locations: zone } : {}) },
     },
   });

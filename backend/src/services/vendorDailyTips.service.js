@@ -1,7 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { generateDescription } from "../lib/ai.js";
 import { topSellingProducts, engagementSignals, bestSellingWeekday } from "../controllers/vendors.controller.js";
-import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
+import { lowButSellingWhere } from "../lib/stockAlerts.js";
 
 // Bloque 194 (pedido explícito — "agregar una sección dentro del dashboard
 // para que, basado en cómo funciona el negocio, la IA vaya reconociendo el
@@ -155,7 +155,7 @@ export async function getOrGenerateVendorDailyTips(vendorId) {
   const [bestSellers, slowMovers, lowStockCount, topEngagement, salesThisMonthAgg, salesPrevMonthAgg, tableSalesThisMonthAgg, tableSalesPrevMonthAgg, bestWeekday] = await Promise.all([
     topSellingProducts(vendorId, monthStart, 3),
     findSlowMovingProducts(vendorId),
-    prisma.product.count({ where: { vendorId, isActive: true, unlimitedStock: false, stock: { gt: 0, lte: LOW_STOCK_THRESHOLD } } }),
+    prisma.product.count({ where: { vendorId, isActive: true, ...lowButSellingWhere() } }),
     engagementSignals(vendorId),
     // Bloque 197: mismo criterio que salesAgg/salesByWeekday en
     // vendors.controller.js — un pedido anulado no debe inflar la

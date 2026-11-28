@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChefHat, PackageCheck } from "lucide-react";
 import { api } from "../../lib/api.js";
@@ -73,10 +73,12 @@ function Column({ title, icon: Icon, orders, ready, accent, now }) {
 
 export default function PosBoard() {
   const { token } = useParams();
+  // Pantalla de un punto de venta concreto (sin el dato, la del principal).
+  const punto = useSearchParams()[0].get("punto") || undefined;
   const now = useNow(15000);
   const { data, error } = useQuery({
-    queryKey: ["pos-board", token],
-    queryFn: async () => (await api.get(`/pos/board/${token}`)).data,
+    queryKey: ["pos-board", token, punto ?? null],
+    queryFn: async () => (await api.get(`/pos/board/${token}`, { params: { punto } })).data,
     refetchInterval: 2000,
     refetchIntervalInBackground: true,
     retry: (count, err) => err?.response?.status !== 404 && count < 3,

@@ -5,6 +5,7 @@ import { Header } from "./Header.jsx";
 import { Footer } from "./Footer.jsx";
 import { CartDrawer } from "./CartDrawer.jsx";
 import { CartConflictModal } from "../CartConflictModal.jsx";
+import { SalePointChoiceModal } from "../SalePointChoiceModal.jsx";
 import { AnnouncementPopup } from "../AnnouncementPopup.jsx";
 import { TargetedOfferPopup } from "../TargetedOfferPopup.jsx";
 import { ZoneWelcome } from "../ZoneWelcome.jsx";
@@ -40,6 +41,7 @@ export function PublicLayout() {
       <Footer />
       <CartDrawer />
       <CartConflictModal />
+      <SalePointChoiceModal />
       {canShowPopups && <AnnouncementPopup />}
       {/* Bloque 194 (pedido explícito): ofertas dirigidas a un cliente
           logueado, como popup al entrar — mismo criterio de montaje global

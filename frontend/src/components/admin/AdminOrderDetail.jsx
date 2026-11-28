@@ -8,7 +8,7 @@ import toast from "../../lib/toast.jsx";
 import { formatPrice } from "../../lib/format.js";
 import { imgUrl, thumbUrl } from "../../lib/imgUrl.js";
 import { exactDateTime, timeAgo } from "../../lib/relativeTime.js";
-import { orderTotalLabel, orderShippingText, orderLineShippingText } from "../../lib/shipping.js";
+import { orderTotalLabel, orderShippingText, orderLineShippingText, orderPointText } from "../../lib/shipping.js";
 import { channelLabel } from "../../lib/catalog.js";
 import { notifyVendorConfig } from "../../lib/notifyVendor.js";
 import { EVENT_LABEL } from "../vendor/OrderDetailModal.jsx";
@@ -415,10 +415,11 @@ export function AdminOrderDetail({ orderId, onClose, onFilterIp }) {
                       rows={[
                         ["Recibe", o.recipientName ? `${o.recipientName}${o.recipientPhone ? ` · ${o.recipientPhone}` : ""}` : "La misma persona que compra"],
                         [o.recipientIdLabel ?? "Documento", o.recipientIdNumber],
+                        ["Punto de venta", orderPointText(o)],
                         ["Lugar", place],
                         ["Dirección", o.shippingAddress],
                         ["Mesa", o.tableNumber],
-                        ["Zona de envío", o.shippingZone === "LOCAL" ? "Dentro de la provincia de la tienda" : o.shippingZone === "OTHER" ? "Fuera de la provincia de la tienda" : null],
+                        ["Zona de envío", o.shippingZone === "LOCAL" ? `Dentro de la provincia ${o.pointName ? "del punto" : "de la tienda"}` : o.shippingZone === "OTHER" ? `Fuera de la provincia ${o.pointName ? "del punto" : "de la tienda"}` : null],
                         ["Aviso a la tienda", o.notificationChannel === "BOTH" ? "Panel y WhatsApp" : o.notificationChannel === "PANEL" ? "Panel" : o.notificationChannel],
                       ]}
                     />

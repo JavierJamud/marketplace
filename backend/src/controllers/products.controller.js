@@ -1,3 +1,4 @@
+import { presentProducts, productPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { productSalesHistory } from "../lib/productSales.js";
 import { notifyRestock, nudgeShareProduct } from "../lib/growthNotices.js";
 import { z } from "zod";
@@ -24,6 +25,7 @@ import { getPlanLimit, planAllows, swapProductQuota, placeProductInQuota, getDef
 import { maybeAutoActivateTrial } from "../services/trialEligibility.service.js";
 import { bumpProductStat, bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { CONDITION_IDS } from "../constants/productCondition.js";
+import { emptyMainStock, pointOfferSchema, resolvePointOffers } from "../services/salePoints.service.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // A diferencia de uploads/kyc (privado), las fotos de producto son públicas
@@ -118,6 +120,10 @@ export const productSchema = z.object({
     .optional(),
   // Moneda del producto: código del catálogo del admin, validado contra las activas (lib/catalog.js).
   currency: z.string().trim().min(1).max(12).optional(),
+  // Puntos de venta (Bloque 162): si se vende en el principal y en qué otros puntos, cada uno con su existencia y, si la
+  // tienda quiere, su precio y moneda (relación ProductPoint, se guarda aparte).
+  soldAtMain: z.boolean().optional(),
+  pointOffers: z.array(pointOfferSchema).max(100).optional(),
   // Envío del producto (ver lib/shipping.js). Solo se usa si la tienda no tiene envío propio.
   shippingMode: z.enum(["FREE", "FIXED", "COORDINATE"]).optional(),
   shippingLocal: z.number().min(0).max(1_000_000).nullable().optional(),
@@ -183,7 +189,7 @@ const createProductSchema = productSchema
   })
   .superRefine((data, ctx) => {
     const hasSizesWithStock = (data.sizes?.length ?? 0) > 0;
-    if (!data.unlimitedStock && data.stock === undefined && !hasSizesWithStock) {
+    if (data.soldAtMain !== false && !data.unlimitedStock && data.stock === undefined && !hasSizesWithStock) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["stock"],
@@ -197,6 +203,18 @@ const createProductSchema = productSchema
 // de nested write `{ create: [...] }`) — se maneja aparte en cada
 // create/update. Devuelve `undefined` si el payload no traía la clave (caso
 // típico de un update parcial que no toca los precios por cantidad).
+export function extractPointOffers(data) {
+  const offers = data.pointOffers;
+  delete data.pointOffers;
+  return offers;
+}
+
+// Una fila guardada de un punto, en la forma en que llega del formulario (para revisarla de nuevo si cambian las tallas).
+const offerAsInput = (o) => ({
+  pointId: o.pointId, stock: o.stock, unlimitedStock: o.unlimitedStock, sizeStock: o.sizeStock,
+  price: o.price === null ? null : Number(o.price), oldPrice: o.oldPrice === null ? null : Number(o.oldPrice), currency: o.currency,
+});
+
 export function extractPriceTiers(data) {
   const priceTiers = data.priceTiers;
   delete data.priceTiers;
@@ -428,18 +446,22 @@ async function findCoPurchasedProductIds(productId, limit) {
 // subiendo la cantidad hasta el número viejo y solo se enteraba al confirmar el pedido. Devuelve solo lo necesario para
 // limitar la cantidad (nada de precios de costo ni datos de la tienda). Un producto que ya no se puede pedir (pausado,
 // oculto, fuera del cupo del plan o tienda bloqueada) vuelve como no disponible, con las mismas reglas que createOrder.
-const cartStockSchema = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(50) });
+const cartStockSchema = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(50), pointId: z.string().min(1).max(40).optional() });
 
 export async function getCartStock(req, res) {
-  const { ids } = cartStockSchema.parse(req.body);
-  const products = await prisma.product.findMany({
+  const { ids, pointId } = cartStockSchema.parse(req.body);
+  const found = await prisma.product.findMany({
     where: { id: { in: [...new Set(ids)] } },
-    select: { id: true, stock: true, sizeStock: true, unlimitedStock: true, isActive: true, hiddenFromStore: true, overQuota: true, vendor: { select: { isBlocked: true, status: true } } },
+    select: { id: true, vendorId: true, soldAtMain: true, price: true, oldPrice: true, currency: true, sizes: true, stock: true, sizeStock: true, unlimitedStock: true, isActive: true, hiddenFromStore: true, overQuota: true, vendor: { select: { isBlocked: true, status: true } } },
   });
+  // Tiendas con puntos de venta: las existencias son las del punto del carrito.
+  const products = await presentProducts(found, {}, { pointId: pointId ?? null });
   res.set("Cache-Control", "no-store");
   res.json({
     products: products.map((p) => {
-      const available = p.isActive && !p.hiddenFromStore && !p.overQuota && !p.vendor?.isBlocked && p.vendor?.status === "ACTIVE";
+      // El punto del carrito ya no vende este producto (o dejó de verse).
+      const elsewhere = !!pointId && Array.isArray(p.salePoints) && p.pointId !== pointId;
+      const available = !elsewhere && p.isActive && !p.hiddenFromStore && !p.overQuota && !p.vendor?.isBlocked && p.vendor?.status === "ACTIVE";
       return {
         id: p.id,
         available,
@@ -455,6 +477,7 @@ export async function getProductBySlug(req, res) {
   const { productSlug } = req.params;
   // Enlace anterior de la tienda: el producto se encuentra igual (la página pasa la dirección al enlace actual).
   const vendorSlug = await resolveVendorSlug(req.params.vendorSlug);
+  const zone = zoneFromQuery(req.query);
 
   const vendor = await prisma.vendor.findUnique({ where: { slug: vendorSlug }, include: { schedules: true } });
   if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE") throw new AppError("Producto no encontrado.", 404);
@@ -534,10 +557,10 @@ export async function getProductBySlug(req, res) {
     isActive: true,
     hiddenFromStore: false,
     overQuota: false,
-    OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }],
     NOT: { availableForTableMenu: true, vendor: { menuPublic: false } },
     vendor: { isBlocked: false, status: "ACTIVE" },
-    AND: [{ OR: [{ vendorId: vendor.id }, { vendor: { isPrivate: false } }] }],
+    // Disponibles donde compra este cliente (con puntos de venta, en alguno que le sirva).
+    AND: [productPlaceWhere(zone), { OR: [{ vendorId: vendor.id }, { vendor: { isPrivate: false } }] }],
   };
   const coPurchasedIds = await findCoPurchasedProductIds(product.id, RELATED_LIMIT);
   let related = [];
@@ -603,9 +626,13 @@ export async function getProductBySlug(req, res) {
     ? Boolean(await prisma.productRequest.findFirst({ where: { productId: product.id, customerId: optionalUserId } }))
     : false;
 
+  // Precio y existencias del punto pedido (?pointId=) o del que le toca a este comprador, con la lista para elegir.
+  const [shown] = await presentProducts([product], zone, { pointId: typeof req.query.pointId === "string" ? req.query.pointId : null });
+  related = await presentProducts(related, zone);
+
   res.json({
     product: {
-      ...product,
+      ...shown,
       vendor: withComputedVendorFields({ ...product.vendor, aiAvailable, reviewPhotosAllowed }),
       rating: ratingAgg._avg.rating ? Math.round(ratingAgg._avg.rating * 10) / 10 : null,
       reviewCount: ratingAgg._count.rating,
@@ -759,6 +786,8 @@ export async function listMyProducts(req, res) {
       category: true,
       options: true,
       ...productPriceTiersInclude,
+      // El panel necesita el nombre del punto para decir dónde queda poco.
+      pointOffers: { include: { point: { select: { name: true, isActive: true, pausedByPlan: true } } } },
       // Bloque 23: cuántas veces pidieron "avisame cuando repongas" — se
       // muestra en VendorProducts.jsx para priorizar qué producto agotado
       // reponer primero (ordenable por este número).
@@ -833,7 +862,9 @@ async function createProductWithPhotos(req, res, uploaded) {
   delete parsed.isFeatured;
   const rawTiers = extractPriceTiers(parsed);
   const restrictedTableIds = extractRestrictedTableIds(parsed);
+  const pointOffers = extractPointOffers(parsed);
   const data = reconcileStock(parsed);
+  if (data.soldAtMain === false) Object.assign(data, emptyMainStock(data.sizes ?? []));
   assertStockModeConsistent(data.sizes, data.unlimitedStock);
   assertTableRestrictionConsistent(data.tableRestricted, restrictedTableIds);
   await assertTablesOwnedByVendor(vendor.id, restrictedTableIds);
@@ -858,6 +889,9 @@ async function createProductWithPhotos(req, res, uploaded) {
   await assertActiveCurrency(requestedCurrency);
   data.currency = requestedCurrency;
   await applyProductShipping(data, vendor);
+  const pointRows = pointOffers !== undefined || data.soldAtMain === false
+    ? await resolvePointOffers(vendor, { offers: pointOffers ?? [], soldAtMain: data.soldAtMain ?? true, sizes: data.sizes ?? [], price: data.price, currency: data.currency })
+    : [];
   // Bloque 66 (pedido explícito): todo producto nuevo sale con "Nuevo" —
   // ignora cualquier valor que mande el cliente en este campo al crear.
   // Un producto que no es nuevo (de uso, como nuevo, caja abierta...) no puede salir marcado "Nuevo": engañaría al
@@ -916,6 +950,7 @@ async function createProductWithPhotos(req, res, uploaded) {
       vendorId: vendor.id,
       slug,
       priceTiers: validTiers.length > 0 ? { create: validTiers } : undefined,
+      pointOffers: pointRows.length > 0 ? { create: pointRows } : undefined,
       restrictedTables: restrictedTableIds?.length ? { connect: restrictedTableIds.map((id) => ({ id })) } : undefined,
     },
     include: { ...productPriceTiersInclude, restrictedTables: { select: { id: true } } },
@@ -940,7 +975,7 @@ export async function updateProduct(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   const { id } = req.params;
 
-  const existing = await prisma.product.findUnique({ where: { id }, include: { restrictedTables: { select: { id: true } } } });
+  const existing = await prisma.product.findUnique({ where: { id }, include: { restrictedTables: { select: { id: true } }, pointOffers: true } });
   if (!existing || existing.vendorId !== vendor.id) throw new AppError("Producto no encontrado.", 404);
   // Productos creados antes de la regla de la foto obligatoria: se pueden completar, pero no guardar sin foto.
   if (!existing.images.length) throw new AppError("Sube al menos una foto del producto antes de guardar los cambios.", 400);
@@ -951,8 +986,12 @@ export async function updateProduct(req, res) {
   const hasTiersInPayload = parsed.priceTiers !== undefined;
   const rawTiers = extractPriceTiers(parsed);
   const restrictedTableIds = extractRestrictedTableIds(parsed);
+  const pointOffers = extractPointOffers(parsed);
   const data = reconcileStock(parsed);
-  assertStockModeConsistent(data.sizes ?? existing.sizes, data.unlimitedStock ?? existing.unlimitedStock);
+  const finalSizes = data.sizes ?? existing.sizes;
+  const finalSoldAtMain = data.soldAtMain ?? existing.soldAtMain;
+  if (!finalSoldAtMain) Object.assign(data, emptyMainStock(finalSizes));
+  assertStockModeConsistent(finalSizes, data.unlimitedStock ?? existing.unlimitedStock);
   assertTableRestrictionConsistent(
     data.tableRestricted ?? existing.tableRestricted,
     restrictedTableIds ?? existing.restrictedTables.map((t) => t.id)
@@ -976,6 +1015,16 @@ export async function updateProduct(req, res) {
   if (data.badge !== undefined) await assertBadgeAllowed(data.badge);
   applyConditionToBadge(data, existing);
   await applyProductShipping(data, vendor, existing);
+  // Puntos: lo que mande el formulario reemplaza lo anterior. Si no los manda pero cambian las tallas o deja de venderse en
+  // el principal, se revisan de nuevo los que ya tenía.
+  const offersInput = pointOffers
+    ?? (data.sizes !== undefined || data.soldAtMain === false ? existing.pointOffers.map(offerAsInput) : undefined);
+  const pointRows = offersInput === undefined
+    ? undefined
+    : await resolvePointOffers(vendor, {
+        offers: offersInput, soldAtMain: finalSoldAtMain, sizes: finalSizes,
+        price: data.price ?? Number(existing.price), currency: data.currency ?? existing.currency, existing: existing.pointOffers,
+      });
   // Suspendido por un reporte confirmado: la tienda no lo puede volver a publicar (solo apelando, ver lib/moderation.js).
   if (existing.suspendedAt && data.isActive === true) {
     throw new AppError("Este producto está suspendido por un reporte. Para volver a publicarlo, envía tu apelación desde Reportes.", 400);
@@ -993,10 +1042,12 @@ export async function updateProduct(req, res) {
   // adelante. `data.stock` ya viene recalculado por reconcileStock (suma de
   // sizeStock si el producto usa tallas), así que este chequeo vale igual
   // con o sin tallas.
-  const wasOutOfStock = !existing.unlimitedStock && existing.stock <= 0;
   const finalUnlimited = data.unlimitedStock ?? existing.unlimitedStock;
   const finalStock = data.stock ?? existing.stock;
-  const isRestocked = wasOutOfStock && (finalUnlimited || finalStock > 0);
+  // Con puntos de venta, "agotado" es sin existencias en ninguno.
+  const some = (unlimited, stock) => unlimited || stock > 0;
+  const wasOutOfStock = !(existing.soldAtMain && some(existing.unlimitedStock, existing.stock)) && !existing.pointOffers.some((o) => some(o.unlimitedStock, o.stock));
+  const isRestocked = wasOutOfStock && ((finalSoldAtMain && some(finalUnlimited, finalStock)) || (pointRows ?? existing.pointOffers).some((o) => some(o.unlimitedStock, o.stock)));
   // Bloque 160: quienes pidieron "Avísame" con cuenta, para avisarles cuando se guarde (antes solo se borraban las solicitudes).
   const restockCustomerIds = isRestocked
     ? (await prisma.productRequest.findMany({ where: { productId: id, customerId: { not: null } }, select: { customerId: true } })).map((r) => r.customerId)
@@ -1029,6 +1080,10 @@ export async function updateProduct(req, res) {
       }
     }
     if (isRestocked) await tx.productRequest.deleteMany({ where: { productId: id } });
+    if (pointRows !== undefined) {
+      await tx.productPoint.deleteMany({ where: { productId: id } });
+      if (pointRows.length) await tx.productPoint.createMany({ data: pointRows.map((row) => ({ ...row, productId: id })) });
+    }
     return tx.product.update({
       where: { id },
       data: {

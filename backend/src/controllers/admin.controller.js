@@ -1,3 +1,4 @@
+import { emailTakenInRealm } from "../lib/accountRealm.js";
 import { mirrorInitialPayment } from "../lib/initialPayment.js";
 import { addToBlacklist, normEmail } from "../lib/blacklist.js";
 import { assertPhoneFree } from "../lib/phoneUniqueness.js";

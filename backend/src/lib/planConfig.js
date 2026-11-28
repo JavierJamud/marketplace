@@ -247,6 +247,7 @@ export function publicPlan(config) {
       maxProducts: config.maxProducts,
       maxProvinces: config.maxProvinces,
       maxDeliveryCountries: config.maxDeliveryCountries,
+      maxSalePoints: config.maxSalePoints,
       maxStaffUsers: config.allowStaffUsers ? config.maxStaffUsers : 0,
       maxTables: config.allowQrTables ? config.maxTables : 0,
       maxDiscountCodes: config.allowDiscountCodes ? config.maxDiscountCodes : 0,
@@ -380,6 +381,7 @@ export function planFeaturesOf(config) {
     maxProducts: config?.maxProducts ?? null,
     maxProvinces: config?.maxProvinces ?? null,
     maxDeliveryCountries: config?.maxDeliveryCountries ?? null,
+    maxSalePoints: config?.maxSalePoints ?? null,
     maxStaffUsers: cap("allowStaffUsers", "maxStaffUsers"),
     maxTables: cap("allowQrTables", "maxTables"),
     maxDiscountCodes: cap("allowDiscountCodes", "maxDiscountCodes"),
@@ -405,6 +407,8 @@ export function planFeaturesOf(config) {
 export async function recalcVendorProductQuota(vendorId) {
   const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { planType: true } });
   if (!vendor) return;
+  // Lo que cambia el cupo de productos (el plan) cambia también cuántos puntos de venta se ven.
+  await recalcVendorPoints(vendorId, vendor);
   const maxProducts = await getPlanLimit(vendor, "maxProducts");
 
   if (maxProducts === null) {
@@ -428,6 +432,21 @@ export async function recalcVendorProductQuota(vendorId) {
       data: { overQuota: true },
     }),
   ]);
+}
+
+// Puntos de venta que pasan del tope del plan (maxSalePoints): quedan en pausa, sin borrarse. El principal nunca; entre los
+// demás se conservan los primeros que creó la tienda.
+export async function recalcVendorPoints(vendorId, known = null) {
+  const vendor = known ?? (await prisma.vendor.findUnique({ where: { id: vendorId }, select: { planType: true } }));
+  if (!vendor) return;
+  const points = await prisma.salePoint.findMany({ where: { vendorId }, select: { id: true, isMain: true, sortOrder: true, createdAt: true, pausedByPlan: true } });
+  if (!points.length) return;
+  const limit = await getPlanLimit(vendor, "maxSalePoints");
+  points.sort((a, b) => Number(b.isMain) - Number(a.isMain) || a.sortOrder - b.sortOrder || a.createdAt - b.createdAt);
+  const paused = new Set(limit === null ? [] : points.slice(Math.max(1, limit)).map((p) => p.id));
+  for (const p of points) {
+    if (p.pausedByPlan !== paused.has(p.id)) await prisma.salePoint.update({ where: { id: p.id }, data: { pausedByPlan: paused.has(p.id) } });
+  }
 }
 
 // Un producto que acaba de pasar a activo (su primera foto, reactivarlo desde el panel, una apelación aceptada) entra al cupo

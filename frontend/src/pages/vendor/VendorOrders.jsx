@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { orderTotalLabel } from "../../lib/shipping.js";
+import { orderTotalLabel, orderPointText } from "../../lib/shipping.js";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -22,6 +22,7 @@ import { DocumentModal } from "../../components/DocumentModal.jsx";
 import { TableOrderDetailModal } from "../../components/vendor/TableOrderDetailModal.jsx";
 import { OrderDetailModal } from "../../components/vendor/OrderDetailModal.jsx";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
+import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { channelLabel } from "../../lib/catalog.js";
 import { canWriteSection } from "../../lib/vendorSections.js";
 import { Chip, ChipRow } from "../../components/ui/Chip.jsx";
@@ -176,6 +177,10 @@ export default function VendorOrders() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [channelFilter, setChannelFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  // Tienda con puntos de venta: ver solo lo de un lugar.
+  const [pointFilter, setPointFilter] = useState("all");
+  const { data: salePoints } = useQuery({ queryKey: SALE_POINTS_KEY, queryFn: async () => (await api.get("/vendors/me/sale-points")).data });
+  const allPoints = salePoints?.points?.length > 1 ? salePoints.points : [];
   // Búsqueda por nombre del cliente o número de pedido (también llega desde un aviso: /vendedor/pedidos?buscar=Z-1234).
   const [search, setSearch] = useState(() => searchParams.get("buscar") ?? "");
   useEffect(() => {
@@ -453,9 +458,18 @@ export default function VendorOrders() {
     })),
   ].sort((a, b) => new Date(b.date) - new Date(a.date));
 
+  // El personal asignado a un punto ya recibe solo los suyos: sin filtro que elegir.
+  const points = data?.staffPoint ? [] : allPoints;
   const filtered = merged
     .filter((o) => channelFilter === "all" || o.channel === channelFilter)
     .filter((o) => statusFilter === "all" || statusBucket(o) === statusFilter)
+    .filter((o) => {
+      const point = points.find((p) => p.id === pointFilter);
+      if (!point) return true;
+      // Mesas y pedidos de antes de tener puntos son del principal.
+      const of = o.isTable ? null : o.raw.pointId;
+      return of ? of === point.id : point.isMain;
+    })
     .filter((o) => {
       const q = search.trim().toLowerCase();
       if (!q) return true;
@@ -517,13 +531,25 @@ export default function VendorOrders() {
           </Chip>
         ))}
       </ChipRow>
-      <ChipRow className="mb-5">
+      <ChipRow className={points.length ? "mb-2.5" : "mb-5"}>
         {STATUS_FILTERS.map((f) => (
           <Chip key={f.id} active={statusFilter === f.id} onClick={() => setStatusFilter(f.id)}>
             {f.label}
           </Chip>
         ))}
       </ChipRow>
+      {data?.staffPoint && <p className="mb-5 text-[13px] text-on-surface-variant">Ves los pedidos de <strong className="text-on-surface">{data.staffPoint.name}</strong>, tu punto de venta.</p>}
+      {points.length > 0 && (
+        <div role="group" aria-label="Punto de venta" className="mb-5">
+          <ChipRow>
+            {[{ id: "all", name: "Todos los puntos" }, ...points].map((p) => (
+              <Chip key={p.id} active={pointFilter === p.id} onClick={() => setPointFilter(p.id)}>
+                {p.name}
+              </Chip>
+            ))}
+          </ChipRow>
+        </div>
+      )}
 
       <div className="flex flex-col gap-3">
         {filtered.length === 0 && <p className="text-body-md text-on-surface-variant">{search.trim() ? `No hay pedidos que coincidan con “${search.trim()}”.` : "No hay pedidos en este filtro."}</p>}
@@ -574,6 +600,11 @@ export default function VendorOrders() {
                       vez de seguir contando. */}
                   {o.isTable && ` · ${o.clearedAt ? `Duró ${formatElapsed(o.date, o.clearedAt)}` : `En mesa hace ${formatElapsed(o.date)}`}`}
                 </div>
+                {!o.isTable && orderPointText(o.raw) && (
+                  <div className="mt-0.5 text-[12.5px] text-on-surface-variant">
+                    Punto de venta: <span className="font-semibold text-on-surface">{orderPointText(o.raw)}</span>
+                  </div>
+                )}
                 {/* Pedido sin respuesta: cuándo lo cierra el sistema si nadie lo confirma ni lo rechaza. */}
                 {!o.isTable && o.status === "NEW" && o.raw?.autoCancelAt && (
                   <div className="mt-1 flex items-center gap-1 text-[12px] font-semibold text-secondary">

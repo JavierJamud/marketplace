@@ -1,3 +1,6 @@
+import { orderWhereAtPoint, staffPointOfRequest } from "../lib/staffPoint.js";
+import { pickupAddress, pointOfOrder, pointShipping, resolveOrderPoint } from "../lib/salePointOrder.js";
+import { extraPointOf, returnPointStock, takePointStock } from "../lib/pointStock.js";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { computeShipping, shippingZone } from "../lib/shipping.js";
@@ -60,8 +63,12 @@ export const createOrderSchema = z.object({
   // Topes de tamaño en todo lo que escribe el cliente: es una ruta pública. Sin ellos un pedido podía traer miles de líneas,
   // una dirección o unas opciones de cualquier tamaño (se guardan en el pedido y salen en correos y PDF), o una cantidad
   // mayor que la columna Int en un producto "disponible siempre" (500 en vez de un aviso). La API de socios ya tenía topes.
-  shippingAddress: z.string().min(1, "Falta la dirección.").max(500, "La dirección puede tener hasta 500 caracteres."),
-  shippingProvinceId: z.string().min(1, "Falta la provincia.").max(40),
+  // Dirección y provincia: obligatorias salvo que el cliente recoja en un punto de venta (se comprueba en placeOrder).
+  shippingAddress: z.string().min(1, "Falta la dirección.").max(500, "La dirección puede tener hasta 500 caracteres.").optional(),
+  shippingProvinceId: z.string().min(1, "Falta la provincia.").max(40).optional(),
+  // Tiendas con puntos de venta: de cuál sale el pedido y si el cliente recoge o quiere entrega.
+  pointId: z.string().min(1).max(40).optional(),
+  fulfillment: z.enum(["PICKUP", "DELIVERY"]).optional(),
   shippingMunicipalityId: z.string().max(40).optional(),
   tableNumber: z.number().int().positive().max(100000).optional(),
   items: z
@@ -137,6 +144,11 @@ export async function createOrder(req, res) {
 // Envío de un pedido (ver lib/shipping.js). Completa el envío de cada línea en `orderItems` (solo con envío por producto)
 // y devuelve los campos del pedido. Se usa al crearlo y al cambiar sus productos: siempre con la configuración actual.
 async function applyShipping(vendor, orderItems, productById, zone) {
+  // Recoge en un punto: no hay envío que cobrar.
+  if (zone === "PICKUP") {
+    for (const item of orderItems) Object.assign(item, { shippingMode: null, shippingAmount: null, shippingCurrency: null });
+    return { shippingFees: Prisma.DbNull, shippingCoordinate: false, shippingSource: "PICKUP", shippingZone: null };
+  }
   const shipping = computeShipping({
     vendor,
     items: orderItems.map((i) => ({ productId: i.productId, quantity: i.quantity, product: productById[i.productId] })),
@@ -155,6 +167,14 @@ async function applyShipping(vendor, orderItems, productById, zone) {
   };
 }
 
+// Con puntos de venta, el envío sale del punto del pedido (lib/salePointOrder.js).
+async function applyPointShipping(vendor, sale, orderItems, provinceId) {
+  const how = pointShipping(vendor, sale.point, sale.fulfillment, provinceId);
+  return how.pickup
+    ? applyShipping(vendor, orderItems, sale.productById, "PICKUP")
+    : applyShipping(how.vendor, orderItems, sale.productById, how.zone);
+}
+
 // Provincia desde donde envía la tienda: la que eligió en su configuración, o la de su primera ubicación.
 async function vendorZone(vendorId, provinceId) {
   const v = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { shippingOriginProvinceId: true } });
@@ -169,6 +189,8 @@ async function vendorZone(vendorId, provinceId) {
 const shippingQuoteSchema = z.object({
   vendorId: z.string().min(1).max(40),
   provinceId: z.string().min(1).max(40).nullish(),
+  pointId: z.string().min(1).max(40).nullish(),
+  fulfillment: z.enum(["PICKUP", "DELIVERY"]).nullish(),
   items: z.array(z.object({ productId: z.string().min(1).max(40), quantity: z.number().int().min(1).max(99999) })).min(1).max(100),
 });
 
@@ -179,7 +201,15 @@ export async function quoteShipping(req, res) {
   const products = await prisma.product.findMany({ where: { id: { in: data.items.map((i) => i.productId) }, vendorId: vendor.id } });
   const productById = Object.fromEntries(products.map((p) => [p.id, p]));
   const items = data.items.filter((i) => productById[i.productId]).map((i) => ({ productId: i.productId, quantity: i.quantity, product: productById[i.productId] }));
-  const shipping = computeShipping({ vendor, items, zone: await vendorZone(vendor.id, data.provinceId ?? null) });
+  // La cotización no valida existencias ni cobertura (eso lo hace el pedido): solo de dónde sale el envío.
+  const sale = data.pointId
+    ? await resolveOrderPoint({ vendorId: vendor.id, products, items, pointId: data.pointId }).catch(() => null)
+    : null;
+  if (sale && data.fulfillment === "PICKUP") {
+    return res.json({ shipping: { source: "PICKUP", zone: null, mode: null, storeFee: null, lines: [], fees: [], coordinate: false, pending: false } });
+  }
+  const how = sale ? pointShipping(vendor, sale.point, "DELIVERY", data.provinceId ?? null) : { vendor, zone: await vendorZone(vendor.id, data.provinceId ?? null) };
+  const shipping = computeShipping({ vendor: how.vendor, items: sale ? items.map((i) => ({ ...i, product: sale.productById[i.productId] })) : items, zone: how.zone });
   res.json({ shipping });
 }
 
@@ -190,13 +220,17 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   // Cobro del plan atrasado: la tienda se ve, pero no recibe pedidos nuevos hasta pagar (planBilling.service.js).
   await assertVendorAcceptsOrders(vendor);
 
+  const pickup = data.fulfillment === "PICKUP";
+  if (!pickup && !data.shippingAddress) throw new AppError("Falta la dirección.", 400);
+  if (!pickup && !data.shippingProvinceId) throw new AppError("Falta la provincia.", 400);
+
   // Bloque 206 (pedido explícito): Checkout.jsx ya filtra el desplegable de
   // provincias/países a la cobertura que el vendedor configuró, pero un
   // llamado directo a la API podía mandar cualquier provincia igual — acá
   // se hace cumplir de verdad. Cada eje (provincia cubana / país) solo
   // restringe si el vendedor configuró algo en ESE eje — sin nada
   // configurado, sin restricción (mismo criterio que ya usa el frontend).
-  if (data.shippingProvinceId) {
+  if (data.shippingProvinceId && !pickup) {
     const province = await prisma.province.findUnique({ where: { id: data.shippingProvinceId } });
     if (!province) throw new AppError("La provincia/estado indicado no existe.", 400);
 
@@ -271,7 +305,12 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
     throw new AppError("Todos los productos de un pedido deben ser de la misma tienda.", 400);
   }
 
-  const productById = Object.fromEntries(products.map((p) => [p.id, p]));
+  // Tienda con puntos de venta: el pedido sale de uno, y de él salen precio, moneda y existencias.
+  const sale = await resolveOrderPoint({
+    vendorId: data.vendorId, products, items: data.items, pointId: data.pointId ?? null,
+    fulfillment: data.fulfillment ?? null, provinceId: pickup ? null : data.shippingProvinceId,
+  });
+  const productById = sale?.productById ?? Object.fromEntries(products.map((p) => [p.id, p]));
 
   // Bloque 52: si el producto tiene tallas cargadas, el cliente TIENE que
   // elegir una de las reales (nunca se confía en el string que manda el
@@ -335,7 +374,12 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
 
   // Envío (ver lib/shipping.js): aparte de `total`, que sigue siendo solo productos. Se calcula aquí con los datos
   // guardados de la tienda y los productos, nunca con lo que mande el cliente.
-  const shippingData = await applyShipping(vendor, orderItems, productById, await vendorZone(data.vendorId, data.shippingProvinceId));
+  const shippingData = sale
+    ? await applyPointShipping(vendor, sale, orderItems, data.shippingProvinceId)
+    : await applyShipping(vendor, orderItems, productById, await vendorZone(data.vendorId, data.shippingProvinceId));
+  const delivery = sale?.fulfillment === "PICKUP"
+    ? { shippingAddress: pickupAddress(sale.point), shippingProvinceId: sale.point.provinceId, shippingMunicipalityId: sale.point.municipalityId }
+    : { shippingAddress: data.shippingAddress, shippingProvinceId: data.shippingProvinceId, shippingMunicipalityId: data.shippingMunicipalityId };
 
   // Bloque 29: ya NO se descuenta stock acá — el pedido queda registrado
   // como NEW ("Pendiente") sin tocar Product.stock. El descuento real recién
@@ -392,9 +436,10 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         recipientPhone: data.recipientName ? data.recipientPhone : null,
         recipientIdType: data.recipientName ? data.recipientIdType : null,
         recipientIdNumber: data.recipientName ? data.recipientIdNumber.replace(/\s+/g, "").toUpperCase() : null,
-        shippingAddress: data.shippingAddress,
-        shippingProvinceId: data.shippingProvinceId,
-        shippingMunicipalityId: data.shippingMunicipalityId,
+        ...delivery,
+        pointId: sale?.point.pointId ?? null,
+        pointName: sale?.point.name ?? null,
+        fulfillment: sale?.fulfillment ?? null,
         channel: channelFor(data.channel),
         // Se toma del vendedor server-side (nunca del body del cliente) para
         // que no se pueda falsear qué canal de aviso usó el pedido.
@@ -449,7 +494,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
       body: [
         `${order.code} · ${order.customerName ?? "Un cliente"}`,
         itemsLine(order.items),
-        [notice.place && `Entrega: ${notice.place}`, notice.recipient && `Recibe: ${notice.recipient.name}`].filter(Boolean).join(" · "),
+        notice.point && `Punto de venta: ${notice.point}`,
+        [notice.pickup ?? (notice.place && `Entrega: ${notice.place}`), notice.recipient && `Recibe: ${notice.recipient.name}`].filter(Boolean).join(" · "),
         `Envío: ${notice.shipping}`,
       ]
         .filter(Boolean)
@@ -597,6 +643,10 @@ export async function listMyOrders(req, res) {
   const channel = query.channel && query.channel.toLowerCase() !== "all" ? query.channel.toUpperCase() : null;
   const paging = !!(query.ordersBefore || query.tablesBefore);
   const tableScope = { table: { vendorId: vendor.id } };
+  // Personal asignado a un punto: solo los pedidos de ese punto (las mesas son del principal).
+  const atPoint = await staffPointOfRequest(req);
+  const pointWhere = atPoint ? orderWhereAtPoint(atPoint) : null;
+  const seesTables = !atPoint || atPoint.isMain;
   // El pedido del enlace ya llegó en la primera respuesta (abajo): en una página se salta para no repetirlo.
   const skipId = paging ? query.include : undefined;
 
@@ -604,7 +654,7 @@ export async function listMyOrders(req, res) {
   let orders = [];
   let nextOrdersBefore = null;
   if (channel !== "TABLE" && (!paging || !!query.ordersBefore)) {
-    const and = [{ vendorId: vendor.id }, ...words.map(orderWordWhere)];
+    const and = [{ vendorId: vendor.id }, ...words.map(orderWordWhere), ...(pointWhere ? [pointWhere] : [])];
     if (status) and.push(ORDER_STATUS_WHERE[status]);
     if (channel) and.push({ channel });
     if (skipId) and.push({ id: { not: skipId } });
@@ -617,7 +667,7 @@ export async function listMyOrders(req, res) {
 
   let tableOrders = [];
   let nextTablesBefore = null;
-  if (vendor.isRestaurant && (!channel || channel === "TABLE") && (!paging || !!query.tablesBefore)) {
+  if (seesTables && vendor.isRestaurant && (!channel || channel === "TABLE") && (!paging || !!query.tablesBefore)) {
     const r = await tableOrdersPage(vendor.id, words, status, query.tablesBefore, skipId);
     tableOrders = r.page;
     nextTablesBefore = r.next;
@@ -627,9 +677,9 @@ export async function listMyOrders(req, res) {
   // el panel ordena por fecha, y los cursores de arriba no cambian. Solo en la primera respuesta: en una página ya llegó
   // antes, y repetirlo duplicaba la fila (misma key de React) al sumar las páginas en el panel.
   if (query.include && !paging && !orders.some((o) => o.id === query.include) && !tableOrders.some((t) => t.id === query.include)) {
-    const extra = await prisma.order.findFirst({ where: { id: query.include, vendorId: vendor.id }, include: ORDER_LIST_INCLUDE });
+    const extra = await prisma.order.findFirst({ where: { AND: [{ id: query.include, vendorId: vendor.id }, ...(pointWhere ? [pointWhere] : [])] }, include: ORDER_LIST_INCLUDE });
     if (extra) orders.push(extra);
-    else if (vendor.isRestaurant) {
+    else if (seesTables && vendor.isRestaurant) {
       const extraTable = await prisma.tableOrder.findFirst({ where: { id: query.include, ...tableScope }, include: { table: true } });
       if (extraTable) tableOrders.push(extraTable);
     }
@@ -685,6 +735,7 @@ export async function listMyOrders(req, res) {
   });
 
   res.json({
+    staffPoint: atPoint ? { id: atPoint.id, name: atPoint.name } : null,
     orders: orders.map((o) => withFollowUp(withPlace(posByOrder.has(o.id) ? { ...o, pos: posByOrder.get(o.id) } : o))),
     followUpHours: followUp.enabled ? followUp.cancelHours : null,
     tableOrders,
@@ -720,6 +771,19 @@ async function revertSalesCount(tx, items) {
     if (!item.productId) continue;
     const r = await tx.product.updateMany({ where: { id: item.productId, salesCount: { gte: item.quantity } }, data: { salesCount: { decrement: item.quantity } } });
     if (r.count === 0) await tx.product.updateMany({ where: { id: item.productId }, data: { salesCount: 0 } });
+  }
+}
+
+// Anular un pedido ya confirmado: la mercancía vuelve al punto del que salió. En el principal (o sin punto), como siempre.
+// `unlimited`: productos "disponible siempre" en el principal, a los que ahí no se les lleva la cuenta.
+async function restockItems(tx, order, items, unlimited) {
+  const point = await extraPointOf(tx, order.pointId);
+  for (const item of items) {
+    if (!item.productId) continue;
+    if (point) await returnPointStock(tx, { pointId: point.id, productId: item.productId, size: item.size, quantity: item.quantity });
+    else if (unlimited.get(item.productId)) continue;
+    else if (item.size) await incrementSizeStock(tx, item.productId, item.size, item.quantity);
+    else await tx.product.updateMany({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } });
   }
 }
 
@@ -829,11 +893,7 @@ export async function updateOrderStatus(req, res) {
 
   const updated = await prisma.$transaction(async (tx) => {
     if (shouldRestock) {
-      for (const item of order.items) {
-        if (!item.productId || isUnlimited.get(item.productId)) continue;
-        if (item.size) await incrementSizeStock(tx, item.productId, item.size, item.quantity);
-        else await tx.product.updateMany({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } });
-      }
+      await restockItems(tx, order, order.items, isUnlimited);
       await revertSalesCount(tx, order.items);
     }
     if (status === "CANCELLED") await reverseOrderLoyalty(id, tx);
@@ -914,6 +974,8 @@ export async function confirmOrderSale(req, res) {
   const isUnlimited = new Map(orderProducts.map((p) => [p.id, p.unlimitedStock]));
 
   const updated = await prisma.$transaction(async (tx) => {
+    // Pedido de un punto que no es el principal: las existencias salen de ese punto.
+    const point = await extraPointOf(tx, order.pointId);
     for (const item of order.items) {
       if (!item.productId) continue; // producto borrado después del pedido — nada que descontar
 
@@ -931,6 +993,16 @@ export async function confirmOrderSale(req, res) {
         where: { id: item.productId },
         data: { salesCount: { increment: item.quantity }, lastActivityAt: new Date() },
       });
+
+      if (point) {
+        const taken = await takePointStock(tx, { pointId: point.id, productId: item.productId, size: item.size, quantity: item.quantity });
+        if (taken.ok) continue;
+        throw new AppError(
+          `Stock insuficiente en "${point.name}" para confirmar "${item.name}"${item.size ? ` (talla ${item.size})` : ""}: pedido ${item.quantity}, disponible ${taken.available}.`,
+          409,
+          { insufficientStock: [{ productId: item.productId, name: item.name, size: item.size ?? null, requested: item.quantity, available: taken.available }] }
+        );
+      }
 
       if (isUnlimited.get(item.productId)) continue; // sin seguimiento de stock — nunca bloquea la confirmación.
 
@@ -1052,7 +1124,8 @@ export async function updateOrderItems(req, res) {
     include: { priceTiers: true },
   });
   if (products.length !== uniqueProductIds.length) throw new AppError("Uno o más productos ya no están disponibles.", 400);
-  const productById = Object.fromEntries(products.map((p) => [p.id, p]));
+  const sale = await pointOfOrder(order, products);
+  const productById = sale?.productById ?? Object.fromEntries(products.map((p) => [p.id, p]));
 
   const orderItems = items.map((i) => {
     const product = productById[i.productId];
@@ -1070,7 +1143,9 @@ export async function updateOrderItems(req, res) {
   const subtotal = orderItems.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);
   const total = Math.max(0, subtotal - Number(order.discountAmount ?? 0) - Number(order.loyaltyDiscount ?? 0));
   // El envío se recalcula con los productos nuevos (un producto con envío fijo por unidad cambia con la cantidad).
-  const shippingData = await applyShipping(vendor, orderItems, productById, await vendorZone(vendor.id, order.shippingProvinceId));
+  const shippingData = sale
+    ? await applyPointShipping(vendor, sale, orderItems, order.shippingProvinceId)
+    : await applyShipping(vendor, orderItems, productById, await vendorZone(vendor.id, order.shippingProvinceId));
 
   const updated = await prisma.$transaction(async (tx) => {
     await tx.orderItem.deleteMany({ where: { orderId: id } });
@@ -1199,11 +1274,7 @@ export async function cancelOrderForCustomer(order, reason, via = "su cuenta") {
     if (claimed.count === 0) throw new AppError("El pedido cambió de estado hace un momento. Revísalo e inténtalo de nuevo.", 409);
     await reverseOrderLoyalty(order.id, tx);
     if (shouldRestock) {
-      for (const item of items) {
-        if (!item.productId || isUnlimited.get(item.productId)) continue;
-        if (item.size) await incrementSizeStock(tx, item.productId, item.size, item.quantity);
-        else await tx.product.updateMany({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } });
-      }
+      await restockItems(tx, order, items, isUnlimited);
       await revertSalesCount(tx, items);
     }
     return tx.order.findUnique({ where: { id: order.id }, include: ORDER_EMAIL_INCLUDE });
@@ -1248,7 +1319,8 @@ export async function editOrderItemsForCustomer(order, rawItems, via = "su cuent
   const productIds = [...new Set(lines.map((l) => l.productId))];
   const products = await prisma.product.findMany({ where: { id: { in: productIds } }, include: { priceTiers: true } });
   if (products.length !== productIds.length) throw new AppError("Uno o más productos ya no están disponibles.", 400);
-  const byId = Object.fromEntries(products.map((p) => [p.id, p]));
+  const sale = await pointOfOrder(order, products);
+  const byId = sale?.productById ?? Object.fromEntries(products.map((p) => [p.id, p]));
 
   const unavailable = [];
   for (const l of lines) {
@@ -1281,7 +1353,9 @@ export async function editOrderItemsForCustomer(order, rawItems, via = "su cuent
   });
   const total = newItems.reduce((s, i) => s + Number(i.price) * i.quantity, 0);
   const shopVendor = await prisma.vendor.findUnique({ where: { id: order.vendorId } });
-  const shippingData = await applyShipping(shopVendor, newItems, byId, await vendorZone(order.vendorId, order.shippingProvinceId));
+  const shippingData = sale
+    ? await applyPointShipping(shopVendor, sale, newItems, order.shippingProvinceId)
+    : await applyShipping(shopVendor, newItems, byId, await vendorZone(order.vendorId, order.shippingProvinceId));
 
   const updated = await prisma.$transaction(async (tx) => {
     const claimed = await tx.order.updateMany({ where: { id: order.id, status: "NEW" }, data: { total, ...shippingData } });

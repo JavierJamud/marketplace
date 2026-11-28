@@ -1,3 +1,4 @@
+import { outEverywhereWhere } from "../lib/stockAlerts.js";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
@@ -312,7 +313,7 @@ async function weeklyNumbers(vendorId, since) {
     prisma.vendor.findUnique({ where: { id: vendorId }, select: { slug: true, currency: true, email: true, verificationStatus: true, user: { select: { email: true } }, _count: { select: { products: { where: { isActive: true } } } } } }),
     prisma.order.findMany({ where: { vendorId, status: "NEW" }, select: { createdAt: true }, orderBy: { createdAt: "asc" } }),
     prisma.review.count({ where: { vendorReply: null, OR: [{ vendorId }, { product: { vendorId } }] } }),
-    prisma.product.count({ where: { vendorId, isActive: true, unlimitedStock: false, stock: { lte: 0 }, requests: { some: { createdAt: { gte: new Date(Date.now() - 30 * DAY) } } } } }),
+    prisma.product.count({ where: { vendorId, isActive: true, ...outEverywhereWhere(), requests: { some: { createdAt: { gte: new Date(Date.now() - 30 * DAY) } } } } }),
     prisma.product.count({ where: { vendorId, isActive: true, images: { isEmpty: true } } }),
     computeVendorHealthScore(vendorId, new Date(Date.now() - 30 * DAY)).catch(() => null),
     getTrialChecklist(vendorId).catch(() => []),

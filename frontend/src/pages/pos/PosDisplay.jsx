@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { imgUrl } from "../../lib/imgUrl.js";
@@ -130,9 +130,11 @@ function Done({ sale, state, accent }) {
 
 export default function PosDisplay() {
   const { token } = useParams();
+  // Pantalla de un punto de venta concreto (sin el dato, la del principal).
+  const punto = useSearchParams()[0].get("punto") || undefined;
   const { data, error } = useQuery({
-    queryKey: ["pos-display", token],
-    queryFn: async () => (await api.get(`/pos/display/${token}`)).data,
+    queryKey: ["pos-display", token, punto ?? null],
+    queryFn: async () => (await api.get(`/pos/display/${token}`, { params: { punto } })).data,
     refetchInterval: 1500,
     refetchIntervalInBackground: true,
     retry: (count, err) => err?.response?.status !== 404 && count < 3,

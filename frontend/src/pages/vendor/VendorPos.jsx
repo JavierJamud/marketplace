@@ -14,6 +14,7 @@ import { canWriteSection } from "../../lib/vendorSections.js";
 import { PlanUpsell, isPlanError } from "../../components/vendor/PlanUpsell.jsx";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { shareOrigin } from "../../lib/seo.js";
+import { Select } from "../../components/ui/Select.jsx";
 
 // Caja con código de barras. Se escanea con la cámara o con un lector USB/Bluetooth (que escribe el código y Enter en el
 // campo de arriba): el primer producto crea la venta con su número de 4 caracteres y cada escaneo repetido suma una unidad.
@@ -31,6 +32,19 @@ const fmt = (n, cur) => `${Number(n ?? 0).toLocaleString("es-CU", { maximumFract
 const timeText = (d) => new Date(d).toLocaleTimeString("es-CU", { hour: "2-digit", minute: "2-digit" });
 const errText = (err, fallback) => err.response?.data?.error ?? fallback;
 const fieldCls = "h-11 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 text-[14px] text-on-surface outline-none focus:border-tertiary-accent";
+
+// Tiendas con puntos de venta: en cuál está la caja de este aparato.
+const POINT_KEY = "zeudin_pos_point";
+const savedPoint = () => {
+  try {
+    return localStorage.getItem(POINT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+};
+// Lo que se manda al servidor; sin puntos de venta, nada.
+const pointParam = (state) => (state.points?.length > 1 ? state.pointId : undefined);
+const pointName = (state) => (state.points?.length > 1 ? state.points.find((p) => p.id === state.pointId)?.name ?? null : null);
 
 // Sonido corto al escanear (sin archivos): confirma la lectura aunque no se mire la pantalla.
 function beep(ok = true) {
@@ -180,14 +194,15 @@ function SaleCard({ sale, canWrite, isRestaurant, onPay, refresh }) {
       ) : (
         <ul className="divide-y divide-surface-container-high">
           {sale.items.map((i) => (
-            <li key={i.productId} className="flex items-center gap-3 px-4 py-2.5">
+            // En el celular los botones pasan debajo: al lado dejaban el nombre en dos o tres letras.
+            <li key={i.productId} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
               <Thumb src={i.image} name={i.name} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13.5px] font-semibold text-on-surface">{i.name}</p>
+                <p className="line-clamp-2 break-words text-[13.5px] font-semibold text-on-surface">{i.name}</p>
                 <p className="text-[12px] text-on-surface-variant">{fmt(i.price, i.currency)} c/u</p>
               </div>
               {canWrite && (
-                <div className="flex items-center gap-1">
+                <div className="order-last flex w-full items-center justify-end gap-1 sm:order-none sm:w-auto">
                   <button type="button" aria-label={`Quitar una unidad de ${i.name}`} disabled={qty.isPending} onClick={() => qty.mutate({ productId: i.productId, quantity: i.quantity - 1 })} className="flex h-10 w-10 items-center justify-center rounded-lg border border-outline-variant">
                     {i.quantity === 1 ? <Trash2 className="h-4 w-4 text-error" /> : <Minus className="h-4 w-4" />}
                   </button>
@@ -288,13 +303,14 @@ function SellTab({ state, canWrite, refresh }) {
   const active = open.find((s) => s.id === activeId) ?? open[0] ?? null;
   activeRef.current = active?.id ?? null;
 
+  const punto = pointParam(state);
   const setSaleInCache = (sale) => {
-    queryClient.setQueryData(["pos-state"], (old) => (old ? { ...old, open: [sale, ...old.open.filter((s) => s.id !== sale.id)] } : old));
+    queryClient.setQueriesData({ queryKey: ["pos-state"] }, (old) => (old && old.pointId === state.pointId ? { ...old, open: [sale, ...old.open.filter((s) => s.id !== sale.id)] } : old));
     setActiveId(sale.id);
   };
 
   const scan = useMutation({
-    mutationFn: async (barcode) => (await api.post("/pos/scan", { barcode, saleId: activeRef.current ?? undefined })).data,
+    mutationFn: async (barcode) => (await api.post("/pos/scan", { barcode, saleId: activeRef.current ?? undefined, punto })).data,
     onSuccess: (r) => {
       beep(true);
       setSaleInCache(r.sale);
@@ -306,7 +322,7 @@ function SellTab({ state, canWrite, refresh }) {
     },
   });
   const addProduct = useMutation({
-    mutationFn: async (productId) => (await api.post(`/pos/sales/${activeRef.current ?? "new"}/items`, { productId, quantity: 1 })).data,
+    mutationFn: async (productId) => (await api.post(`/pos/sales/${activeRef.current ?? "new"}/items`, { productId, quantity: 1, punto })).data,
     onSuccess: (r) => {
       setInput("");
       setSaleInCache(r.sale);
@@ -315,7 +331,7 @@ function SellTab({ state, canWrite, refresh }) {
     onError: (err) => toast.error(errText(err, "No se pudo agregar.")),
   });
   const newSale = useMutation({
-    mutationFn: async () => (await api.post("/pos/sales", {})).data,
+    mutationFn: async () => (await api.post("/pos/sales", { punto })).data,
     onSuccess: (r) => setSaleInCache(r.sale),
     onError: (err) => toast.error(errText(err, "No se pudo abrir otra venta.")),
   });
@@ -332,8 +348,8 @@ function SellTab({ state, canWrite, refresh }) {
 
   const looksLikeCode = (v) => /^[A-Za-z0-9.-]{3,40}$/.test(v) && /\d/.test(v);
   const search = useQuery({
-    queryKey: ["pos-products", input.trim()],
-    queryFn: async () => (await api.get("/pos/products", { params: { q: input.trim() } })).data.products,
+    queryKey: ["pos-products", input.trim(), punto ?? null],
+    queryFn: async () => (await api.get("/pos/products", { params: { q: input.trim(), punto } })).data.products,
     enabled: input.trim().length >= 2 && !looksLikeCode(input.trim()),
   });
 
@@ -344,7 +360,7 @@ function SellTab({ state, canWrite, refresh }) {
     if (looksLikeCode(v)) {
       setInput("");
       scan.mutate(v);
-    } else if (search.data?.length === 1) addProduct.mutate(search.data[0].id);
+    } else if (search.data?.length === 1 && !search.data[0].notHere) addProduct.mutate(search.data[0].id);
   }
 
   return (
@@ -374,12 +390,12 @@ function SellTab({ state, canWrite, refresh }) {
               <ul className="divide-y divide-surface-container-high rounded-xl border border-surface-container-high bg-surface-container-lowest">
                 {search.data.map((p) => (
                   <li key={p.id}>
-                    <button type="button" disabled={p.hasSizes || !p.isActive || addProduct.isPending} onClick={() => addProduct.mutate(p.id)} className="flex min-h-12 w-full items-center gap-3 px-3 text-left hover:bg-surface-container/60 disabled:opacity-50">
+                    <button type="button" disabled={p.hasSizes || !p.isActive || p.notHere || addProduct.isPending} onClick={() => addProduct.mutate(p.id)} className="flex min-h-12 w-full items-center gap-3 px-3 text-left hover:bg-surface-container/60 disabled:opacity-50">
                       {p.image ? <img src={imgUrl(p.image)} alt="" className="h-9 w-9 flex-shrink-0 rounded-lg object-cover" /> : <span className="h-9 w-9 flex-shrink-0 rounded-lg bg-surface-container" />}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13.5px] font-semibold text-on-surface">{p.name}</span>
                         <span className="block text-[12px] text-on-surface-variant">
-                          {fmt(p.price, p.currency)} · {p.unlimitedStock ? "siempre disponible" : `${p.stock} en stock`}
+                          {p.notHere ? "No se vende en este punto" : `${fmt(p.price, p.currency)} · ${p.unlimitedStock ? "siempre disponible" : `${p.stock} en stock`}`}
                           {p.hasSizes ? " · tiene tallas" : !p.isActive ? " · pausado" : ""}
                         </span>
                       </span>
@@ -452,7 +468,7 @@ function SellTab({ state, canWrite, refresh }) {
 
       <div>
         {active ? (
-          <SaleCard sale={active} canWrite={canWrite} isRestaurant={state.isRestaurant} onPay={setPaying} refresh={refresh} />
+          <SaleCard sale={active} canWrite={canWrite} isRestaurant={state.isRestaurant && state.pointIsMain !== false} onPay={setPaying} refresh={refresh} />
         ) : (
           <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-outline-variant px-5 py-12 text-center">
             <ScanBarcode className="h-10 w-10 text-outline" strokeWidth={1.5} aria-hidden="true" />
@@ -638,7 +654,7 @@ function MoneyTab({ state, canWrite, refresh }) {
   const [note, setNote] = useState("");
   const { cash, currency } = state;
   const add = useMutation({
-    mutationFn: async () => (await api.post("/pos/cash", { type, amount: Number(amount.replace(",", ".")), note: note.trim() })).data,
+    mutationFn: async () => (await api.post("/pos/cash", { type, amount: Number(amount.replace(",", ".")), note: note.trim(), punto: pointParam(state) })).data,
     onSuccess: () => {
       toast.success(type === "DEPOSIT" ? "Entrada registrada" : "Salida registrada");
       setAmount("");
@@ -652,7 +668,7 @@ function MoneyTab({ state, canWrite, refresh }) {
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-4">
         <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-4">
-          <p className="text-[12.5px] text-on-surface-variant">Efectivo en caja hoy</p>
+          <p className="text-[12.5px] text-on-surface-variant">Efectivo en caja hoy{pointName(state) ? `, ${pointName(state)}` : ""}</p>
           <p className="font-display text-[26px] font-extrabold text-on-surface">{drawer.length ? drawer.map(([c, v]) => fmt(v, c)).join(" + ") : fmt(0, currency)}</p>
           <p className="mt-1 text-[12px] text-outline">Cobros en efectivo menos vueltos, más entradas y menos salidas registradas desde las 00:00.</p>
           {cash.sales.length > 0 && (
@@ -715,9 +731,11 @@ function ScreensTab({ state, canWrite, refresh }) {
   const [confirm, setConfirm] = useState(null);
   const fileRef = useRef(null);
   const origin = shareOrigin();
+  // La pantalla y el tablero de otro punto muestran solo las ventas de ese punto.
+  const at = pointName(state) && !state.pointIsMain ? `?punto=${state.pointId}` : "";
   const links = [
-    { which: "display", title: "Pantalla para el cliente", text: "Ábrela en una tablet o monitor frente al cliente: ve cada producto que escaneas con su foto, el total y su número al cobrar. Sin venta en curso pasa tus productos más vistos y vendidos, y tu imagen si subiste una.", url: `${origin}/caja/pantalla/${state.settings.displayToken}` },
-    { which: "board", title: "Tablero de pedidos", text: "Muestra los pedidos cobrados hoy en preparación y listos para recoger, con número, nombre y qué lleva. Los recogidos salen solos.", url: `${origin}/caja/tablero/${state.settings.boardToken}` },
+    { which: "display", title: "Pantalla para el cliente", text: "Ábrela en una tablet o monitor frente al cliente: ve cada producto que escaneas con su foto, el total y su número al cobrar. Sin venta en curso pasa tus productos más vistos y vendidos, y tu imagen si subiste una.", url: `${origin}/caja/pantalla/${state.settings.displayToken}${at}` },
+    { which: "board", title: "Tablero de pedidos", text: "Muestra los pedidos cobrados hoy en preparación y listos para recoger, con número, nombre y qué lleva. Los recogidos salen solos.", url: `${origin}/caja/tablero/${state.settings.boardToken}${at}` },
   ];
   const regen = useMutation({
     mutationFn: async (which) => (await api.post("/pos/links", { which })).data,
@@ -769,6 +787,11 @@ function ScreensTab({ state, canWrite, refresh }) {
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {pointName(state) && (
+        <p className="text-[13px] text-on-surface-variant lg:col-span-2">
+          Estos enlaces muestran las ventas de <strong className="text-on-surface">{pointName(state)}</strong>. Para los de otro punto, cámbialo arriba.
+        </p>
+      )}
       {links.map((l) => (
         <div key={l.which} className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-4">
           <p className="text-[14px] font-bold text-on-surface">{l.title}</p>
@@ -879,9 +902,18 @@ export default function VendorPos() {
   const canWrite = canWriteSection(staffSectionPermissions, "caja");
   const queryClient = useQueryClient();
   const [tab, setTab] = useState("vender");
+  const [punto, setPunto] = useState(savedPoint);
+  const choosePoint = (id) => {
+    setPunto(id);
+    try {
+      localStorage.setItem(POINT_KEY, id);
+    } catch {
+      // Sin almacenamiento, la elección dura mientras la caja esté abierta.
+    }
+  };
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ["pos-state"],
-    queryFn: async () => (await api.get("/pos/state")).data,
+    queryKey: ["pos-state", punto],
+    queryFn: async () => (await api.get("/pos/state", { params: { punto: punto || undefined } })).data,
     // Sin la caja en el plan no tiene sentido reintentar ni consultar cada 15 s.
     refetchInterval: (q) => (isPlanError(q.state.error) ? false : 15_000),
     retry: (count, err) => !isPlanError(err) && count < 2,
@@ -897,6 +929,21 @@ export default function VendorPos() {
       </div>
       <p className="mb-4 text-[13.5px] text-outline">Vende escaneando el código de barras de cada producto. Cobra en el mostrador y el stock se descuenta solo.</p>
       {/* Sin la caja en el plan las pestañas no llevan a nada: solo queda el aviso de abajo. */}
+      {!planLocked && data?.pointLocked && (
+        <p className="mb-4 text-[13.5px] text-on-surface-variant">
+          Tu caja está en <strong className="text-on-surface">{data.points.find((p) => p.id === data.pointId)?.name}</strong>, tu punto de venta.
+        </p>
+      )}
+      {!planLocked && !data?.pointLocked && data?.points?.length > 1 && (
+        <div className="mb-4 max-w-sm">
+          <Select label="Esta caja está en" value={data.pointId} onChange={(e) => choosePoint(e.target.value)}>
+            {data.points.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}{p.isMain ? " (principal)" : ""}</option>
+            ))}
+          </Select>
+          <p className="mt-1 text-[12px] text-outline">Vende con las existencias y los precios de ese punto. Se recuerda en este aparato.</p>
+        </div>
+      )}
       {!planLocked && <Tabs tabs={TABS} value={tab} onChange={setTab} className="mb-4" />}
       {isLoading && <ListSkeleton />}
       {planLocked && (
@@ -913,9 +960,9 @@ export default function VendorPos() {
           </Button>
         </div>
       )}
-      {data && tab === "vender" && <SellTab state={data} canWrite={canWrite} refresh={refresh} />}
+      {data && tab === "vender" && <SellTab key={data.pointId ?? "unico"} state={data} canWrite={canWrite} refresh={refresh} />}
       {data && tab === "hoy" && <TodayTab state={data} canWrite={canWrite} refresh={refresh} />}
-      {data && tab === "dinero" && <MoneyTab state={data} canWrite={canWrite} refresh={refresh} />}
+      {data && tab === "dinero" && <MoneyTab key={data.pointId ?? "unico"} state={data} canWrite={canWrite} refresh={refresh} />}
       {data && tab === "pantallas" && <ScreensTab state={data} canWrite={canWrite} refresh={refresh} />}
     </div>
   );

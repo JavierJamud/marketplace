@@ -1,3 +1,4 @@
+import { emailTakenInRealm } from "../lib/accountRealm.js";
 import { assertPhoneFree } from "../lib/phoneUniqueness.js";
 import { assertNotBlacklisted } from "../lib/blacklist.js";
 import { z } from "zod";
@@ -94,6 +95,8 @@ const createStaffSchema = z.object({
   // ninguna de las sesiones, ya que normalmente sin acceso, cuando acceden
   // podrán ver la sección de mi perfil"): ya NO exige mínimo 1 — un usuario
   // sin ninguna sección es válido, simplemente solo ve "Mi perfil".
+  // Punto de venta donde trabaja ("" = toda la tienda).
+  pointId: z.string().max(40).optional().transform((v) => v || null),
   allowedSections: z
     .string()
     .transform((s) => {
@@ -145,6 +148,7 @@ export async function createMyStaff(req, res) {
   await assertStaffSlotFree(vendor);
   const data = createStaffSchema.parse(req.body);
   const email = data.email.trim().toLowerCase();
+  await assertOwnPoint(vendor.id, data.pointId);
 
   // El personal es una cuenta de negocio: su correo no se repite entre cuentas de negocio. Una cuenta de cliente con el
   // mismo correo es otra cuenta, separada (lib/accountRealm.js).
@@ -188,6 +192,7 @@ export async function createMyStaff(req, res) {
         phone: data.phone?.trim() || null,
         staffType: data.staffType,
         receivesOrderNotifications,
+        pointId: data.pointId,
         createdByUserId: req.user.id,
       },
     });
@@ -235,7 +240,15 @@ const updateStaffSchema = z.object({
   // Bloque 205: PATCH normal (JSON), a diferencia de createStaffSchema —
   // acá sí llega como boolean real, no string.
   receivesOrderNotifications: z.boolean().optional(),
+  // null = toda la tienda.
+  pointId: z.string().max(40).nullable().optional(),
 });
+
+async function assertOwnPoint(vendorId, pointId) {
+  if (!pointId) return;
+  const point = await prisma.salePoint.findFirst({ where: { id: pointId, vendorId }, select: { id: true } });
+  if (!point) throw new AppError("Ese punto de venta ya no existe. Actualiza la página e inténtalo de nuevo.", 400);
+}
 
 // Bloque 183 (pedido explícito — "en el panel de los vendedores... también
 // se podrá cambiar la información de esos usuarios"): a diferencia del
@@ -246,6 +259,7 @@ export async function updateMyStaff(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   const staff = await findMyStaffOr404(vendor.id, req.params.id);
   const data = updateStaffSchema.parse(req.body);
+  await assertOwnPoint(vendor.id, data.pointId);
   // Reactivar a alguien vuelve a ocupar un lugar del plan: mismo tope que el alta.
   if (data.isActive === true && !staff.isActive) await assertStaffSlotFree(vendor);
 
@@ -295,6 +309,7 @@ export async function updateMyStaff(req, res) {
         ...(data.phone !== undefined ? { phone: data.phone?.trim() || null } : {}),
         ...(data.staffType !== undefined ? { staffType: data.staffType } : {}),
         ...(data.receivesOrderNotifications !== undefined ? { receivesOrderNotifications: data.receivesOrderNotifications } : {}),
+        ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
         sectionPermissions: pruneSectionPermissions(nextSections, nextPermissions),
       },
     }),

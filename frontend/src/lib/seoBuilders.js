@@ -58,7 +58,13 @@ export function productSeo(product, siteName) {
   const place = placeOf(vendor);
   const path = `/producto/${vendor?.slug}/${product.slug}`;
   const images = (product.images ?? []).map(absolute).filter(Boolean);
-  const inStock = product.unlimitedStock || Number(product.stock) > 0 || Object.values(product.sizeStock ?? {}).some((v) => Number(v) > 0);
+  // Tienda con puntos de venta: hay si hay en alguno; con precios distintos en la misma moneda, va el rango.
+  const points = product.salePoints ?? [];
+  const inStock = points.length
+    ? points.some((o) => o.inStock)
+    : product.unlimitedStock || Number(product.stock) > 0 || Object.values(product.sizeStock ?? {}).some((v) => Number(v) > 0);
+  const prices = points.filter((o) => o.currency === product.currency).map((o) => Number(o.price));
+  const range = prices.length > 1 && Math.max(...prices) > Math.min(...prices) ? { low: Math.min(...prices), high: Math.max(...prices), count: prices.length } : null;
   const description =
     seoClip(product.description, 200) ||
     `${product.name} en ${vendor?.companyName ?? n}${place ? `, ${place}` : ""}. Precio, fotos y disponibilidad. Pídelo con pago contra entrega o por WhatsApp en ${n}.`;
@@ -72,9 +78,8 @@ export function productSeo(product, siteName) {
     ...(product.category?.name ? { category: product.category.name } : {}),
     brand: vendor?.companyName ? { "@type": "Brand", name: vendor.companyName } : undefined,
     offers: {
-      "@type": "Offer",
+      ...(range ? { "@type": "AggregateOffer", lowPrice: range.low, highPrice: range.high, offerCount: range.count } : { "@type": "Offer", price: Number(product.price) }),
       url: `${SITE_ORIGIN}${path}`,
-      price: Number(product.price),
       priceCurrency: product.currency || "CUP",
       availability: inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
       itemCondition: conditionSchemaUrl(product.condition),

@@ -1,3 +1,4 @@
+import { presentProducts } from "../lib/salePointPublic.js";
 import { toPublicVendor } from "../lib/publicVendor.js";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
@@ -43,11 +44,13 @@ export async function listMyFavorites(req, res) {
   // ficha pública da por "no encontrado") salía en la pestaña Favoritos y al tocarlo llevaba a una página de error. La fila
   // no se borra: si la tienda o el producto vuelven a estar visibles, reaparece sola.
   const visible = favorites.filter((fav) => (fav.vendorId ? vendorIsPublic(fav.vendor) : productIsPublic(fav.product)));
+  // Puntos de venta: precio y existencias de donde se vende.
+  const shown = new Map((await presentProducts(visible.map((fav) => fav.product).filter(Boolean))).map((p) => [p.id, p]));
   // La fila Vendor completa lleva datos legales y de facturación del dueño: al cliente solo le llega la parte pública.
   const safe = visible.map((fav) => ({
     ...fav,
     vendor: toPublicVendor(fav.vendor),
-    product: fav.product ? { ...fav.product, vendor: toPublicVendor(fav.product.vendor) } : fav.product,
+    product: fav.product ? { ...shown.get(fav.product.id), vendor: toPublicVendor(fav.product.vendor) } : fav.product,
   }));
   res.json({ favorites: safe });
 }

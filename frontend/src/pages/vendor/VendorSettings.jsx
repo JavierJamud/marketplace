@@ -8,6 +8,8 @@ import { Input } from "../../components/ui/Input.jsx";
 import { Select } from "../../components/ui/Select.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Tabs } from "../../components/ui/Tabs.jsx";
+import { SalePointsCard } from "../../components/vendor/SalePointsCard.jsx";
+import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { SecurityCard } from "./VendorProfile.jsx";
 import { CashCloseSettingsPanel } from "./VendorUsers.jsx";
 import { Mail, Users, X, Plus, Trash2, Globe2, MapPin, FileText, Settings2, CheckCircle2, Wallet, ShieldCheck, MessageCircle, LayoutDashboard, Layers, Lock, Globe, Copy, QrCode, Clock } from "lucide-react";
@@ -367,6 +369,8 @@ export default function VendorSettings() {
       (await api.post("/vendors/me/locations/sync-province", { provinceId, municipalityIds })).data,
     onSuccess: () => {
       toast.success("Zonas de cobertura actualizadas.");
+      // Los puntos de venta eligen su lugar entre estas zonas.
+      queryClient.invalidateQueries({ queryKey: SALE_POINTS_KEY });
       setManagingProvince(null);
       setNewProvinceId("");
       setSelectedMunicipalityIds(null);
@@ -1216,6 +1220,8 @@ export default function VendorSettings() {
           )}
         </div>
       </div>
+
+      <SalePointsCard />
         </>
       )}
 

@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { productPlaceWhere } from "./salePointPublic.js";
 
 // Formas públicas y estables de la API de socios (/partner/v1). Solo se exponen campos que ya
 // son visibles en el sitio de Baznova; nunca datos privados (dueño, documento, dirección legal).
@@ -34,7 +35,8 @@ export function visibleProductWhere(partnerId, { includeOutOfStock = false } = {
   return {
     ...PUBLIC_PRODUCT_FILTER,
     AND: [
-      ...(includeOutOfStock ? [] : [{ OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] }]),
+      // Con puntos de venta, hay existencias si las hay en alguno.
+      ...(includeOutOfStock ? [] : [productPlaceWhere()]),
       // Menú de mesa oculto: esos productos no salen en la tienda pública.
       { NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } },
     ],
@@ -65,7 +67,30 @@ export function productDto(p) {
     tags: p.tags ?? [],
     sizes: p.sizes ?? [],
     badge: p.badge ?? null,
-    inStock: p.unlimitedStock || p.stock > 0,
+    inStock: p.salePoints ? p.salePoints.some((o) => o.inStock) : p.unlimitedStock || p.stock > 0,
+    // Tiendas con puntos de venta: precio, moneda y existencias de arriba son los del punto `pointId`; aquí van todos.
+    ...(p.salePoints
+      ? {
+          pointId: p.pointId,
+          salePoints: p.salePoints.map((o) => ({
+            pointId: o.pointId,
+            name: o.name,
+            province: o.provinceName,
+            municipality: o.municipalityName,
+            address: o.address,
+            pickup: o.pickup,
+            delivery: o.delivery,
+            deliversTo: o.delivery ? o.covers.map((c) => ({ provinceId: c.provinceId, name: c.name })) : [],
+            price: num(o.price),
+            oldPrice: num(o.oldPrice),
+            currency: o.currency,
+            inStock: o.inStock,
+            unlimitedStock: o.unlimitedStock,
+            stock: o.unlimitedStock ? null : o.stock,
+            sizeStock: o.unlimitedStock ? null : o.sizeStock,
+          })),
+        }
+      : {}),
     // Mismos datos de disponibilidad que muestra el sitio: sin seguimiento de stock (siempre disponible), cantidad
     // total y cantidad por talla.
     unlimitedStock: p.unlimitedStock,

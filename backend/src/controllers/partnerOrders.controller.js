@@ -1,3 +1,4 @@
+import { pointsOfVendors } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import { orderShippingText } from "../lib/orderSummary.js";
 import { resolveVendorSlug } from "../lib/vendorSlug.js";
@@ -28,11 +29,15 @@ const orderBody = z
     customerName: z.string().trim().min(2, "Falta el nombre del cliente.").max(120),
     customerPhone: z.string().regex(E164, "El teléfono debe llevar el código de país, por ejemplo +5355512345."),
     customerEmail: z.string().trim().email("Falta un correo válido.").max(160),
-    shippingProvinceId: idLike,
+    // Obligatorios salvo que el cliente recoja en un punto de venta.
+    shippingProvinceId: idLike.optional(),
     shippingMunicipalityId: idLike.optional(),
+    // Tiendas con puntos de venta (ver GET /stores/{slug}/checkout): de cuál sale y cómo se recibe.
+    pointId: idLike.optional(),
+    fulfillment: z.enum(["PICKUP", "DELIVERY"]).optional(),
     // Solo para provincias de tipo "estado" (fuera de Cuba): ciudad escrita a mano.
     shippingCity: z.string().trim().min(2).max(120).optional(),
-    shippingAddress: z.string().trim().min(5, "La dirección es muy corta.").max(300),
+    shippingAddress: z.string().trim().min(5, "La dirección es muy corta.").max(300).optional(),
     items: z
       .array(z.object({ productId: idLike, quantity: z.number().int().min(1).max(10000), size: z.string().trim().min(1).max(20).optional() }).strict())
       .min(1, "El pedido necesita al menos un producto.")
@@ -94,6 +99,7 @@ export async function getCheckoutRequirements(req, res) {
   // La misma comprobación que hace placeOrder (assertVendorAcceptsOrders): con el cobro del plan atrasado la tienda se ve
   // pero no recibe pedidos. Así el socio lo sabe antes de armar el formulario y no al final, con un 409.
   const overdue = await isBillingOverdue(store);
+  const salePoints = (await pointsOfVendors([store.id])).get(store.id) ?? [];
   res.json({
     data: {
       store: { slug: store.slug, name: store.companyName, url: `${siteUrl()}/tienda/${store.slug}`, whatsapp: store.whatsapp, currency: store.currency },
@@ -122,11 +128,25 @@ export async function getCheckoutRequirements(req, res) {
         { name: "shippingProvinceId", required: true, label: "Provincia o estado (usa la lista delivery.provinces)" },
         { name: "shippingMunicipalityId", required: "en provincias (PROVINCE); en estados (STATE), esto o shippingCity", label: "Municipio o ciudad de esa provincia o estado (GET /locations/municipalities)" },
         { name: "shippingCity", required: "solo en estados (STATE) y si no envías shippingMunicipalityId", label: "Ciudad escrita, cuando no está en la lista" },
-        { name: "shippingAddress", required: true, min: 5, max: 300, label: "Dirección" },
+        { name: "shippingAddress", required: salePoints.length ? "salvo fulfillment PICKUP" : true, min: 5, max: 300, label: "Dirección" },
+        ...(salePoints.length
+          ? [
+              { name: "pointId", required: false, label: "Punto de venta del que sale (lista salePoints). Sin él se usa uno que tenga todo" },
+              { name: "fulfillment", required: false, label: "DELIVERY (entrega) o PICKUP (recoge en el punto; no pide provincia ni dirección)" },
+            ]
+          : []),
         { name: "items", required: true, max: 50, label: "Productos: { productId, quantity, size? } (size solo si el producto tiene tallas)" },
         { name: "discountCode", required: false, label: "Código de descuento de la tienda" },
       ],
       delivery: { restricted: provinces.length > 0, provinces },
+      ...(salePoints.length
+        ? {
+            salePoints: salePoints.map((o) => ({
+              pointId: o.pointId, name: o.name, province: o.provinceName, municipality: o.municipalityName, address: o.address,
+              pickup: o.pickup, delivery: o.delivery, deliversTo: o.delivery ? o.covers.map((c) => ({ provinceId: c.provinceId, name: c.name })) : [],
+            })),
+          }
+        : {}),
     },
   });
 }
@@ -154,6 +174,7 @@ function orderDto(order, store, extra = {}) {
     customerName: order.customerName,
     customerPhone: order.customerPhone,
     address: order.shippingAddress,
+    pickup: order.fulfillment === "PICKUP",
     channel,
   });
   const usesWhatsapp = order.notificationChannel !== "PANEL";
@@ -170,6 +191,7 @@ function orderDto(order, store, extra = {}) {
     items,
     customer: { name: order.customerName, phone: order.customerPhone, email: order.customerEmail, address: order.shippingAddress },
     store: { slug: store.slug, name: store.companyName },
+    ...(order.pointName ? { salePoint: { pointId: order.pointId, name: order.pointName }, fulfillment: order.fulfillment } : {}),
     // Todo pedido entra al panel del vendedor (también los viejos marcados WHATSAPP).
     notifiedInPanel: true,
     // Cuando el destino incluye WhatsApp, el cliente abre este enlace para mandar el pedido al vendedor.
@@ -179,6 +201,34 @@ function orderDto(order, store, extra = {}) {
 }
 
 const orderInclude = { items: { include: { product: { select: { images: true } } } } };
+
+// Cobertura geográfica: la provincia existe, y el municipio (o ciudad, en estados) es coherente con ella. Devuelve los
+// campos de entrega del pedido.
+async function partnerDelivery(body) {
+  const province = await prisma.province.findUnique({ where: { id: body.shippingProvinceId } });
+  if (!province || !province.isActive) throw new AppError("La provincia o estado indicado no existe.", 400);
+  // Provincias (Cuba): municipio del catálogo obligatorio. Estados: la ciudad del catálogo (shippingMunicipalityId) o, si no
+  // está en la lista, escrita (shippingCity); la forma escrita sigue valiendo para los socios que ya la usan.
+  let place;
+  if (body.shippingMunicipalityId) {
+    const municipality = await prisma.municipality.findUnique({ where: { id: body.shippingMunicipalityId } });
+    if (!municipality || !municipality.isActive || municipality.provinceId !== province.id) {
+      throw new AppError(`${province.type === "STATE" ? "La ciudad" : "El municipio"} no pertenece a la provincia o estado indicado.`, 400);
+    }
+    place = municipality.name;
+  } else if (province.type === "STATE") {
+    if (!body.shippingCity) throw new AppError("Falta la ciudad: envía shippingMunicipalityId (de GET /locations/municipalities) o shippingCity.", 400);
+    place = body.shippingCity;
+  } else {
+    throw new AppError("Falta el municipio (shippingMunicipalityId).", 400);
+  }
+  return {
+    // Coma y no raya larga: es la misma forma que guarda el checkout del sitio y se muestra tal cual al vendedor.
+    shippingAddress: [place, body.shippingAddress].filter(Boolean).join(", "),
+    shippingProvinceId: province.id,
+    shippingMunicipalityId: body.shippingMunicipalityId,
+  };
+}
 
 // POST /orders
 export async function createPartnerOrder(req, res) {
@@ -231,24 +281,10 @@ export async function createPartnerOrder(req, res) {
   const visibleCount = await prisma.product.count({ where: { ...visibleProductWhere(partnerId, { includeOutOfStock: true }), id: { in: ids }, vendorId: store.id } });
   if (visibleCount !== ids.length) throw new AppError("Uno o más productos no están disponibles para pedir.", 400);
 
-  // Cobertura geográfica: la provincia existe, y el municipio (o ciudad, en estados) es coherente con ella.
-  const province = await prisma.province.findUnique({ where: { id: body.shippingProvinceId } });
-  if (!province || !province.isActive) throw new AppError("La provincia o estado indicado no existe.", 400);
-  // Provincias (Cuba): municipio del catálogo obligatorio. Estados: la ciudad del catálogo (shippingMunicipalityId) o, si no
-  // está en la lista, escrita (shippingCity); la forma escrita sigue valiendo para los socios que ya la usan.
-  let place;
-  if (body.shippingMunicipalityId) {
-    const municipality = await prisma.municipality.findUnique({ where: { id: body.shippingMunicipalityId } });
-    if (!municipality || !municipality.isActive || municipality.provinceId !== province.id) {
-      throw new AppError(`${province.type === "STATE" ? "La ciudad" : "El municipio"} no pertenece a la provincia o estado indicado.`, 400);
-    }
-    place = municipality.name;
-  } else if (province.type === "STATE") {
-    if (!body.shippingCity) throw new AppError("Falta la ciudad: envía shippingMunicipalityId (de GET /locations/municipalities) o shippingCity.", 400);
-    place = body.shippingCity;
-  } else {
-    throw new AppError("Falta el municipio (shippingMunicipalityId).", 400);
-  }
+  const pickup = body.fulfillment === "PICKUP";
+  if (!pickup && !body.shippingProvinceId) throw new AppError("Falta la provincia o estado (shippingProvinceId).", 400);
+  if (!pickup && !body.shippingAddress) throw new AppError("Falta la dirección (shippingAddress).", 400);
+  const delivery = pickup ? {} : await partnerDelivery(body);
 
   const data = {
     vendorId: store.id,
@@ -256,10 +292,9 @@ export async function createPartnerOrder(req, res) {
     customerName: body.customerName,
     customerPhone: body.customerPhone,
     customerEmail: body.customerEmail,
-    // Coma y no raya larga: es la misma forma que guarda el checkout del sitio y se muestra tal cual al vendedor.
-    shippingAddress: [place, body.shippingAddress].filter(Boolean).join(", "),
-    shippingProvinceId: province.id,
-    shippingMunicipalityId: body.shippingMunicipalityId,
+    ...delivery,
+    pointId: body.pointId,
+    fulfillment: body.fulfillment,
     items: body.items.map((i) => ({ productId: i.productId, quantity: i.quantity, size: i.size })),
     discountCode: body.discountCode,
   };

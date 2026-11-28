@@ -39,6 +39,7 @@ const ORDER_SELECT = {
   customerPhone: true,
   customerEmail: true,
   shippingAddress: true,
+  fulfillment: true,
   items: { select: { name: true, quantity: true, price: true, currency: true, size: true } },
 };
 

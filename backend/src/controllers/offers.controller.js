@@ -1,3 +1,4 @@
+import { productPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,6 +99,8 @@ export async function listActiveOffers(req, res) {
           overQuota: false,
           vendor: { status: "ACTIVE", isBlocked: false, deletedAt: null },
           NOT: { availableForTableMenu: true, vendor: { menuPublic: false } },
+          // Con puntos de venta, la oferta de un producto sale solo donde ese producto se vende.
+          AND: [productPlaceWhere(zoneFromQuery(req.query), { inStock: false }) ?? {}],
         },
       },
     ],

@@ -10,6 +10,7 @@ import { fetchRankingPool, loadRankingSignals } from "../services/productRanking
 import { getAllPlanConfigs } from "../lib/planConfig.js";
 import { recordSearchTerm, getTrendingSearches, getTrendingSearchesForZone } from "../lib/trendingSearches.js";
 import { vendorZoneWhere } from "../lib/vendorZone.js";
+import { pointsOfVendors, presentProducts, priceWhere, productPlaceWhere, vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { ratingScore } from "../lib/ratings.js";
 
 // Bloque 52 (bug real reportado en vivo): "CAFE"/"cafe" no encontraba
@@ -149,9 +150,18 @@ const PUBLIC_PRODUCT_WHERE = {
   // agotado (sin `unlimitedStock`, `stock` 0) no debe aparecer en Home ni
   // en el catálogo — solo se muestra en su propia tienda, en la sección
   // "Próximamente disponibles" (Store.jsx, Bloque 23, que consulta
-  // getVendorBySlug directo, sin pasar por acá — a propósito no se toca).
-  OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }],
+  // getVendorBySlug directo, sin pasar por acá — a propósito no se toca). Con puntos de venta cuentan las existencias de
+  // todos los puntos visibles (lib/salePointPublic.js).
+  AND: [productPlaceWhere()],
 };
+
+function matchesShownPrice(product, { minPrice, maxPrice, currency, discount }) {
+  const price = Number(product.price);
+  if (minPrice && price < Number(minPrice)) return false;
+  if (maxPrice && price > Number(maxPrice)) return false;
+  if (currency && product.currency !== currency) return false;
+  return !discount || product.oldPrice !== null;
+}
 
 // Busca el texto fuera del lugar elegido. `where` es la misma condición de la búsqueda pero sin el lugar. Devuelve cuántos
 // productos hay, en qué lugares (provincia o estado; si la tienda no tiene, su país), ordenados por cantidad, y, si se pide
@@ -163,7 +173,12 @@ const placeSelect = {
 };
 async function searchElsewhere(q, where, include, findIds = findProductIdsByName) {
   const matchIn = (ids) =>
-    ids.length ? prisma.product.findMany({ where: { ...where, id: { in: ids } }, select: { id: true, vendor: { select: { locations: { select: placeSelect, take: 1 } } } } }) : [];
+    ids.length
+      ? prisma.product.findMany({
+          where: { ...where, id: { in: ids } },
+          select: { id: true, vendorId: true, soldAtMain: true, pointOffers: { select: { pointId: true } }, vendor: { select: { locations: { select: placeSelect, take: 1 } } } },
+        })
+      : [];
   let ids = await findIds(q);
   let rows = await matchIn(ids);
   if (!rows.length) {
@@ -173,21 +188,27 @@ async function searchElsewhere(q, where, include, findIds = findProductIdsByName
   if (!rows.length) return null;
 
   const places = new Map();
+  const count = (place) => {
+    const key = place.provinceId ?? place.countryId;
+    if (!places.has(key)) places.set(key, { ...place, count: 0 });
+    places.get(key).count++;
+  };
+  // Tiendas con puntos: cuentan los lugares de los puntos que de verdad tienen el producto.
+  const points = await pointsOfVendors(rows.map((r) => r.vendorId));
   for (const r of rows) {
+    const vendorPoints = points.get(r.vendorId);
+    if (vendorPoints) {
+      const has = new Set(r.pointOffers.map((o) => o.pointId));
+      for (const p of vendorPoints) {
+        if (!(p.isMain ? r.soldAtMain : has.has(p.pointId)) || !p.countryId) continue;
+        count({ countryId: p.countryId, provinceId: p.provinceId, name: p.provinceName ?? p.countryName, countryName: p.countryName });
+      }
+      continue;
+    }
     const loc = r.vendor.locations[0];
     const country = loc?.country ?? loc?.province?.country;
     if (!country) continue;
-    const key = loc.province?.id ?? country.id;
-    if (!places.has(key)) {
-      places.set(key, {
-        countryId: country.id,
-        provinceId: loc.province?.id ?? null,
-        name: loc.province?.name ?? country.name,
-        countryName: country.name,
-        count: 0,
-      });
-    }
-    places.get(key).count++;
+    count({ countryId: country.id, provinceId: loc.province?.id ?? null, name: loc.province?.name ?? country.name, countryName: country.name });
   }
 
   const shownIds = reorderByIds(rows, ids).slice(0, ELSEWHERE_SHOWN).map((r) => r.id);
@@ -245,6 +266,8 @@ export async function structuredSearch(req, res) {
   const acceptedMethods = accepts ? String(accepts).split(",").map((m) => m.trim()).filter(Boolean).slice(0, 12) : [];
   const currencyFilter = (await allCodes("CURRENCY")).includes(String(currency)) ? String(currency) : undefined;
   const ratingMin = Number(minRating) > 0 ? Math.min(5, Number(minRating)) : undefined;
+  const priceFilter = { minPrice, maxPrice, currency: currencyFilter, discount: discount === "true" };
+  const zone = zoneFromQuery(req.query);
 
   // Todo lo que NO es el texto libre de búsqueda — se reusa igual en los 3
   // intentos (literal → corregido por IA → aproximado por trigramas), el id
@@ -261,9 +284,6 @@ export async function structuredSearch(req, res) {
     // para el vendedor, nunca en un listado público (ver planConfig.js).
     overQuota: false,
     categoryId: categoryIds ? { in: categoryIds } : undefined,
-    price: minPrice || maxPrice ? { gte: minPrice ? Number(minPrice) : undefined, lte: maxPrice ? Number(maxPrice) : undefined } : undefined,
-    currency: currencyFilter,
-    oldPrice: discount === "true" ? { not: null } : undefined,
     priceTiers: wholesale === "true" ? { some: {} } : undefined,
     badge: badge ? String(badge) : undefined,
     rating: ratingMin ? { gte: ratingMin } : undefined,
@@ -272,8 +292,9 @@ export async function structuredSearch(req, res) {
     // agotado (sin `unlimitedStock`, `stock` 0) no debe aparecer en Home ni
     // en el catálogo — solo se muestra en su propia tienda, en la sección
     // "Próximamente disponibles" (Store.jsx, Bloque 23, que consulta
-    // getVendorBySlug directo, sin pasar por acá — a propósito no se toca).
-    OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }],
+    // getVendorBySlug directo, sin pasar por acá — a propósito no se toca). Disponible en un punto que sirva al lugar
+    // elegido, y con el precio y la moneda pedidos.
+    AND: [productPlaceWhere({ countryId, provinceId, municipalityId }), ...priceWhere(priceFilter)],
     vendor: {
       isBlocked: false,
       status: "ACTIVE",
@@ -345,6 +366,9 @@ export async function structuredSearch(req, res) {
     }
   }
 
+  // Precio, moneda y existencias del punto que le toca a este comprador, y fuera lo que con ese precio ya no cumple el filtro.
+  products = (await presentProducts(products, zone)).filter((p) => !p.salePoints || matchesShownPrice(p, priceFilter));
+
   if (sort === "price-asc") products = [...products].sort((a, b) => Number(a.price) - Number(b.price));
   if (sort === "price-desc") products = [...products].sort((a, b) => Number(b.price) - Number(a.price));
   if (sort === "sales") products = [...products].sort((a, b) => (b.salesCount ?? 0) - (a.salesCount ?? 0));
@@ -400,9 +424,9 @@ export async function structuredSearch(req, res) {
   // sin el lugar), en vez de dejarlo con una pantalla vacía. Nunca se mezcla con resultados de su zona: solo cuando no hay ninguno.
   let elsewhere = null;
   if (products.length === 0 && cleanQ && vendorZoneWhere({ countryId, provinceId, municipalityId })) {
-    const anyZoneWhere = { ...baseWhere, vendor: { ...baseWhere.vendor, locations: undefined } };
+    const anyZoneWhere = { ...baseWhere, AND: [productPlaceWhere(), ...priceWhere(priceFilter)], vendor: { ...baseWhere.vendor, locations: undefined } };
     elsewhere = await searchElsewhere(cleanQ, anyZoneWhere, includeOpts);
-    if (elsewhere) elsewhere.products = elsewhere.products.map((p) => ({ ...p, vendor: publicVendor(p.vendor) }));
+    if (elsewhere) elsewhere.products = (await presentProducts(elsewhere.products)).map((p) => ({ ...p, vendor: publicVendor(p.vendor) }));
   }
 
   const withBestSeller = await attachBestSellerFlag(products);
@@ -483,7 +507,8 @@ export async function autocompleteSearch(req, res) {
   // Bloque 82: mismo criterio que structuredSearch — un producto agotado no
   // debe aparecer en el dropdown de búsqueda en vivo (solo en su tienda, ver
   // "Próximamente disponibles").
-  const inStockWhere = { OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }], ...conditionWhere };
+  const zone = zoneFromQuery(req.query);
+  const inStockWhere = { AND: [productPlaceWhere(zone)], ...conditionWhere };
 
   const nameOrDescIds = await findProductIdsByNameOrDescription(q, 40);
   const nameOrDescMatches = nameOrDescIds.length
@@ -530,19 +555,21 @@ export async function autocompleteSearch(req, res) {
         .sort((a, b) => a.tier - b.tier || Number(b.featured) - Number(a.featured))
         .map((x) => x.p);
 
-  const products = ranked.slice(0, AUTOCOMPLETE_LIMIT).map((p) => ({
+  const products = (await presentProducts(ranked.slice(0, AUTOCOMPLETE_LIMIT), zone)).map((p) => ({
     id: p.id,
     name: p.name,
     slug: p.slug,
     price: p.price,
+    currency: p.currency,
     image: p.images?.[0] ?? null,
     condition: p.condition,
     vendor: { companyName: p.vendor.companyName, slug: p.vendor.slug },
   }));
 
+  const listedWhere = { ...vendorWhere, AND: [vendorPlaceWhere(zone) ?? {}] };
   const vendorIds = await findVendorIdsByCompanyName(q, 20);
   let vendorMatches = vendorIds.length
-    ? await prisma.vendor.findMany({ where: { ...vendorWhere, id: { in: vendorIds } }, select: { id: true, companyName: true, slug: true, verificationStatus: true, color: true }, take: 20 })
+    ? await prisma.vendor.findMany({ where: { ...listedWhere, id: { in: vendorIds } }, select: { id: true, companyName: true, slug: true, verificationStatus: true, color: true }, take: 20 })
     : [];
   let vendors;
   if (vendorMatches.length > 0) {
@@ -550,7 +577,7 @@ export async function autocompleteSearch(req, res) {
   } else {
     const fuzzyVendorIds = await findVendorIdsByTrigram(q, 20);
     const fuzzyVendors = fuzzyVendorIds.length
-      ? await prisma.vendor.findMany({ where: { ...vendorWhere, id: { in: fuzzyVendorIds } }, select: { id: true, companyName: true, slug: true, verificationStatus: true, color: true } })
+      ? await prisma.vendor.findMany({ where: { ...listedWhere, id: { in: fuzzyVendorIds } }, select: { id: true, companyName: true, slug: true, verificationStatus: true, color: true } })
       : [];
     vendors = reorderByIds(fuzzyVendors, fuzzyVendorIds).slice(0, AUTOCOMPLETE_VENDOR_LIMIT);
   }
@@ -560,7 +587,7 @@ export async function autocompleteSearch(req, res) {
   const fold = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const foldedQ = fold(q);
   // Solo los tipos que tienen alguna tienda visible en el lugar elegido: sugerir uno vacío llevaría a una página sin tiendas.
-  const categories = (await prisma.businessCategory.findMany({ where: { active: true, vendors: { some: vendorWhere } }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, icon: true } }))
+  const categories = (await prisma.businessCategory.findMany({ where: { active: true, vendors: { some: listedWhere } }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, icon: true } }))
     .filter((c) => fold(c.name).includes(foldedQ))
     .slice(0, 4);
 
@@ -593,7 +620,8 @@ export async function filterFacets(req, res) {
   // En el orden del catálogo del admin (lib/catalog.js).
   const [FACET_CURRENCIES, FACET_PAYMENTS] = await Promise.all([allCodes("CURRENCY"), allCodes("CHECKOUT_PAYMENT")]);
   const zone = vendorZoneWhere(req.query);
-  const vendorWhere = { ...PUBLIC_VENDOR_WHERE, ...(zone ? { locations: zone } : {}) };
+  const place = zoneFromQuery(req.query);
+  const vendorWhere = { ...PUBLIC_VENDOR_WHERE, ...(zone ? { locations: zone } : {}), AND: [vendorPlaceWhere(place) ?? {}] };
   const vendorFields = { checkoutPaymentOptions: true, acceptedPaymentMethods: true, verificationStatus: true, isRestaurant: true, rating: true };
 
   if (req.query.scope === "stores") {
@@ -615,8 +643,8 @@ export async function filterFacets(req, res) {
   }
 
   // Catálogo: mismo universo que structuredSearch sin filtros (productos a la venta de tiendas visibles del lugar).
-  const productWhere = { ...PUBLIC_PRODUCT_WHERE, vendor: vendorWhere };
-  const [vendors, currencies, badges, discounts, wholesale, ratings, conditions] = await Promise.all([
+  const productWhere = { ...PUBLIC_PRODUCT_WHERE, AND: [productPlaceWhere(place)], vendor: vendorWhere };
+  const [vendors, currencies, badges, discounts, wholesale, ratings, conditions, pointCurrencies] = await Promise.all([
     prisma.vendor.findMany({ where: { ...vendorWhere, products: { some: PUBLIC_PRODUCT_WHERE } }, select: vendorFields }),
     prisma.product.groupBy({ by: ["currency"], where: productWhere }),
     prisma.product.groupBy({ by: ["badge"], where: { ...productWhere, badge: { not: null } } }),
@@ -624,9 +652,11 @@ export async function filterFacets(req, res) {
     prisma.product.count({ where: { ...productWhere, priceTiers: { some: {} } } }),
     Promise.all(FACET_RATINGS.map((r) => prisma.product.count({ where: { ...productWhere, rating: { gte: r } } }))),
     prisma.product.groupBy({ by: ["condition"], where: productWhere }),
+    // Monedas propias de algún punto de venta.
+    prisma.productPoint.groupBy({ by: ["currency"], where: { currency: { not: null }, point: { isActive: true, pausedByPlan: false }, product: productWhere } }),
   ]);
   res.json({
-    currencies: FACET_CURRENCIES.filter((c) => currencies.some((r) => r.currency === c)),
+    currencies: FACET_CURRENCIES.filter((c) => [...currencies, ...pointCurrencies].some((r) => r.currency === c)),
     payment: unionOf(vendors, "checkoutPaymentOptions", FACET_PAYMENTS),
     accepts: unionOf(vendors, "acceptedPaymentMethods"),
     hasVerified: vendors.some((v) => v.verificationStatus === "VERIFIED"),

@@ -37,6 +37,13 @@ export async function adminUserIds() {
   return caches.admins.ids;
 }
 
+// Quita al personal asignado a un punto de venta distinto del pedido. `orderPointId` null = pedido del principal o sin punto.
+async function withoutOtherPoints(userIds, vendorId, orderPointId) {
+  const assigned = await prisma.vendorStaff.findMany({ where: { vendorId, pointId: { not: null } }, select: { userId: true, pointId: true, point: { select: { isMain: true } } } });
+  const out = new Set(assigned.filter((s) => !(s.pointId === orderPointId || (s.point.isMain && !orderPointId))).map((s) => s.userId));
+  return userIds.filter((id) => !out.has(id));
+}
+
 // Dueño de la tienda y su personal con acceso al panel.
 export async function vendorUserIds(vendorId) {
   const hit = caches.vendor.get(vendorId);
@@ -80,7 +87,9 @@ export async function notifyAdmins({ whatsapp = true, ...payload }) {
 export async function notifyVendor(vendorId, payload) {
   // WhatsApp: un mensaje al WhatsApp que la tienda confirmó (o que el admin le activó), tenga o no el panel abierto.
   void enqueueVendorNotice(vendorId, payload).catch((err) => console.error("[whatsapp] aviso a tienda:", err.message));
-  await notifyUsers(await vendorUserIds(vendorId), payload);
+  const { orderPointId, ...rest } = payload;
+  const ids = await vendorUserIds(vendorId);
+  await notifyUsers(orderPointId === undefined ? ids : await withoutOtherPoints(ids, vendorId, orderPointId), rest);
 }
 
 // --- Cambios en la base de datos: las pantallas abiertas se actualizan solas --------------------------------------------
@@ -88,7 +97,7 @@ export async function notifyVendor(vendorId, payload) {
 // Entidades de negocio que, al cambiar, deben verse al instante en los paneles. Lo que no está aquí (visitas, clics, sesiones,
 // registros de actividad, chats) cambia constantemente y no merece refrescar nada.
 const WATCHED = new Set([
-  "Product", "ProductOption", "ProductPriceTier", "Category", "BusinessCategory", "Vendor", "VendorLocation", "VendorDeliveryCountry",
+  "Product", "ProductOption", "ProductPriceTier", "Category", "BusinessCategory", "Vendor", "VendorLocation", "VendorDeliveryCountry", "SalePoint", "ProductPoint",
   "VendorSchedule", "VendorStaff", "VendorStaffAllocation", "VendorStaffSale", "VendorStaffCashClose", "Order", "OrderItem", "OrderEvent",
   "Table", "TableOrder", "VerificationRequest", "VerificationArchive", "SubscriptionPayment", "VendorChangeRequest", "Announcement",
   "Campaign", "Suggestion", "VendorMessage", "VendorNotification", "Review", "Address", "Favorite", "CustomerListing", "Report",
@@ -165,6 +174,8 @@ async function onCreated({ model, args, result }) {
       // Al pedido nuevo se le suma el detalle (productos, quién recibe, dónde) para la tarjeta del aviso y la foto para Android.
       let detail;
       let image;
+      // Avisos de un pedido: al personal asignado a otro punto de venta no le llegan.
+      const about = cat === "orders" && result.refCode ? await prisma.order.findFirst({ where: { vendorId: result.vendorId, code: result.refCode }, select: { pointId: true } }) : null;
       if (result.type === "NEW_ORDER" && result.refCode) {
         const order = await prisma.order.findFirst({
           where: { vendorId: result.vendorId, code: result.refCode },
@@ -181,7 +192,7 @@ async function onCreated({ model, args, result }) {
       // GROWTH_TIP lleva en refCode la ruta que abre (el producto para compartir, Productos...).
       const growthPath = result.type === "GROWTH_TIP" && String(result.refCode ?? "").startsWith("/") ? result.refCode : null;
       const link = growthPath ?? (followUp && result.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(result.refCode)}` : url);
-      return notifyVendor(result.vendorId, { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type, ...(planBilling ? { whatsappKind: "VENDOR:subscription" } : VENDOR_NOTIF_WHATSAPP[result.type] ? { whatsappKind: VENDOR_NOTIF_WHATSAPP[result.type] } : {}) });
+      return notifyVendor(result.vendorId, { ...(about ? { orderPointId: about.pointId } : {}), category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type, ...(planBilling ? { whatsappKind: "VENDOR:subscription" } : VENDOR_NOTIF_WHATSAPP[result.type] ? { whatsappKind: VENDOR_NOTIF_WHATSAPP[result.type] } : {}) });
     }
     case "Vendor": {
       // Por WhatsApp sale aparte, con los datos de la tienda (notifyAdminsNewVendor).

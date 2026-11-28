@@ -159,7 +159,7 @@ function CustomerDetail({ customerId, canWrite, onClose }) {
                         </li>
                       ))}
                     </ul>
-                    {o.shippingAddress && <div className="mt-1.5 text-[12px] text-outline">Entrega: {o.shippingAddress}</div>}
+                    {o.shippingAddress && <div className="mt-1.5 text-[12px] text-outline">{o.fulfillment === "PICKUP" ? o.shippingAddress : `Entrega: ${o.shippingAddress}`}</div>}
                     {o.events?.length > 0 && (
                       <ul className="mt-2.5 border-t border-surface-container pt-2 text-[12px]">
                         {o.events.map((e) => (

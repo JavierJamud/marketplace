@@ -1,3 +1,4 @@
+import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -119,7 +120,32 @@ function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSe
 // formulario de alta — nombre + correo + secciones + foto. Se arma como
 // FormData porque la foto viaja junto (multipart), igual que
 // vendorBrandingUpload en Configuración.
+// Tiendas con puntos de venta: dónde trabaja la persona. Sin dos puntos o más no aparece.
+function useSalePoints() {
+  const { data } = useQuery({ queryKey: SALE_POINTS_KEY, queryFn: async () => (await api.get("/vendors/me/sale-points")).data });
+  return data?.points?.length > 1 ? data.points : [];
+}
+
+function StaffPointSelect({ value, onChange }) {
+  const points = useSalePoints();
+  if (!points.length) return null;
+  return (
+    <div>
+      <Select label="Punto de venta donde trabaja" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Toda la tienda</option>
+        {points.map((p) => (
+          <option key={p.id} value={p.id}>{p.name}{p.isMain ? " (principal)" : ""}</option>
+        ))}
+      </Select>
+      <p className="mt-1 text-[12px] text-outline">
+        Con un punto elegido, su caja, sus pedidos, sus avisos de pedidos y las existencias que puede cambiar son los de ese punto. El resumen y los clientes muestran toda la tienda si le das esas secciones, y con permiso en Productos puede editar la ficha completa.
+      </p>
+    </div>
+  );
+}
+
 function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
+  const [pointId, setPointId] = useState("");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -143,6 +169,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       formData.append("email", email.trim());
       formData.append("phone", phone.trim());
       formData.append("staffType", staffType);
+      formData.append("pointId", pointId);
       formData.append("receivesOrderNotifications", String(receivesOrderNotifications));
       formData.append("allowedSections", JSON.stringify(sections));
       formData.append("sectionPermissions", JSON.stringify(permissions));
@@ -191,10 +218,10 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   // sí mismo con JSON.stringify), así que se compara su sola presencia, no
   // su contenido.
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSubmit ? () => create.mutateAsync() : undefined });
 
@@ -242,6 +269,8 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
           {/* Bloque 205 (pedido explícito: "especificar si el usuario recibe las notificaciones de nuevos pedidos... los
               meseros la llevarán marcada predeterminadamente, pero los agentes de ventas no"). Se muestra en todas las
               tiendas: ver OrderNotificationsToggle. */}
+          <StaffPointSelect value={pointId} onChange={setPointId} />
+
           <OrderNotificationsToggle
             checked={receivesOrderNotifications}
             onChange={(v) => {
@@ -294,6 +323,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   const [email, setEmail] = useState(staff.email);
   const [phone, setPhone] = useState(staff.phone ?? "");
   const [staffType, setStaffType] = useState(staff.staffType ?? "");
+  const [pointId, setPointId] = useState(staff.pointId ?? "");
   const [sections, setSections] = useState(staff.allowedSections);
   const [permissions, setPermissions] = useState(staff.sectionPermissions ?? {});
   const [receivesOrderNotifications, setReceivesOrderNotifications] = useState(!!staff.receivesOrderNotifications);
@@ -314,6 +344,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
           email: email.trim(),
           phone: phone.trim(),
           staffType: staffType || null,
+          pointId: pointId || null,
           receivesOrderNotifications,
           allowedSections: sections,
           sectionPermissions: permissions,
@@ -351,10 +382,10 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   // borrador arranca con los datos reales del staff (no en blanco, a
   // diferencia de "crear").
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, sections, permissions, receivesOrderNotifications, hasPhoto: false })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: false })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   // Bloque 200: ya no exige sections.length > 0 — ver el mismo criterio en
   // CreateStaffModal.
@@ -384,6 +415,8 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
               </option>
             ))}
           </Select>
+
+          <StaffPointSelect value={pointId} onChange={setPointId} />
 
           <OrderNotificationsToggle
             checked={receivesOrderNotifications}
@@ -663,6 +696,7 @@ function StaffAllocationRow({ staffId, allocation, onChanged }) {
 // resetear contraseña, activar/desactivar, reasignar stock) más el detalle
 // nuevo por producto, en un solo lugar que se abre con "Ver".
 function StaffDetailModal({ staff, onClose, onEdit, onHistory, onReassign }) {
+  const pointName = useSalePoints().find((p) => p.id === staff.pointId)?.name ?? null;
   const queryClient = useQueryClient();
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmToggle, setConfirmToggle] = useState(false);
@@ -745,6 +779,7 @@ function StaffDetailModal({ staff, onClose, onEdit, onHistory, onReassign }) {
               {staffTypeLabel(staff.staffType)}
             </span>
           )}
+          {pointName && <span className="rounded-full bg-surface-container px-2.5 py-1 text-[11px] font-bold text-on-surface">Punto: {pointName}</span>}
           {staff.allowedSections.map((key) => {
             const isViewOnly = (staff.sectionPermissions?.[key] ?? "manage") === "view";
             return (

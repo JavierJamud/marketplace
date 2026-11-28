@@ -7,7 +7,7 @@ const PAY_TITLE = { cod: "Pago contra entrega", online: "Pago en línea con el v
 
 const price = (amount, currency = "CUP") => `${Number(amount).toLocaleString("es-CU")} ${currencyLabel(currency)}`;
 
-export function orderWhatsAppText({ code, vendorName, items, discount, totalLabel, shippingText, customerName, customerPhone, address, channel }) {
+export function orderWhatsAppText({ code, vendorName, items, discount, totalLabel, shippingText, customerName, customerPhone, address, channel, pickup = false }) {
   const lines = [
     `🛍️ *Pedido ${code}* — ${vendorName}`,
     SEPARATOR,
@@ -16,8 +16,8 @@ export function orderWhatsAppText({ code, vendorName, items, discount, totalLabe
     SEPARATOR,
   ];
   if (discount) lines.push(`🏷️ Descuento (${discount.code}): -${price(discount.amount)}`);
-  if (shippingText) lines.push(`🚚 Envío: ${shippingText}`);
-  lines.push(`💰 *Total:* ${totalLabel}`, SEPARATOR, "👤 *Datos del cliente*", `Nombre: ${customerName}`, `Teléfono: ${customerPhone}`, `Entrega: ${address}`, SEPARATOR, `💳 Pago: ${PAY_TITLE[channel] ?? channel}`);
+  if (shippingText && !pickup) lines.push(`🚚 Envío: ${shippingText}`);
+  lines.push(`💰 *Total:* ${totalLabel}`, SEPARATOR, "👤 *Datos del cliente*", `Nombre: ${customerName}`, `Teléfono: ${customerPhone}`, pickup ? `Recoge en: ${String(address ?? "").replace(/^Recogida en /, "")}` : `Entrega: ${address}`, SEPARATOR, `💳 Pago: ${PAY_TITLE[channel] ?? channel}`);
   return lines.join("\n");
 }
 

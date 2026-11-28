@@ -1,7 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { completenessScore } from "../lib/productRanking.js";
 import { algorithmPosition } from "../lib/assistantData.js";
-import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
+import { placesOf, PLACES_SELECT, stockStateOf } from "../lib/stockAlerts.js";
 
 // Secciones del panel principal de la tienda que salen de los mismos algoritmos de la plataforma (ranking de productos,
 // completitud de la ficha, actividad de clientes) y de su propia caja y programa de fidelidad. Todo dato es real: si no hay
@@ -30,8 +30,9 @@ async function todoList(vendorId, products) {
     prisma.posSale.count({ where: { vendorId, status: { in: ["OPEN", "PENDING_TABLE"] } } }),
   ]);
   const active = products.filter((p) => p.isActive);
-  const lowStock = active.filter((p) => !p.unlimitedStock && p.stock > 0 && p.stock <= LOW_STOCK_THRESHOLD).length;
-  const outOfStock = active.filter((p) => !p.unlimitedStock && p.stock <= 0).length;
+  const states = active.map((p) => stockStateOf(placesOf(p)));
+  const lowStock = states.filter((s) => s === "low").length;
+  const outOfStock = states.filter((s) => s === "out").length;
   const weakListings = active.filter((p) => completenessScore(p) < 60).length;
   const overQuota = products.filter((p) => p.overQuota).length;
   const items = [
@@ -161,7 +162,7 @@ export async function getVendorInsights(vendor) {
     where: { vendorId: vendor.id },
     select: {
       id: true, name: true, images: true, description: true, tags: true, categoryId: true, badge: true, isActive: true, overQuota: true,
-      stock: true, unlimitedStock: true, viewCount: true, clickCount: true, salesCount: true, priceTiers: { select: { id: true } },
+      viewCount: true, clickCount: true, salesCount: true, priceTiers: { select: { id: true } }, ...PLACES_SELECT,
     },
   });
 

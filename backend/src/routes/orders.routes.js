@@ -1,3 +1,4 @@
+import { scopeStaffOrder } from "../lib/staffPoint.js";
 import { Router } from "express";
 import * as ordersController from "../controllers/orders.controller.js";
 import * as invoicesController from "../controllers/invoices.controller.js";
@@ -19,19 +20,19 @@ router.post("/shipping-quote", shippingQuoteRateLimit, ordersController.quoteShi
 // resto (cambiar estado, editar, borrar, mandar factura) exige "manage".
 router.get("/me", authenticate, requireVendorAccess("pedidos"), ordersController.listMyOrders);
 router.get("/me/email-usage", authenticate, requireVendorAccess("pedidos"), ordersController.getEmailUsage);
-router.patch("/:id/status", authenticate, requireVendorWrite("pedidos"), ordersController.updateOrderStatus);
-router.post("/:id/email", authenticate, requireVendorWrite("pedidos"), ordersController.sendManualEmail);
+router.patch("/:id/status", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.updateOrderStatus);
+router.post("/:id/email", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.sendManualEmail);
 
 // Bloque 29: gestión de pedidos Pendientes
-router.post("/:id/confirm", authenticate, requireVendorWrite("pedidos"), ordersController.confirmOrderSale);
-router.post("/:id/reactivate", authenticate, requireVendorWrite("pedidos"), ordersController.reactivateOrder);
-router.patch("/:id/items", authenticate, requireVendorWrite("pedidos"), ordersController.updateOrderItems);
-router.delete("/:id", authenticate, requireVendorWrite("pedidos"), ordersController.deleteOrder);
+router.post("/:id/confirm", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.confirmOrderSale);
+router.post("/:id/reactivate", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.reactivateOrder);
+router.patch("/:id/items", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.updateOrderItems);
+router.delete("/:id", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.deleteOrder);
 
 // Bloque 29: factura/garantía en PDF, solo sobre pedidos ya confirmados.
-router.post("/:id/invoice/download", authenticate, requireVendorAccess("pedidos"), invoicesController.downloadInvoice);
-router.post("/:id/invoice/email", authenticate, requireVendorWrite("pedidos"), invoicesController.emailInvoice);
-router.post("/:id/warranty/download", authenticate, requireVendorAccess("pedidos"), invoicesController.downloadWarranty);
-router.post("/:id/warranty/email", authenticate, requireVendorWrite("pedidos"), invoicesController.emailWarranty);
+router.post("/:id/invoice/download", authenticate, requireVendorAccess("pedidos"), scopeStaffOrder, invoicesController.downloadInvoice);
+router.post("/:id/invoice/email", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, invoicesController.emailInvoice);
+router.post("/:id/warranty/download", authenticate, requireVendorAccess("pedidos"), scopeStaffOrder, invoicesController.downloadWarranty);
+router.post("/:id/warranty/email", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, invoicesController.emailWarranty);
 
 export default router;

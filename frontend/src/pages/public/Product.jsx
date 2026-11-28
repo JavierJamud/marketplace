@@ -29,6 +29,8 @@ import { useSeo, shareOrigin } from "../../lib/seo.js";
 import { productSeo } from "../../lib/seoBuilders.js";
 import { Breadcrumbs } from "../../components/Breadcrumbs.jsx";
 import { shareLink } from "../../lib/shareLink.js";
+import { useZone } from "../../context/LocationContext.jsx";
+import { SalePointOptions, pointPlace, pointWays } from "../../components/SalePointOptions.jsx";
 
 // Bloque 69 (pedido explícito): "los productos también pueden llevar
 // reseñas" — mismas fotos que Store.jsx (solo tiendas verificadas).
@@ -39,12 +41,23 @@ function imgUrl(path) {
   return /^https?:\/\//.test(path) ? path : `${api.defaults.baseURL}${path}`;
 }
 
+// Largo máximo del nombre de la tienda en "Visita la tienda ...".
+const STORE_NAME_MAX = 28;
+const shortName = (name) => {
+  const letters = Array.from(String(name ?? "").trim());
+  return letters.length > STORE_NAME_MAX ? `${letters.slice(0, STORE_NAME_MAX - 1).join("").trimEnd()}…` : letters.join("");
+};
+
 export default function Product() {
   const { vendorSlug, productSlug } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { addItem, updateQuantity, items } = useCart();
+  const { addItem, updateQuantity, items, point: cartPoint } = useCart();
   const { user } = useAuth();
+  const { zoneParams, zoneKey } = useZone();
+  // Tiendas con puntos de venta: de cuál lo quiere el cliente (null = el que corresponde a su zona).
+  const [pointChoice, setPointChoice] = useState(null);
+  useEffect(() => setPointChoice(null), [vendorSlug, productSlug, zoneKey]);
   const { siteName, reviewDedupHours, maxReviewsPerProductPerPeriod } = usePlatformSettings();
   const [qty, setQty] = useState(1);
   // Texto que se está escribiendo en el campo de cantidad (null = no se está escribiendo).
@@ -74,8 +87,8 @@ export default function Product() {
   const reviewsRef = useRef(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["product", vendorSlug, productSlug],
-    queryFn: async () => (await api.get(`/products/${vendorSlug}/${productSlug}`)).data,
+    queryKey: ["product", vendorSlug, productSlug, zoneKey],
+    queryFn: async () => (await api.get(`/products/${vendorSlug}/${productSlug}`, { params: zoneParams })).data,
     // El stock de la ficha tiene que ser el real: con los 5 minutos de caché general, un producto que otra persona acababa
     // de agotar seguía mostrando unidades. Se vuelve a pedir cada 30 s con la pestaña a la vista y al volver a ella; el
     // selector de cantidad ya se ajusta solo si baja (ver remainingStock).
@@ -258,8 +271,27 @@ export default function Product() {
   // reglas de hooks: un hook no puede quedar del lado de un return
   // condicional). `product` puede ser undefined mientras isLoading, de ahí
   // el `?.` en cada paso.
-  const product = data?.product;
+  const fetched = data?.product;
+  const salePoints = fetched?.salePoints ?? [];
+  const selectedPoint = salePoints.find((o) => o.pointId === (pointChoice ?? fetched.pointId)) ?? null;
+  // La ficha muestra el precio y las existencias del punto elegido.
+  const product = selectedPoint
+    ? {
+        ...fetched,
+        pointId: selectedPoint.pointId,
+        price: selectedPoint.price,
+        oldPrice: selectedPoint.oldPrice,
+        currency: selectedPoint.currency,
+        stock: selectedPoint.stock,
+        unlimitedStock: selectedPoint.unlimitedStock,
+        ...(fetched.sizes?.length ? { sizeStock: selectedPoint.sizeStock ?? {} } : {}),
+        priceTiers: selectedPoint.ownPrice ? [] : fetched.generalPriceTiers ?? fetched.priceTiers,
+      }
+    : fetched;
   const hasSizes = product?.sizes?.length > 0;
+  // Con puntos de venta, "Avísame" solo cuando no queda en ninguno: si queda en otro, se elige ese.
+  const soldOutHere = !!product && !product.unlimitedStock && product.stock === 0;
+  const elsewhere = soldOutHere && salePoints.some((o) => o.unlimitedStock || o.stock > 0);
   // Bloque 56: "disponible siempre" (mutuamente excluyente con tallas) —
   // nunca hay techo real de stock para este producto.
   const stockForSelection = product?.unlimitedStock
@@ -267,7 +299,9 @@ export default function Product() {
     : hasSizes
     ? Number(product?.sizeStock?.[selectedSize] ?? 0)
     : product?.stock;
-  const cartQuantity = product ? items.find((i) => i.productId === product.id && i.size === (hasSizes ? selectedSize : null))?.quantity ?? 0 : 0;
+  // Si el carrito sale de otro punto, lo que haya allí no cuenta aquí: agregar preguntará antes de cambiar.
+  const otherPoint = !!selectedPoint && !!cartPoint && cartPoint.pointId !== selectedPoint.pointId;
+  const cartQuantity = product && !otherPoint ? items.find((i) => i.productId === product.id && i.size === (hasSizes ? selectedSize : null))?.quantity ?? 0 : 0;
   // Techo real: lo que ya tienes en el carrito cuenta contra el stock total,
   // así no se puede acumular más de lo disponible entre pantallas distintas.
   const remainingStock = product ? Math.max(0, stockForSelection ?? Infinity) : Infinity;
@@ -314,7 +348,9 @@ export default function Product() {
   const { related } = data;
   const v = product.vendor;
   const location = v.locations?.[0];
-  const locationLabel = location ? `${location.municipality?.name ?? location.province?.name}` : "Cuba";
+  const locationLabel = selectedPoint
+    ? selectedPoint.municipalityName ?? selectedPoint.provinceName ?? selectedPoint.name
+    : location ? `${location.municipality?.name ?? location.province?.name}` : "Cuba";
   const discount = product.oldPrice ? Math.round(100 - (Number(product.price) / Number(product.oldPrice)) * 100) : null;
   // Bloque 55: precios por cantidad (mayoreo) — opcional, solo si el
   // vendedor cargó tramos. El precio unitario mostrado ya refleja la
@@ -393,8 +429,10 @@ export default function Product() {
         image: product.images?.[0] ?? null,
         slug: product.slug ?? null,
         price: Number(product.price),
-        priceTiers: product.priceTiers ?? [],
+        priceTiers: product.generalPriceTiers ?? product.priceTiers ?? [],
         currency: product.currency,
+        salePoints: product.salePoints,
+        chosenPointId: selectedPoint?.pointId,
         // Bloque 56: `null` (no un número) le dice a CartContext que no hay
         // techo real que respetar — Infinity no sobrevive un JSON.stringify.
         stock: product.unlimitedStock ? null : stockForSelection,
@@ -528,8 +566,15 @@ export default function Product() {
         {/* PANEL DE COMPRA */}
         <div>
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <Link to={`/tienda/${v.slug}`} className="inline-flex items-center gap-1.5 text-label-md font-bold text-tertiary-accent">
-              {v.companyName}
+            {/* El nombre se corta a un largo fijo (y además por ancho) para que uno muy largo no desborde la pantalla; el
+                completo queda en el título y para los lectores de pantalla. */}
+            <Link
+              to={`/tienda/${v.slug}`}
+              title={`Visita la tienda ${v.companyName}`}
+              aria-label={`Visita la tienda ${v.companyName}${v.isVerified ? ", tienda verificada" : ""}`}
+              className="group inline-flex min-h-11 min-w-0 max-w-full items-center gap-1.5 text-label-md font-bold text-tertiary-accent"
+            >
+              <span className="min-w-0 truncate underline-offset-4 group-hover:underline">Visita la tienda {shortName(v.companyName)}</span>
               {v.isVerified && <VerifiedBadge size="sm" />}
             </Link>
             {/* Pedido explícito: solo visible para clientes logueados —
@@ -602,6 +647,27 @@ export default function Product() {
             </div>
           )}
 
+          {salePoints.length > 0 && (
+            <div className="mb-5">
+              {product.availableInZone === false && (
+                <p role="status" className="mb-2 rounded-lg bg-[#fff1d6] px-3 py-2 text-[13px] text-[#4a3000]">
+                  No llega a tu zona. Se vende en {salePoints.map((o) => o.name).join(", ")}.
+                </p>
+              )}
+              {salePoints.length > 1 ? (
+                <>
+                  <span className="mb-1.5 block text-label-md font-semibold text-on-surface">¿Dónde lo quieres?</span>
+                  <SalePointOptions options={salePoints} size={hasSizes ? selectedSize : null} value={selectedPoint?.pointId} onChange={setPointChoice} name="punto-de-venta" />
+                </>
+              ) : (
+                <p className="text-[13.5px] text-on-surface-variant">
+                  Se vende en <strong className="text-on-surface">{salePoints[0].name}</strong>
+                  {pointPlace(salePoints[0]) && pointPlace(salePoints[0]) !== salePoints[0].name ? ` (${pointPlace(salePoints[0])})` : ""}. {pointWays(salePoints[0])}.
+                </p>
+              )}
+            </div>
+          )}
+
           {hasSizes && (
             <div className="mb-5">
               <span className="mb-1.5 block text-label-md font-semibold text-on-surface">Talla</span>
@@ -668,7 +734,11 @@ export default function Product() {
               (RequestProductButton), que no usa ninguna cantidad — el
               stepper no tiene sentido ahí, así que se oculta del todo en vez
               de mostrar un número que no representa nada real. */}
-          {!product.unlimitedStock && product.stock === 0 ? (
+          {elsewhere ? (
+            <p role="status" className="mb-2 rounded-lg bg-surface-container px-3.5 py-3 text-[13.5px] text-on-surface">
+              Agotado en {selectedPoint.name}. Elige arriba otro punto donde sí hay.
+            </p>
+          ) : soldOutHere ? (
             <RequestProductButton productId={product.id} alreadyRequested={product.alreadyRequested} />
           ) : (
             <div

@@ -4,6 +4,7 @@ import { ratingSummary } from "./ratings.js";
 import { prisma } from "./prisma.js";
 import { rawSalesSeries, fillSeriesGaps, resolveSeriesRange } from "./salesSeries.js";
 import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
+import { lowButSellingWhere, outEverywhereWhere, placesOf, PLACES_SELECT } from "./stockAlerts.js";
 import { computeVendorHealthScore, topSellingProducts, engagementSignals, bestSellingWeekday } from "../controllers/vendors.controller.js";
 import { getDashboard as getAdminDashboard } from "../controllers/admin.controller.js";
 import { getAllEffectiveModels } from "./aiModels.js";
@@ -169,14 +170,21 @@ const VENDOR_TOOLS = {
     args: "{}",
     schema: z.object({}).strict(),
     async run(_args, { vendorId }) {
-      const base = { vendorId, isActive: true, unlimitedStock: false };
-      const [low, out] = await Promise.all([
-        prisma.product.findMany({ where: { ...base, stock: { gt: 0, lte: LOW_STOCK_THRESHOLD } }, orderBy: { stock: "asc" }, select: { id: true, name: true, stock: true }, take: 15 }),
-        prisma.product.findMany({ where: { ...base, stock: { lte: 0 } }, orderBy: { createdAt: "desc" }, select: { id: true, name: true }, take: 15 }),
+      const base = { vendorId, isActive: true };
+      const [low, out, main] = await Promise.all([
+        prisma.product.findMany({ where: { ...base, ...lowButSellingWhere() }, orderBy: { stock: "asc" }, select: { id: true, name: true, ...PLACES_SELECT }, take: 15 }),
+        prisma.product.findMany({ where: { ...base, ...outEverywhereWhere() }, orderBy: { createdAt: "desc" }, select: { id: true, name: true }, take: 15 }),
+        prisma.salePoint.findFirst({ where: { vendorId, isMain: true }, select: { name: true } }),
       ]);
       return {
         umbralPocoStock: LOW_STOCK_THRESHOLD,
-        pocoStock: low.map((p) => ({ id: p.id, nombre: clip(p.name, 80), stock: p.stock })),
+        // Tienda con puntos de venta: dónde queda poco.
+        pocoStock: low.map((p) => {
+          const places = placesOf(p, main?.name ?? null).filter((x) => !x.unlimited && x.stock <= LOW_STOCK_THRESHOLD);
+          return main
+            ? { id: p.id, nombre: clip(p.name, 80), puntos: places.map((x) => ({ punto: x.name, stock: x.stock })) }
+            : { id: p.id, nombre: clip(p.name, 80), stock: p.stock };
+        }),
         agotados: out.map((p) => ({ id: p.id, nombre: clip(p.name, 80) })),
       };
     },
@@ -641,7 +649,7 @@ const ADMIN_TOOLS = {
       const [total, active, outOfStock, noPhotos, featured, topViewed] = await Promise.all([
         prisma.product.count({ where: live }),
         prisma.product.count({ where: { ...live, isActive: true } }),
-        prisma.product.count({ where: { ...live, isActive: true, unlimitedStock: false, stock: { lte: 0 } } }),
+        prisma.product.count({ where: { ...live, isActive: true, ...outEverywhereWhere() } }),
         prisma.product.count({ where: { ...live, isActive: true, images: { isEmpty: true } } }),
         prisma.product.count({ where: { ...live, isFeatured: true } }),
         prisma.product.findMany({ where: { ...live, isActive: true }, orderBy: { viewCount: "desc" }, take: 5, select: { id: true, name: true, viewCount: true, clickCount: true, salesCount: true, vendor: { select: { companyName: true } } } }),

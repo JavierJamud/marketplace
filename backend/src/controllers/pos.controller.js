@@ -12,6 +12,8 @@ import { deleteUploadedImages } from "../lib/uploadFiles.js";
 import { assertBarcodeFree } from "./products.controller.js";
 import { recordOrderEvent } from "../lib/orderEvents.js";
 import { lockTable, lockTableOrder } from "./tables.controller.js";
+import { productAtRegister, registerPoint } from "../lib/posPoint.js";
+import { takePointStock } from "../lib/pointStock.js";
 
 // Caja con código de barras (ver PosSale en schema.prisma). Todo lo que cobra o descuenta stock se decide aquí: el panel
 // solo manda qué se escaneó y cuánto efectivo entregó el cliente.
@@ -69,14 +71,16 @@ async function lockSale(tx, vendorId, id, statuses) {
   return sale;
 }
 
-async function addProductToSale({ vendor, saleId, product, quantity, userId }) {
+// Una venta ya abierta conserva su punto; `punto` solo cuenta al abrir una nueva.
+async function addProductToSale({ vendor, saleId, product, quantity, userId, punto }) {
   assertSellable(product);
   const code = saleId ? null : await newCode(vendor.id);
+  const pointId = saleId ? null : (await registerPoint(vendor.id, punto)).pointId;
   return prisma.$transaction(async (tx) => {
     const sale = saleId
       ? await lockSale(tx, vendor.id, saleId, ["OPEN"])
-      : await tx.posSale.create({ data: { vendorId: vendor.id, code, currency: product.currency ?? vendor.currency ?? "CUP", createdById: userId } });
-    return addToLockedSale(tx, sale, product, quantity);
+      : await tx.posSale.create({ data: { vendorId: vendor.id, code, currency: product.currency ?? vendor.currency ?? "CUP", createdById: userId, pointId } });
+    return addToLockedSale(tx, sale, await productAtRegister(tx, product, sale.pointId), quantity);
   });
 }
 
@@ -97,7 +101,8 @@ async function addToLockedSale(tx, sale, product, quantity) {
     if (items.length >= MAX_LINES) throw new AppError("La venta ya tiene demasiados productos distintos.", 400);
     items.push({ productId: product.id, name: product.name, price: Number(product.price), currency: product.currency, quantity, barcode: product.barcode ?? null, addedAt: Date.now() });
   }
-  return tx.posSale.update({ where: { id: sale.id }, data: { items, total: totalOf(items), currency: items.length ? sale.currency : product.currency } });
+  // La moneda de la venta es la del primer producto (una venta abierta vacía nace con la de la tienda).
+  return tx.posSale.update({ where: { id: sale.id }, data: { items, total: totalOf(items), currency: sale.items.length ? sale.currency : product.currency } });
 }
 
 // --- Panel -----------------------------------------------------------------
@@ -113,15 +118,16 @@ function startOfToday(tz = "America/Havana") {
 // Movimientos que se listan en "Movimientos de hoy". Solo limita la lista: el efectivo en caja se suma en la base con todos.
 const CASH_ENTRIES_SHOWN = 200;
 
-async function cashSummary(vendor) {
+// El dinero es el de la caja de un punto (pointId vacío = principal).
+async function cashSummary(vendor, pointId = null) {
   const since = startOfToday(vendor.timezone);
-  const where = { vendorId: vendor.id, createdAt: { gte: since } };
+  const where = { vendorId: vendor.id, pointId, createdAt: { gte: since } };
   // El total sale de un groupBy sobre todos los movimientos del día: antes se sumaban los 200 más recientes de la lista y un
   // día con mucho movimiento daba "Efectivo en caja hoy" de menos, sin ningún aviso.
   const [entries, totals, paid] = await Promise.all([
     prisma.cashEntry.findMany({ where, orderBy: { createdAt: "desc" }, take: CASH_ENTRIES_SHOWN }),
     prisma.cashEntry.groupBy({ by: ["currency"], where, _sum: { amount: true }, _count: { _all: true } }),
-    prisma.posSale.groupBy({ by: ["paymentMethod", "currency"], where: { vendorId: vendor.id, status: "PAID", paidAt: { gte: since } }, _sum: { total: true }, _count: { _all: true } }),
+    prisma.posSale.groupBy({ by: ["paymentMethod", "currency"], where: { vendorId: vendor.id, pointId, status: "PAID", paidAt: { gte: since } }, _sum: { total: true }, _count: { _all: true } }),
   ]);
   const byCurrency = {};
   for (const t of totals) byCurrency[t.currency] = money(t._sum.amount ?? 0);
@@ -169,14 +175,16 @@ export async function getState(req, res) {
   await autoPickupExpired(vendor.id, posSettings.readyAutoClearMinutes);
   // take:80 de "Ventas de hoy" solo acorta la lista: los totales por método salen de un groupBy aparte (cashSummary). Se cuenta
   // el total para que la pantalla pueda avisar cuántas no se listan.
-  const todayWhere = { vendorId: vendor.id, status: { in: ["PAID", "SENT_TO_TABLE"] }, OR: [{ paidAt: { gte: since } }, { updatedAt: { gte: since } }] };
+  // Tienda con puntos de venta: se ve la caja del punto elegido en este aparato.
+  const { points, current, pointId } = await registerPoint(vendor.id, String(req.query.punto ?? ""), { strict: false });
+  const todayWhere = { vendorId: vendor.id, pointId, status: { in: ["PAID", "SENT_TO_TABLE"] }, OR: [{ paidAt: { gte: since } }, { updatedAt: { gte: since } }] };
   const [settings, open, pendingTable, todayRaw, todayCount, cash] = await Promise.all([
     settingsFor(vendor.id),
-    prisma.posSale.findMany({ where: { vendorId: vendor.id, status: "OPEN" }, orderBy: { updatedAt: "desc" }, take: 20 }),
-    prisma.posSale.findMany({ where: { vendorId: vendor.id, status: "PENDING_TABLE" }, orderBy: { updatedAt: "desc" }, take: 20 }),
+    prisma.posSale.findMany({ where: { vendorId: vendor.id, pointId, status: "OPEN" }, orderBy: { updatedAt: "desc" }, take: 20 }),
+    prisma.posSale.findMany({ where: { vendorId: vendor.id, pointId, status: "PENDING_TABLE" }, orderBy: { updatedAt: "desc" }, take: 20 }),
     prisma.posSale.findMany({ where: todayWhere, orderBy: { paidAt: "desc" }, take: 80 }),
     prisma.posSale.count({ where: todayWhere }),
-    cashSummary(vendor),
+    cashSummary(vendor, pointId),
   ]);
   const images = await imagesFor([...open, ...pendingTable, ...todayRaw]);
   const staffIds = [...new Set(todayRaw.map((s) => s.createdById))];
@@ -185,6 +193,11 @@ export async function getState(req, res) {
   res.json({
     currency: vendor.currency ?? "CUP",
     isRestaurant: !!vendor.isRestaurant,
+    points,
+    // Personal asignado a un punto: no puede cambiarlo.
+    pointLocked: !!req.staffPoint,
+    pointId: current?.id ?? null,
+    pointIsMain: pointId === null,
     settings: { displayToken: settings.displayToken, boardToken: settings.boardToken, idleImageUrl: settings.idleImageUrl, readyAutoClearMinutes: settings.readyAutoClearMinutes, idleMode: settings.idleMode },
     open: open.map((s) => withImages(s, images)),
     pendingTable: pendingTable.map((s) => withImages(s, images)),
@@ -194,31 +207,33 @@ export async function getState(req, res) {
   });
 }
 
-const scanSchema = z.object({ barcode: z.string().trim().min(1).max(60), saleId: z.string().max(40).optional() });
+const punto = z.string().max(40).optional();
+const scanSchema = z.object({ barcode: z.string().trim().min(1).max(60), saleId: z.string().max(40).optional(), punto });
 
 // Escaneo: busca el producto por su código; sin venta abierta, la crea. Escanear dos veces suma una unidad más.
 export async function scan(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const { barcode, saleId } = scanSchema.parse(req.body);
+  const { barcode, saleId, punto: at } = scanSchema.parse(req.body);
   const product = await prisma.product.findFirst({ where: { vendorId: vendor.id, barcode } });
   if (!product) return res.status(404).json({ error: `Ningún producto tiene el código ${barcode}.`, unknownBarcode: barcode });
-  const sale = await addProductToSale({ vendor, saleId, product, quantity: 1, userId: req.user.id });
+  const sale = await addProductToSale({ vendor, saleId, product, quantity: 1, userId: req.user.id, punto: at });
   res.json({ sale, added: { productId: product.id, name: product.name } });
 }
 
 export async function createSale(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const { customerName } = z.object({ customerName: z.string().trim().max(40).optional() }).parse(req.body ?? {});
-  const sale = await prisma.posSale.create({ data: { vendorId: vendor.id, code: await newCode(vendor.id), currency: vendor.currency ?? "CUP", customerName: customerName || null, createdById: req.user.id } });
+  const { customerName, punto: at } = z.object({ customerName: z.string().trim().max(40).optional(), punto }).parse(req.body ?? {});
+  const { pointId } = await registerPoint(vendor.id, at);
+  const sale = await prisma.posSale.create({ data: { vendorId: vendor.id, code: await newCode(vendor.id), currency: vendor.currency ?? "CUP", customerName: customerName || null, createdById: req.user.id, pointId } });
   res.status(201).json({ sale });
 }
 
 export async function addItem(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const { productId, quantity } = z.object({ productId: z.string().min(1).max(40), quantity: z.number().int().min(1).max(999).default(1) }).parse(req.body);
+  const { productId, quantity, punto: at } = z.object({ productId: z.string().min(1).max(40), quantity: z.number().int().min(1).max(999).default(1), punto }).parse(req.body);
   const product = await prisma.product.findFirst({ where: { id: productId, vendorId: vendor.id } });
   if (!product) throw new AppError("Producto no encontrado.", 404);
-  const sale = await addProductToSale({ vendor, saleId: req.params.id === "new" ? null : req.params.id, product, quantity, userId: req.user.id });
+  const sale = await addProductToSale({ vendor, saleId: req.params.id === "new" ? null : req.params.id, product, quantity, userId: req.user.id, punto: at });
   res.json({ sale });
 }
 
@@ -231,7 +246,8 @@ export async function setItemQuantity(req, res) {
     const line = items.find((i) => i.productId === req.params.productId);
     if (!line) throw new AppError("Ese producto no está en la venta.", 404);
     if (quantity > line.quantity) {
-      const product = await tx.product.findUnique({ where: { id: line.productId }, select: { stock: true, unlimitedStock: true, name: true } });
+      const found = await tx.product.findUnique({ where: { id: line.productId }, select: { id: true, stock: true, unlimitedStock: true, name: true, soldAtMain: true } });
+      const product = found && (await productAtRegister(tx, found, sale.pointId));
       if (product && !product.unlimitedStock && quantity > product.stock) throw new AppError(`Solo quedan ${product.stock} de "${product.name}".`, 409);
     }
     if (quantity === 0) items = items.filter((i) => i.productId !== line.productId);
@@ -281,10 +297,15 @@ export async function pay(req, res) {
     }
     change = method === "CASH" ? money(cashReceived - total) : null;
     await tx.posSale.update({ where: { id: sale.id }, data: { status: "PAID" } });
+    // El punto de la venta; en una tienda con puntos, una venta sin punto es del principal y el pedido lo dice.
+    const point = await tx.salePoint.findFirst({ where: sale.pointId ? { id: sale.pointId } : { vendorId: vendor.id, isMain: true }, select: { id: true, name: true } });
     for (const item of sale.items) {
       const product = await tx.product.findUnique({ where: { id: item.productId }, select: { unlimitedStock: true, name: true, stock: true } });
       if (!product) continue; // borrado después de escanearlo: se cobra igual, sin stock que descontar
-      if (!product.unlimitedStock) {
+      if (sale.pointId) {
+        const taken = await takePointStock(tx, { pointId: sale.pointId, productId: item.productId, size: null, quantity: item.quantity });
+        if (!taken.ok) throw new AppError(`Ya no alcanza el stock de "${product.name}" en ${point?.name ?? "este punto"} (quedan ${taken.available}). Ajusta la cantidad.`, 409);
+      } else if (!product.unlimitedStock) {
         const r = await tx.product.updateMany({ where: { id: item.productId, stock: { gte: item.quantity } }, data: { stock: { decrement: item.quantity } } });
         if (r.count === 0) throw new AppError(`Ya no alcanza el stock de "${product.name}" (quedan ${product.stock}). Ajusta la cantidad.`, 409);
       }
@@ -299,12 +320,14 @@ export async function pay(req, res) {
         notificationChannel: "PANEL",
         status: "PREPARING",
         total,
+        pointId: point?.id ?? null,
+        pointName: point?.name ?? null,
         items: { create: sale.items.map((i) => ({ productId: i.productId, name: i.name, price: i.price, currency: i.currency, quantity: i.quantity })) },
       },
     });
     if (method === "CASH") {
-      await tx.cashEntry.create({ data: { vendorId: vendor.id, type: "SALE", amount: cashReceived, currency: sale.currency, posSaleId: sale.id, createdById: req.user.id, note: `Venta ${sale.code}` } });
-      if (change > 0) await tx.cashEntry.create({ data: { vendorId: vendor.id, type: "CHANGE", amount: -change, currency: sale.currency, posSaleId: sale.id, createdById: req.user.id, note: `Vuelto venta ${sale.code}` } });
+      await tx.cashEntry.create({ data: { vendorId: vendor.id, pointId: sale.pointId, type: "SALE", amount: cashReceived, currency: sale.currency, posSaleId: sale.id, createdById: req.user.id, note: `Venta ${sale.code}` } });
+      if (change > 0) await tx.cashEntry.create({ data: { vendorId: vendor.id, pointId: sale.pointId, type: "CHANGE", amount: -change, currency: sale.currency, posSaleId: sale.id, createdById: req.user.id, note: `Vuelto venta ${sale.code}` } });
     }
     return tx.posSale.update({
       where: { id: sale.id },
@@ -325,6 +348,8 @@ export async function sendToTable(req, res) {
   await assertPlanAllows(vendor, "allowQrTables", "Tu plan actual no incluye mesas con QR.");
   const sale = await ownSale(vendor.id, req.params.id, ["OPEN"]);
   if (!sale.items.length) throw new AppError("La venta no tiene productos.", 400);
+  // Las cuentas de mesa descuentan del punto principal: mandar allí una venta de otro punto mezclaría existencias.
+  if (sale.pointId) throw new AppError("Las mesas descuentan del punto principal. Cobra esta venta en la caja.", 409);
   const updated = await prisma.posSale.update({ where: { id: sale.id }, data: { status: "PENDING_TABLE" } });
   res.json({ sale: updated });
 }
@@ -434,31 +459,46 @@ export async function updatePosSettings(req, res) {
 
 export async function addCashEntry(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const { type, amount, note, currency } = z
+  const { type, amount, note, currency, punto: at } = z
     .object({
+      punto,
       type: z.enum(["DEPOSIT", "WITHDRAWAL"]),
       amount: z.number().positive("Escribe un monto mayor que 0.").max(1e9),
       note: z.string().trim().min(3, "Escribe el motivo.").max(200),
       currency: z.string().trim().min(1).max(12).optional(),
     })
     .parse(req.body);
+  const { pointId } = await registerPoint(vendor.id, at);
   const entry = await prisma.cashEntry.create({
-    data: { vendorId: vendor.id, type, amount: type === "WITHDRAWAL" ? -amount : amount, currency: currency ?? vendor.currency ?? "CUP", note, createdById: req.user.id },
+    data: { vendorId: vendor.id, pointId, type, amount: type === "WITHDRAWAL" ? -amount : amount, currency: currency ?? vendor.currency ?? "CUP", note, createdById: req.user.id },
   });
-  res.status(201).json({ entry, cash: await cashSummary(vendor) });
+  res.status(201).json({ entry, cash: await cashSummary(vendor, pointId) });
 }
 
 export async function searchProducts(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   const q = String(req.query.q ?? "").trim().slice(0, 60);
   if (q.length < 2) return res.json({ products: [] });
+  const { pointId } = await registerPoint(vendor.id, String(req.query.punto ?? ""), { strict: false });
   const products = await prisma.product.findMany({
     where: { vendorId: vendor.id, OR: [{ name: { contains: q, mode: "insensitive" } }, { barcode: q }] },
-    select: { id: true, name: true, price: true, currency: true, stock: true, unlimitedStock: true, barcode: true, isActive: true, images: true, sizes: true },
+    select: {
+      id: true, name: true, price: true, currency: true, stock: true, unlimitedStock: true, soldAtMain: true, barcode: true, isActive: true, images: true, sizes: true,
+      ...(pointId ? { pointOffers: { where: { pointId } } } : {}),
+    },
     orderBy: [{ isActive: "desc" }, { salesCount: "desc" }],
     take: 12,
   });
-  res.json({ products: products.map((p) => ({ ...p, price: Number(p.price), hasSizes: p.sizes.length > 0, sizes: undefined, image: p.images[0] ?? null, images: undefined })) });
+  res.json({
+    products: products.map(({ pointOffers, soldAtMain, ...p }) => {
+      // Precio y existencias del punto de esta caja; notHere = no se vende ahí.
+      const offer = pointOffers?.[0];
+      const atPoint = offer && { stock: offer.stock, unlimitedStock: offer.unlimitedStock, price: offer.price ?? p.price, currency: offer.currency ?? p.currency };
+      const notHere = pointId ? !offer : soldAtMain === false;
+      const shown = { ...p, ...(atPoint || {}) };
+      return { ...shown, notHere, price: Number(shown.price), hasSizes: p.sizes.length > 0, sizes: undefined, image: p.images[0] ?? null, images: undefined };
+    }),
+  });
 }
 
 // Escaneó un código que ningún producto tiene: se lo asigna a un producto desde la misma caja.
@@ -513,16 +553,28 @@ const showcaseCache = new Map();
 const shortText = (t, max) => (!t ? null : t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, "")}…` : t);
 
 // `vendor` (planType y verificationStatus) decide qué ofertas puede mostrar la pantalla, con las mismas reglas que la tienda.
-async function showcaseFor(vendorId, vendor) {
-  const hit = showcaseCache.get(vendorId);
+async function showcaseFor(vendorId, vendor, pointId = null) {
+  const cacheKey = `${vendorId}:${pointId ?? ""}`;
+  const hit = showcaseCache.get(cacheKey);
   if (hit && Date.now() - hit.at < SHOWCASE_MS) return hit.data;
   const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
   const [products, recent, offers] = await Promise.all([
-    prisma.product.findMany({
-      where: { vendorId, isActive: true, hiddenFromStore: false, overQuota: false, images: { isEmpty: false }, OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] },
-      select: { id: true, name: true, price: true, oldPrice: true, currency: true, images: true, description: true, salesCount: true, clickCount: true, viewCount: true, activatedAt: true },
-      take: 300,
-    }),
+    prisma.product
+      .findMany({
+        where: {
+          vendorId, isActive: true, hiddenFromStore: false, overQuota: false, images: { isEmpty: false },
+          ...(pointId
+            ? { pointOffers: { some: { pointId, OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] } } }
+            : { soldAtMain: true, OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] }),
+        },
+        select: {
+          id: true, name: true, price: true, oldPrice: true, currency: true, images: true, description: true, salesCount: true, clickCount: true, viewCount: true, activatedAt: true,
+          ...(pointId ? { pointOffers: { where: { pointId }, select: { price: true, oldPrice: true, currency: true } } } : {}),
+        },
+        take: 300,
+      })
+      // Precio propio del punto, si lo tiene.
+      .then((rows) => rows.map(({ pointOffers, ...p }) => (pointOffers?.[0]?.price != null ? { ...p, price: pointOffers[0].price, oldPrice: pointOffers[0].oldPrice, currency: pointOffers[0].currency ?? p.currency } : p))),
     prisma.orderItem.groupBy({
       by: ["productId"],
       where: { productId: { not: null }, order: { vendorId, status: { not: "CANCELLED" }, createdAt: { gte: since } } },
@@ -578,7 +630,7 @@ async function showcaseFor(vendorId, vendor) {
         expiresAt: o.expiresAt,
       })),
   };
-  showcaseCache.set(vendorId, { at: Date.now(), data });
+  showcaseCache.set(cacheKey, { at: Date.now(), data });
   return data;
 }
 
@@ -596,9 +648,11 @@ export async function getDisplay(req, res) {
   const settings = await prisma.posSettings.findUnique({ where: { displayToken: req.params.token }, include: { vendor: true } });
   if (!settings || settings.vendor.isBlocked || settings.vendor.deletedAt || !(await planAllows(settings.vendor.planType, "allowPos"))) throw new AppError("Este enlace ya no es válido. Pide el nuevo en el panel de la tienda.", 404);
   const now = Date.now();
+  // Cada punto de venta tiene su pantalla (?punto=); sin el dato, la del principal.
+  const pointId = req.query.punto ? String(req.query.punto) : null;
   const [current, justPaid] = await Promise.all([
-    prisma.posSale.findFirst({ where: { vendorId: settings.vendorId, status: "OPEN", updatedAt: { gte: new Date(now - DISPLAY_ACTIVE_MS) } }, orderBy: { updatedAt: "desc" } }),
-    prisma.posSale.findFirst({ where: { vendorId: settings.vendorId, status: { in: ["PAID", "PENDING_TABLE"] }, updatedAt: { gte: new Date(now - DISPLAY_THANKS_MS) } }, orderBy: { updatedAt: "desc" } }),
+    prisma.posSale.findFirst({ where: { vendorId: settings.vendorId, pointId, status: "OPEN", updatedAt: { gte: new Date(now - DISPLAY_ACTIVE_MS) } }, orderBy: { updatedAt: "desc" } }),
+    prisma.posSale.findFirst({ where: { vendorId: settings.vendorId, pointId, status: { in: ["PAID", "PENDING_TABLE"] }, updatedAt: { gte: new Date(now - DISPLAY_THANKS_MS) } }, orderBy: { updatedAt: "desc" } }),
   ]);
   const recent = justPaid && (!current || justPaid.updatedAt > current.updatedAt) ? justPaid : null;
   const sale = recent ?? current;
@@ -610,7 +664,7 @@ export async function getDisplay(req, res) {
     idleImageUrl: settings.idleImageUrl,
     state,
     idleMode: settings.idleMode,
-    showcase: state === "idle" && settings.idleMode !== "IMAGE" ? await showcaseFor(settings.vendorId, settings.vendor) : null,
+    showcase: state === "idle" && settings.idleMode !== "IMAGE" ? await showcaseFor(settings.vendorId, settings.vendor, pointId) : null,
     sale: sale
       ? {
           code: sale.code,
@@ -633,7 +687,7 @@ export async function getBoard(req, res) {
   if (!settings || settings.vendor.isBlocked || settings.vendor.deletedAt || !(await planAllows(settings.vendor.planType, "allowPos"))) throw new AppError("Este enlace ya no es válido. Pide el nuevo en el panel de la tienda.", 404);
   await autoPickupExpired(settings.vendorId, settings.readyAutoClearMinutes);
   const sales = await prisma.posSale.findMany({
-    where: { vendorId: settings.vendorId, status: "PAID", fulfillment: { in: ["PREPARING", "READY"] }, paidAt: { gte: startOfToday(settings.vendor.timezone) } },
+    where: { vendorId: settings.vendorId, pointId: req.query.punto ? String(req.query.punto) : null, status: "PAID", fulfillment: { in: ["PREPARING", "READY"] }, paidAt: { gte: startOfToday(settings.vendor.timezone) } },
     orderBy: { paidAt: "asc" },
     select: { code: true, customerName: true, fulfillment: true, readyAt: true, paidAt: true, items: true },
     take: 60,

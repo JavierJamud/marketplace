@@ -1,5 +1,6 @@
+import { orderWhereAtPoint } from "../lib/staffPoint.js";
 import { prisma } from "../lib/prisma.js";
-import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
+import { lowButSellingWhere, outEverywhereWhere, placesOf, PLACES_SELECT, someStockWhere, stockStateOf } from "../lib/stockAlerts.js";
 import { planFeaturesOf, getPlanConfig } from "../lib/planConfig.js";
 
 // Buscador del panel de la tienda. Encuentra lo que la persona puede ver en su panel: productos (por nombre, descripción,
@@ -36,17 +37,15 @@ export function statusFromQuery(q) {
 export function productStatus(p) {
   if (p.overQuota) return "quota";
   if (!p.isActive) return "paused";
-  if (p.unlimitedStock) return "unlimited";
-  if (p.stock <= 0) return "out";
-  if (p.stock <= LOW_STOCK_THRESHOLD) return "low";
-  return "active";
+  const state = stockStateOf(placesOf(p));
+  return state === "ok" ? "active" : state;
 }
 
 const STATUS_WHERE = {
-  out: { isActive: true, unlimitedStock: false, stock: { lte: 0 } },
-  low: { isActive: true, unlimitedStock: false, stock: { gt: 0, lte: LOW_STOCK_THRESHOLD } },
+  out: { isActive: true, ...outEverywhereWhere() },
+  low: { isActive: true, ...lowButSellingWhere() },
   paused: { isActive: false },
-  active: { isActive: true, overQuota: false, OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] },
+  active: { isActive: true, overQuota: false, ...someStockWhere() },
   unlimited: { isActive: true, unlimitedStock: true },
   quota: { overQuota: true },
 };
@@ -155,19 +154,21 @@ function matchedBy(p, q) {
   return "Parecido";
 }
 
-const productSelect = { id: true, name: true, price: true, currency: true, images: true, stock: true, unlimitedStock: true, isActive: true, overQuota: true, tags: true, description: true, barcode: true };
+const productSelect = { id: true, name: true, price: true, currency: true, images: true, isActive: true, overQuota: true, tags: true, description: true, barcode: true, ...PLACES_SELECT };
 const shapeProduct = (p, q) => ({
   id: p.id,
   name: p.name,
   price: Number(p.price),
   currency: p.currency,
   image: p.images?.[0] ?? null,
-  stock: p.unlimitedStock ? null : p.stock,
+  // Con puntos de venta, la suma de todos.
+  stock: placesOf(p).some((x) => x.unlimited) ? null : placesOf(p).reduce((n, x) => n + x.stock, 0),
   status: productStatus(p),
   matchedBy: q ? matchedBy(p, q) : null,
 });
 
-export async function searchVendorPanel(vendor, rawQ, sections) {
+// `point`: personal asignado a un punto de venta; de pedidos y ventas de caja solo encuentra los suyos.
+export async function searchVendorPanel(vendor, rawQ, sections, point = null) {
   const q = String(rawQ ?? "").trim().slice(0, 80);
   // Secciones que dependen del plan (caja, códigos, ofertas de tienda): sin el interruptor no se busca en ellas, aunque la
   // tienda guarde datos de cuando su plan las traía. Es el mismo criterio del menú del panel (planFeaturesOf),
@@ -215,14 +216,14 @@ export async function searchVendorPanel(vendor, rawQ, sections) {
 
   if (can("pedidos")) {
     tasks.orders = prisma.order.findMany({
-      where: { vendorId, OR: [{ code: like }, { customerName: like }, { customerPhone: like }, { customerEmail: like }] },
+      where: { vendorId, OR: [{ code: like }, { customerName: like }, { customerPhone: like }, { customerEmail: like }], ...(point ? { AND: [orderWhereAtPoint(point)] } : {}) },
       select: { id: true, code: true, customerName: true, total: true, status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       take: LIMIT,
     });
   }
 
-  if ((can("pedidos") || can("mesas")) && vendor.isRestaurant) {
+  if ((can("pedidos") || can("mesas")) && vendor.isRestaurant && (!point || point.isMain)) {
     tasks.tableOrders = prisma.tableOrder.findMany({
       where: { table: { vendorId }, OR: [...(isNumeric ? [{ orderNumber: Math.trunc(asNumber) }] : []), { customerName: like }] },
       include: { table: true },
@@ -233,7 +234,7 @@ export async function searchVendorPanel(vendor, rawQ, sections) {
 
   if (can("caja") && planHas("allowPos")) {
     tasks.posSales = prisma.posSale.findMany({
-      where: { vendorId, OR: [{ code: { equals: q.toUpperCase() } }, { customerName: like }] },
+      where: { vendorId, ...(point ? { pointId: point.isMain ? null : point.id } : {}), OR: [{ code: { equals: q.toUpperCase() } }, { customerName: like }] },
       select: { id: true, code: true, customerName: true, total: true, currency: true, status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       take: LIMIT,

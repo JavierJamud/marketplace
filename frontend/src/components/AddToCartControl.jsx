@@ -18,7 +18,8 @@ function toCartProduct(product, size = null) {
     image: product.images?.[0] ?? null,
     slug: product.slug ?? null,
     price: Number(product.price),
-    priceTiers: product.priceTiers ?? [],
+    // Los precios por cantidad generales: el carrito los quita si el punto tiene precio propio.
+    priceTiers: product.generalPriceTiers ?? product.priceTiers ?? [],
     currency: product.currency,
     // Bloque 56: `null` (no un número) le dice a CartContext que este
     // producto no tiene techo real de stock que respetar. Bloque 66: con
@@ -31,6 +32,10 @@ function toCartProduct(product, size = null) {
     vendorColor: product.vendor?.color,
     vendorVerified: product.vendor?.isVerified,
     vendorWhatsapp: product.vendor?.whatsapp,
+    // Tiendas con puntos de venta: dónde se vende, para elegir el punto al agregar.
+    salePoints: product.salePoints,
+    // En la sección de un punto de la tienda, se agrega de ese punto.
+    chosenPointId: product.chosenPointId,
   };
 }
 

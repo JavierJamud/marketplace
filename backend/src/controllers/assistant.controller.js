@@ -1,3 +1,4 @@
+import { presentProducts, productPlaceWhere } from "../lib/salePointPublic.js";
 import { productPaymentLabel } from "../lib/catalog.js";
 import { detectConditionsInText, conditionLabel } from "../constants/productCondition.js";
 import { routeZoneChange, routeZoneFlow } from "../lib/assistantZone.js";
@@ -317,7 +318,8 @@ function extractPriceRange(text) {
 // Bloque 82: mismo criterio que search.controller.js — un producto agotado
 // no debe recomendarse por el asistente de IA (solo se muestra en su propia
 // tienda, "Próximamente disponibles").
-const IN_STOCK_WHERE = { OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] };
+// Con puntos de venta cuenta la existencia en un punto que sirva al lugar elegido (lib/salePointPublic.js).
+const inStockAt = (zone) => ({ AND: [productPlaceWhere(zone ?? {})] });
 
 // `onlyIds`: candidatos ya elegidos por el rescate de búsqueda (parecido de escritura, ver lib/chatSearchRescue.js).
 async function searchCandidateProducts(terms, { priceMin, priceMax, broadListing, payment, verification, zone, onlyIds, conditions } = {}) {
@@ -336,18 +338,18 @@ async function searchCandidateProducts(terms, { priceMin, priceMax, broadListing
 
   if (!terms?.length) {
     if (!broadListing) return [];
-    return prisma.product.findMany({
-      where: { isActive: true, overQuota: false, vendor: vendorWhere, price: priceFilter, ...paymentWhere, ...IN_STOCK_WHERE },
+    return presentProducts(await prisma.product.findMany({
+      where: { isActive: true, overQuota: false, vendor: vendorWhere, price: priceFilter, ...paymentWhere, ...inStockAt(zone) },
       include: CANDIDATE_INCLUDE,
       take: ZONE_POOL_LIMIT,
       orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
-    });
+    }), zone ?? {});
   }
 
   const matchedIds = onlyIds ?? (await searchProductIdsByTerms(terms));
   const nameOrDescMatches = matchedIds.length
     ? await prisma.product.findMany({
-        where: { id: { in: matchedIds }, vendor: vendorWhere, price: priceFilter, ...paymentWhere, ...IN_STOCK_WHERE },
+        where: { id: { in: matchedIds }, vendor: vendorWhere, price: priceFilter, ...paymentWhere, ...inStockAt(zone) },
         include: CANDIDATE_INCLUDE,
         take: ZONE_POOL_LIMIT,
         orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
@@ -369,7 +371,7 @@ async function searchCandidateProducts(terms, { priceMin, priceMax, broadListing
     const tagIds = (await searchTagMatches(terms)).filter((id) => !haveIds.has(id));
     const extra = tagIds.length
       ? await prisma.product.findMany({
-          where: { id: { in: tagIds }, vendor: vendorWhere, price: priceFilter, ...paymentWhere, ...IN_STOCK_WHERE },
+          where: { id: { in: tagIds }, vendor: vendorWhere, price: priceFilter, ...paymentWhere, ...inStockAt(zone) },
           include: CANDIDATE_INCLUDE,
           take: ZONE_POOL_LIMIT - ranked.length,
         })
@@ -377,7 +379,8 @@ async function searchCandidateProducts(terms, { priceMin, priceMax, broadListing
     ranked = [...ranked, ...extra];
   }
 
-  return ranked;
+  // Precio y existencias del punto que le toca a este cliente.
+  return presentProducts(ranked, zone ?? {});
 }
 
 // --- Búsqueda de tiendas (Bloque 34 — fix reportado en vivo) ----------------
@@ -842,6 +845,7 @@ function toCardProduct(p) {
     stock: p.stock,
     unlimitedStock: p.unlimitedStock ?? false,
     condition: p.condition ?? "NEW",
+    ...(p.salePoints ? { salePoints: p.salePoints, pointId: p.pointId, vendorId: p.vendorId } : {}),
     vendor: withComputedVendorFields({ companyName: p.vendor.companyName, slug: p.vendor.slug, color: p.vendor.color, verificationStatus: p.vendor.verificationStatus }),
   };
 }
@@ -1279,12 +1283,12 @@ export async function postMarketplaceChatMessage(req, res) {
     // Bloque 270: "los productos de TecnoHabana": si la búsqueda encontró UNA tienda y piden
     // sus productos (y no hubo productos por nombre), el catálogo de esa tienda es el pool.
     if (!pool.length && vendorMatches.length === 1 && /producto|art[ií]culo|cat[aá]logo|vende|ofrece/i.test(message)) {
-      pool = await prisma.product.findMany({
-        where: { vendorId: vendorMatches[0].id, isActive: true, overQuota: false, ...IN_STOCK_WHERE },
+      pool = await presentProducts(await prisma.product.findMany({
+        where: { vendorId: vendorMatches[0].id, isActive: true, overQuota: false, ...inStockAt(chatZone) },
         include: CANDIDATE_INCLUDE,
         take: ZONE_POOL_LIMIT,
         orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
-      });
+      }), chatZone ?? {});
       candidates = prioritizeByZone(pool, requestedProvince, requestedMunicipality, adjacentIds).slice(0, CANDIDATE_LIMIT);
       zoneContext = buildZone(pool);
     }
@@ -1447,10 +1451,10 @@ export async function getMarketplaceChatHistory(req, res) {
 
   const allProductIds = [...new Set(messages.flatMap((m) => m.productIds ?? []))];
   const products = allProductIds.length
-    ? await prisma.product.findMany({
+    ? await presentProducts(await prisma.product.findMany({
         where: { id: { in: allProductIds } },
-        select: { id: true, name: true, slug: true, price: true, oldPrice: true, currency: true, description: true, images: true, stock: true, unlimitedStock: true, condition: true, vendor: { select: CANDIDATE_VENDOR_SELECT } },
-      })
+        select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, oldPrice: true, currency: true, description: true, images: true, stock: true, unlimitedStock: true, condition: true, vendor: { select: CANDIDATE_VENDOR_SELECT } },
+      }))
     : [];
   const productById = new Map(products.map((p) => [p.id, p]));
 

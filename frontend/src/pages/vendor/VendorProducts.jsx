@@ -1,3 +1,5 @@
+import { canWriteSection } from "../../lib/vendorSections.js";
+import { PointStockPanel } from "../../components/vendor/PointStockPanel.jsx";
 import { currencyCodesFor, currencyLabel, universalProductPayment } from "../../lib/catalog.js";
 import { useEffect, useRef, useState } from "react";
 import { ProductShippingSection } from "../../components/vendor/ShippingFields.jsx";
@@ -25,6 +27,8 @@ import { productMatches } from "../../lib/textMatch.js";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { ConditionPicker } from "../../components/customer/ListingFormFields.jsx";
 import { conditionLabel } from "../../lib/productCondition.js";
+import { SalePointsStock } from "../../components/vendor/SalePointsStock.jsx";
+import { SALE_POINTS_KEY, lowPlacesText, pointDraftFrom, pointOffersPayload, productPlaces, productStockSummary } from "../../lib/salePoints.js";
 
 // Bloque 52: presets rápidos de tallas de ropa — un click para agregar/quitar,
 // además del input libre (numéricas de calzado, "Talla única", etc.).
@@ -75,10 +79,11 @@ function stockStatus(p) {
   // Activo pero sin lugar en el cupo del plan (overQuota): ningún listado público lo muestra. Antes caía en "En venta" y la
   // tienda creía que sus clientes lo veían.
   if (p.overQuota) return "over-quota";
-  if (p.unlimitedStock) return "unlimited";
-  if (p.stock <= 0) return "out";
-  if (p.stock <= LOW_STOCK_THRESHOLD) return "low";
-  return "active";
+  // Con puntos de venta, "sin stock" es en todos; "stock bajo", en cualquiera de ellos.
+  const places = productPlaces(p);
+  if (places.length && places.every((x) => !x.unlimited && x.stock <= 0)) return "out";
+  if (places.some((x) => !x.unlimited && x.stock <= LOW_STOCK_THRESHOLD)) return "low";
+  return places.some((x) => x.unlimited) ? "unlimited" : "active";
 }
 
 // Productos publicados = activos y dentro del cupo, el mismo conteo con que el servidor aplica el tope del plan
@@ -97,7 +102,7 @@ function countPublished(products) {
 const TOP_SELLERS = 3;
 const TAGS = {
   top: { label: "Más vendido", meaning: `Está entre los ${TOP_SELLERS} productos con más unidades vendidas de tu tienda.`, style: { background: "rgba(8,122,56,0.14)", color: "#075F2D" } },
-  low: { label: "Stock bajo", meaning: `Quedan ${LOW_STOCK_THRESHOLD} unidades o menos: conviene reponerlo pronto.`, style: { background: "rgba(138,81,0,0.14)", color: "#7A4700" } },
+  low: { label: "Stock bajo", meaning: `Quedan ${LOW_STOCK_THRESHOLD} unidades o menos (en alguno de tus puntos de venta, si tienes varios): conviene reponerlo pronto.`, style: { background: "rgba(138,81,0,0.14)", color: "#7A4700" } },
   out: { label: "Sin stock", meaning: "Agotado: tus clientes no lo ven en el Home ni en el catálogo, solo en tu tienda como \"próximamente\".", style: { background: "rgba(186,26,26,0.12)", color: "#A11616" } },
   unlimited: { label: "Siempre disponible", meaning: "No lleva control de stock: siempre se puede pedir.", style: { background: "rgba(0,105,181,0.12)", color: "#005A9C" } },
   paused: { label: "Pausado", meaning: "Tus clientes no lo ven hasta que lo actives.", style: { background: "rgba(90,92,96,0.14)", color: "#4A4C50" } },
@@ -139,6 +144,9 @@ const EMPTY_FORM = {
   sizeStock: {},
   priceTiers: [],
   barcode: "",
+  // Puntos de venta (solo con dos o más): si se vende en el principal y los datos de cada uno de los demás.
+  soldAtMain: true,
+  pointDrafts: {},
   // Envío del producto (ver ProductShippingSection): gratis por defecto.
   shippingMode: "FREE",
   shippingLocal: "",
@@ -218,9 +226,16 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           shippingOther: product.shippingOther != null ? String(Number(product.shippingOther)) : "",
           shippingCurrency: product.shippingCurrency ?? product.currency ?? "USD",
           shippingPerUnit: product.shippingPerUnit ?? false,
+          soldAtMain: product.soldAtMain ?? true,
+          pointDrafts: Object.fromEntries((product.pointOffers ?? []).map((o) => [o.pointId, pointDraftFrom(o, product.currency)])),
         }
       : { ...EMPTY_FORM, currency: vendorCurrency ?? "CUP", shippingCurrency: vendorCurrency ?? "CUP", paymentMethods: [universalProductPayment()] }
   );
+  const { data: salePoints } = useQuery({ queryKey: SALE_POINTS_KEY, queryFn: async () => (await api.get("/vendors/me/sale-points")).data });
+  const points = salePoints?.points ?? [];
+  const hasPoints = points.length >= 2;
+  // Un producto que no se vende en el principal no usa las existencias de arriba.
+  const atMain = !hasPoints || form.soldAtMain;
   const [tagInput, setTagInput] = useState("");
   const [sizeInput, setSizeInput] = useState("");
   // Estado propio (no derivado de form.sizes.length) — si no, tildar el
@@ -383,6 +398,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               .map((t) => ({ minQty: Number(t.minQty), price: Number(t.price) }))
           : [],
         currency: form.currency,
+        ...(hasPoints
+          ? { soldAtMain: form.soldAtMain, pointOffers: pointOffersPayload(form.pointDrafts, points, { sizesEnabled, sizes: form.sizes, currency: form.currency }) }
+          : {}),
         // Con envío de tienda activo no se manda: el del producto queda suspendido tal como estaba.
         ...(myVendor?.storeShippingMode
           ? {}
@@ -766,10 +784,13 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              {!sizesEnabled && !form.unlimitedStock && (
-                <Input label="Stock" type="number" min={0} required value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+              {!atMain && (
+                <p className="col-span-2 text-label-sm text-on-surface-variant">No se vende en el punto principal: pon las existencias de cada punto en «Dónde se vende».</p>
               )}
-              {!sizesEnabled && form.unlimitedStock && (
+              {atMain && !sizesEnabled && !form.unlimitedStock && (
+                <Input label={hasPoints ? "Stock en el punto principal" : "Stock"} type="number" min={0} required value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+              )}
+              {atMain && !sizesEnabled && form.unlimitedStock && (
                 <p className="col-span-2 text-label-sm text-on-surface-variant">Disponible siempre, sin stock definido (lo cambias en «Más opciones»).</p>
               )}
             </div>
@@ -813,32 +834,39 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
                 </div>
                 {form.sizes.length > 0 && (
                   <>
-                    <p className="mb-1.5 text-label-sm text-on-surface-variant">Stock por talla:</p>
+                    <p className="mb-1.5 text-label-sm text-on-surface-variant">{!atMain ? "Tallas del producto:" : hasPoints ? "Stock por talla en el punto principal:" : "Stock por talla:"}</p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {form.sizes.map((size) => (
                         <div key={size} className="flex items-center gap-1.5 rounded border border-outline-variant px-2.5 py-1.5">
                           <span className="flex-1 truncate text-[12.5px] font-bold text-on-surface">{size}</span>
-                          <input
-                            type="number"
-                            min={0}
-                            value={form.sizeStock[size] ?? 0}
-                            onChange={(e) => setSizeStock(size, e.target.value)}
-                            className="h-7 w-14 rounded border border-outline-variant bg-surface-container-lowest px-1.5 text-center text-[12.5px] outline-none"
-                          />
+                          {atMain && (
+                            <input
+                              type="number"
+                              min={0}
+                              aria-label={`Stock de la talla ${size}`}
+                              value={form.sizeStock[size] ?? 0}
+                              onChange={(e) => setSizeStock(size, e.target.value)}
+                              className="h-7 w-14 rounded border border-outline-variant bg-surface-container-lowest px-1.5 text-center text-[12.5px] outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container"
+                            />
+                          )}
                           <button type="button" onClick={() => toggleSize(size)} className="text-outline hover:text-error">
                             <X className="h-3 w-3" />
                           </button>
                         </div>
                       ))}
                     </div>
-                    <p className="mt-2 text-label-sm text-outline">
-                      Stock total: <strong className="text-on-surface">{Object.values(form.sizeStock).reduce((sum, n) => sum + Number(n || 0), 0)}</strong> unidades
-                    </p>
+                    {atMain && (
+                      <p className="mt-2 text-label-sm text-outline">
+                        Stock total{hasPoints ? " en el principal" : ""}: <strong className="text-on-surface">{Object.values(form.sizeStock).reduce((sum, n) => sum + Number(n || 0), 0)}</strong> unidades
+                      </p>
+                    )}
                   </>
                 )}
               </div>
             )}
           </div>
+
+          {hasPoints && <SalePointsStock points={points} form={form} setForm={setForm} sizesEnabled={sizesEnabled} />}
 
           {/* Opciones que la mayoría de productos no necesita: se abren solo si el vendedor las busca. */}
           <div className="rounded-xl border border-surface-container-high">
@@ -1129,8 +1157,11 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
 }
 
 export default function VendorProducts() {
-  const { vendor } = useOutletContext();
+  const { vendor, staffSectionPermissions } = useOutletContext();
   const queryClient = useQueryClient();
+  // Salir de "Existencias por punto" con cambios sin guardar pide confirmación.
+  const [stockDirty, setStockDirty] = useState(false);
+  const [leaveStock, setLeaveStock] = useState(false);
   const [modalState, setModalState] = useState(null); // null | { mode: "new" } | { mode: "edit", product }
   // Producto cuyas ventas se están viendo (ProductSalesModal).
   const [salesTarget, setSalesTarget] = useState(null);
@@ -1214,6 +1245,18 @@ export default function VendorProducts() {
     setModalState(null);
     queryClient.invalidateQueries({ queryKey: ["my-products"] });
   }
+
+  // Nombre del punto principal, para decir dónde queda poco.
+  const { data: shopPoints } = useQuery({ queryKey: SALE_POINTS_KEY, queryFn: async () => (await api.get("/vendors/me/sale-points")).data });
+  const mainPointName = shopPoints?.points?.find((x) => x.isMain)?.name ?? null;
+  const hasPoints = (shopPoints?.points?.length ?? 0) > 1;
+  const stockView = hasPoints && searchParams.get("vista") === "existencias";
+  const showView = (view) => {
+    const next = new URLSearchParams(searchParams);
+    if (view) next.set("vista", view);
+    else next.delete("vista");
+    setSearchParams(next, { replace: true });
+  };
 
   const products = data?.products ?? [];
   // limit null = sin tope; 0 = el plan no permite publicar (antes `data?.limit &&` tomaba el 0 como "sin límite").
@@ -1314,6 +1357,30 @@ export default function VendorProducts() {
         </div>
       </div>
 
+      {hasPoints && (
+        <ChipRow className="mb-4">
+          <Chip active={!stockView} onClick={() => (stockView && stockDirty ? setLeaveStock(true) : showView(null))}>Lista</Chip>
+          <Chip active={stockView} onClick={() => showView("existencias")}>Existencias por punto</Chip>
+        </ChipRow>
+      )}
+      <ConfirmModal
+        open={leaveStock}
+        title="¿Salir sin guardar?"
+        message="Las existencias que cambiaste no se han guardado y se perderán."
+        confirmLabel="Salir sin guardar"
+        danger
+        onConfirm={() => {
+          setLeaveStock(false);
+          setStockDirty(false);
+          showView(null);
+        }}
+        onCancel={() => setLeaveStock(false)}
+      />
+      {stockView ? (
+        <PointStockPanel canWrite={canWriteSection(staffSectionPermissions ?? null, "productos")} onDirtyChange={setStockDirty} />
+      ) : (
+      <>
+
       {/* Leyenda: qué significa cada etiqueta de color (mismos nombres y colores que
           los títulos de grupo y las etiquetas de cada producto). */}
       {/* En el celular se abre al tocarla: abierta ocupaba media pantalla antes de llegar a los productos. */}
@@ -1413,7 +1480,7 @@ export default function VendorProducts() {
                   <span className="text-right text-[13.5px] font-bold text-on-surface md:text-left">{formatPrice(p.price, p.currency)}</span>
                   {/* Stock, etiquetas y solicitudes: una línea debajo del nombre en el celular, columnas propias desde md. */}
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5 md:contents">
-                  <span className="text-[13.5px] text-on-surface-variant"><span className="md:hidden">Stock: </span>{p.unlimitedStock ? "∞" : `${p.stock} u.`}</span>
+                  <span className="text-[13.5px] text-on-surface-variant"><span className="md:hidden">Stock: </span>{productStockSummary(p).unlimited ? "∞" : `${productStockSummary(p).units} u.`}{p.pointOffers?.length ? <span className="block text-[11.5px] text-outline">en {productStockSummary(p).places} {productStockSummary(p).places === 1 ? "punto" : "puntos"}</span> : null}{lowPlacesText(p, mainPointName, LOW_STOCK_THRESHOLD) && <span className="block break-words text-[11.5px] font-semibold text-secondary">{lowPlacesText(p, mainPointName, LOW_STOCK_THRESHOLD)}</span>}</span>
                   <span className="flex flex-wrap gap-1.5">
                     {tagsOf(p).map((tag) => (
                       <span key={tag} className="w-fit whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-bold" style={TAGS[tag].style}>
@@ -1502,6 +1569,8 @@ export default function VendorProducts() {
             ? "Tu plan no permite publicar productos. Para publicarlos, mejora tu plan en Suscripción."
             : `Tu plan permite hasta ${limit} ${limit === 1 ? "producto publicado" : "productos publicados"}. Para publicar más, mejora tu plan en Suscripción.`}
       </div>
+      </>
+      )}
 
       {modalState && (
         <ProductModal

@@ -2,6 +2,7 @@ import { publicCache } from "../middleware/publicCache.js";
 import { Router } from "express";
 import { streamable } from "../lib/ndjsonStream.js";
 import * as vendorsController from "../controllers/vendors.controller.js";
+import * as salePointsController from "../controllers/salePoints.controller.js";
 import * as reviewsController from "../controllers/reviews.controller.js";
 import * as chatController from "../controllers/chat.controller.js";
 import * as businessAssistantController from "../controllers/businessAssistant.controller.js";
@@ -116,6 +117,15 @@ router.get("/me/customers/:id", authenticate, requireVendorAccess("clientes"), v
 router.patch("/me/customers/:id", authenticate, requireVendorWrite("clientes"), vendorCustomersController.updateMyCustomer);
 router.post("/me/delivery-countries", authenticate, ownerWrite, vendorsController.addMyDeliveryCountry);
 router.delete("/me/delivery-countries/:countryId", authenticate, ownerWrite, vendorsController.removeMyDeliveryCountry);
+// Puntos de venta (Bloque 162). El personal los ve (el formulario de productos los usa); solo el dueño los cambia.
+router.get("/me/sale-points", authenticate, requireVendorAccess(), salePointsController.listMySalePoints);
+router.get("/me/point-stock", authenticate, requireVendorAccess("productos"), salePointsController.getMyPointStock);
+router.patch("/me/point-stock", authenticate, requireVendorWrite("productos"), salePointsController.saveMyPointStock);
+router.post("/me/point-stock/transfer", authenticate, requireVendorWrite("productos"), salePointsController.transferMyPointStock);
+router.get("/me/point-report", authenticate, requireVendorAccess("resumen"), salePointsController.getMyPointReport);
+router.post("/me/sale-points", authenticate, ownerWrite, salePointsController.createMySalePoint);
+router.patch("/me/sale-points/:id", authenticate, ownerWrite, salePointsController.updateMySalePoint);
+router.delete("/me/sale-points/:id", authenticate, ownerWrite, salePointsController.deleteMySalePoint);
 router.post("/me/locations", authenticate, ownerWrite, vendorsController.addMyLocation);
 router.post("/me/locations/sync-province", authenticate, ownerWrite, vendorsController.syncProvinceLocations);
 router.delete("/me/locations/:id", authenticate, ownerWrite, vendorsController.removeMyLocation);

@@ -209,9 +209,12 @@ export async function getVendorManage(req, res) {
   // Cada fila cuenta lo mismo que el servidor antes de dejar crear otro (ver los conteos del Promise.all de arriba).
   // "Productos dentro del cupo" y no "publicados": el conteo incluye los ocultos de la tienda (hiddenFromStore), que ocupan
   // cupo aunque el cliente no los vea.
+  // Sin filas la tienda tiene un solo punto: el suyo.
+  const salePointCount = Math.max(1, await prisma.salePoint.count({ where: { vendorId: vendor.id } }));
   const limitRows = [
     ["Productos dentro del cupo", "maxProducts", productsInQuota],
     ["Provincias donde opera", "maxProvinces", countVendorProvinces(vendor.locations)],
+    ["Puntos de venta", "maxSalePoints", salePointCount],
     ["Usuarios activos del sistema", "maxStaffUsers", activeStaff],
     ["Mesas", "maxTables", liveTables],
     ["Códigos de descuento activos", "maxDiscountCodes", countedCodes],

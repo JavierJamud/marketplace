@@ -1,3 +1,4 @@
+import { presentProducts, priceWhere, productPlaceWhere } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import { resolveVendorSlug } from "../lib/vendorSlug.js";
 import { prisma } from "../lib/prisma.js";
@@ -62,6 +63,9 @@ async function categoryIdsWithChildren(categoryId) {
   return [categoryId, ...children.map((c) => c.id)];
 }
 
+// Productos con la forma pública; a los de tiendas con puntos, con el precio del punto que corresponde.
+const productDtos = async (rows, f = {}) => (await presentProducts(rows, { provinceId: f.provinceId })).map(productDto);
+
 async function buildProductWhere(partnerId, f, opts = {}) {
   const base = visibleProductWhere(partnerId, opts);
   const and = [...base.AND];
@@ -75,8 +79,12 @@ async function buildProductWhere(partnerId, f, opts = {}) {
   }
   // Solo con existencias: el catálogo general ya los excluye, pero los productos de una tienda (GET /stores/:slug/products)
   // traen también los agotados, y ahí este filtro era el único modo de quitarlos. Antes se aceptaba y no se aplicaba.
-  if (f.inStock) and.push({ OR: [{ unlimitedStock: true }, { stock: { gt: 0 } }] });
+  if (f.inStock) and.push(productPlaceWhere({ provinceId: f.provinceId }));
+  and.push(...priceWhere({ minPrice: f.minPrice, maxPrice: f.maxPrice, currency: f.currency }));
   if (f.provinceId) {
+    // Tiendas con puntos de venta: solo lo que se vende en un punto que sirve a esa provincia.
+    const atPlace = productPlaceWhere({ provinceId: f.provinceId }, { inStock: false });
+    if (atPlace) and.push(atPlace);
     and.push({
       // Mismo criterio que el sitio: con un municipio o ciudad elegido también salen las tiendas que cubren toda la provincia o el
       // estado (antes quedaban fuera).
@@ -87,8 +95,6 @@ async function buildProductWhere(partnerId, f, opts = {}) {
     ...base,
     AND: and,
     categoryId: f.categoryId ? { in: await categoryIdsWithChildren(f.categoryId) } : undefined,
-    price: f.minPrice !== undefined || f.maxPrice !== undefined ? { gte: f.minPrice, lte: f.maxPrice } : undefined,
-    currency: f.currency,
     paymentMethods: f.payment ? { hasSome: f.payment.split(",").map((s) => s.trim()).filter(Boolean) } : undefined,
   };
   if (f.storeSlug) where.vendor = { ...base.vendor, slug: await resolveVendorSlug(f.storeSlug) };
@@ -135,7 +141,7 @@ export async function listProducts(req, res) {
     // El ranking se guarda unos segundos, pero la visibilidad se vuelve a comprobar en cada solicitud: un producto
     // pausado, agotado u oculto, o una tienda bloqueada, desaparece de inmediato igual que en el sitio.
     const live = new Set((await prisma.product.findMany({ where: { ...where, id: { in: pageRows.map((p) => p.id) } }, select: { id: true } })).map((p) => p.id));
-    return res.json({ data: pageRows.filter((p) => live.has(p.id)).map(productDto), meta: { ...meta(f, ranked.length), rankedPoolLimit: RANK_POOL } });
+    return res.json({ data: await productDtos(pageRows.filter((p) => live.has(p.id)), f), meta: { ...meta(f, ranked.length), rankedPoolLimit: RANK_POOL } });
   }
   const orderBy =
     f.sort === "price-asc" ? [{ price: "asc" }]
@@ -146,7 +152,7 @@ export async function listProducts(req, res) {
     prisma.product.count({ where }),
     prisma.product.findMany({ where, include: productInclude, orderBy, skip: (f.page - 1) * f.pageSize, take: f.pageSize }),
   ]);
-  res.json({ data: rows.map(productDto), meta: meta(f, total) });
+  res.json({ data: await productDtos(rows, f), meta: meta(f, total) });
 }
 
 const featuredQuerySchema = z.object({
@@ -159,7 +165,7 @@ export async function listFeatured(req, res) {
   const f = featuredQuerySchema.parse(req.query);
   const where = await buildProductWhere(req.partner.id, f);
   const ranked = await rankedPool(where);
-  res.json({ data: ranked.slice(0, f.limit).map(productDto) });
+  res.json({ data: await productDtos(ranked.slice(0, f.limit)) });
 }
 
 export async function getProduct(req, res) {
@@ -168,7 +174,7 @@ export async function getProduct(req, res) {
     include: productInclude,
   });
   if (!product) throw new AppError("Producto no encontrado.", 404);
-  res.json({ data: productDto(product) });
+  res.json({ data: (await productDtos([product]))[0] });
 }
 
 export async function listProductReviews(req, res) {
@@ -370,19 +376,21 @@ const cartSchema = z.object({
     .array(z.object({ productId: idLike, quantity: z.coerce.number().int().min(1).max(10000), size: z.string().max(20).optional() }))
     .min(1)
     .max(100),
+  // Tienda con puntos de venta: validar contra las existencias y precios de uno.
+  pointId: idLike.optional(),
 });
 
 // No guarda nada ni crea pedidos: devuelve el precio vigente (con precios por cantidad), la
 // disponibilidad y los totales por tienda y moneda. Sirve para que el carrito del socio nunca
 // muestre un precio o stock desactualizado.
 export async function validateCart(req, res) {
-  const { items } = cartSchema.parse(req.body);
+  const { items, pointId } = cartSchema.parse(req.body);
   const ids = [...new Set(items.map((i) => i.productId))];
   const products = await prisma.product.findMany({
     where: { ...visibleProductWhere(req.partner.id), id: { in: ids } },
     include: productInclude,
   });
-  const byId = new Map(products.map((p) => [p.id, p]));
+  const byId = new Map((await presentProducts(products, {}, { pointId })).map((p) => [p.id, p]));
 
   const stores = new Map();
   const issues = [];
@@ -398,6 +406,11 @@ export async function validateCart(req, res) {
     const size = hasSizes ? item.size : undefined;
     let problem = null;
     let availableQuantity = null;
+    if (pointId && p.salePoints && p.pointId !== pointId) {
+      valid = false;
+      issues.push({ productId: p.id, problem: "not_at_point", message: "Ese producto no se vende en el punto de venta indicado." });
+      continue;
+    }
     if (hasSizes && (!size || !p.sizes.includes(size))) {
       problem = "size_required";
     } else if (!p.unlimitedStock) {

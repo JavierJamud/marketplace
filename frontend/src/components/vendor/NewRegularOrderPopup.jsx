@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { orderTotalLabel } from "../../lib/shipping.js";
+import { orderTotalLabel, orderPointText } from "../../lib/shipping.js";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -121,6 +121,11 @@ export function NewRegularOrderPopup({ vendor, enabled = true, staffSectionPermi
           </div>
         </div>
 
+        {orderPointText(order) && (
+          <p className="mb-1.5 text-[13px] text-on-surface-variant">
+            Punto de venta: <span className="font-semibold text-on-surface">{orderPointText(order)}</span>
+          </p>
+        )}
         {order.customerName && (
           <p className="mb-3 text-[13px] text-on-surface-variant">
             Pidió: <span className="font-semibold text-on-surface">{order.customerName}</span>

@@ -42,6 +42,17 @@ export const FEATURE_REGISTRY = {
     publicLabel: "Vende en hasta {n} {provincia|provincias}",
     unlimitedLabel: "Vende en todas las provincias",
   },
+  maxSalePoints: {
+    column: "maxSalePoints",
+    kind: "limit",
+    group: "Ventas",
+    sortOrder: 25,
+    label: "Puntos de venta",
+    description:
+      "Cuántos lugares puede tener una tienda, cada uno con sus existencias y, si quiere, sus precios. Cuenta el punto principal: 1 = un solo lugar. Los que pasan del tope quedan en pausa sin borrarse. Vacío = sin límite.",
+    publicLabel: "Hasta {n} {punto de venta|puntos de venta}",
+    unlimitedLabel: "Puntos de venta sin límite",
+  },
   maxDeliveryCountries: {
     column: "maxDeliveryCountries",
     kind: "limit",
@@ -68,7 +79,7 @@ export const FEATURE_REGISTRY = {
     kind: "flag",
     group: "Ventas",
     sortOrder: 50,
-    label: "Caja (punto de venta)",
+    label: "Caja de cobro",
     description:
       "Caja con código de barras: ventas de mostrador, pantalla para el cliente, tablero de pedidos y movimientos de dinero. Sin esto la caja no abre y los enlaces de las pantallas dejan de funcionar.",
     publicLabel: "Caja con código de barras",

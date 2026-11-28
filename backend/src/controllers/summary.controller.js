@@ -1,7 +1,7 @@
 import { currencyLabel } from "../lib/catalog.js";
 import { prisma } from "../lib/prisma.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
-import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
+import { lowSomewhereWhere } from "../lib/stockAlerts.js";
 import { computeVendorHealthScore, bestSellingWeekday } from "./vendors.controller.js";
 import { algorithmPosition } from "../lib/assistantData.js";
 import { getPaidPlanKeys } from "../lib/planConfig.js";
@@ -211,7 +211,7 @@ async function vendorSummary(userId) {
     prisma.vendorEngagement.count({ where: { vendorId: vendor.id, type: "VISIT", createdAt: { gte: w.prev, lt: w.week } } }),
     prisma.vendorEngagement.count({ where: { vendorId: vendor.id, type: "CART_ADD", createdAt: { gte: w.week } } }),
     prisma.review.count({ where: { OR: [{ vendorId: vendor.id }, { product: { vendorId: vendor.id } }], createdAt: { gte: w.week }, isHidden: false } }),
-    prisma.product.count({ where: { vendorId: vendor.id, isActive: true, unlimitedStock: false, stock: { lte: LOW_STOCK_THRESHOLD } } }),
+    prisma.product.count({ where: { vendorId: vendor.id, isActive: true, ...lowSomewhereWhere() } }),
     prisma.orderItem.groupBy({ by: ["name"], where: { order: { vendorId: vendor.id, createdAt: { gte: w.week }, status: { not: "CANCELLED" } } }, _sum: { quantity: true }, orderBy: { _sum: { quantity: "desc" } }, take: 1 }),
   ]);
   const result = {

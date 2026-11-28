@@ -1,3 +1,5 @@
+import { resolveOrderPoint } from "../lib/salePointOrder.js";
+import { presentProducts } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
@@ -93,7 +95,11 @@ export async function getSharedCart(req, res) {
     where: { id: { in: productIds }, vendorId: shared.vendorId, ...SHAREABLE_PRODUCT_WHERE },
     include: productPriceTiersInclude,
   });
-  const productById = Object.fromEntries(products.filter((p) => !hiddenByTableMenu(p, vendor)).map((p) => [p.id, p]));
+  const visible = products.filter((p) => !hiddenByTableMenu(p, vendor));
+  // Tienda con puntos de venta: el carrito compartido entra desde un punto que tenga todo (el principal, si puede).
+  const sale = await resolveOrderPoint({ vendorId: shared.vendorId, products: visible, items: shared.items.filter((i) => visible.some((p) => p.id === i.productId)) }).catch(() => null);
+  const presented = sale ? await presentProducts(visible, {}, { pointId: sale.point.pointId }) : visible;
+  const productById = Object.fromEntries(presented.filter((p) => !sale || p.pointId === sale.point.pointId).map((p) => [p.id, p]));
 
   // Bloque 55: se manda `priceTiers` tal cual (no un precio ya resuelto) —
   // así el carrito de quien recibe el link sigue recalculando el precio por
@@ -124,6 +130,7 @@ export async function getSharedCart(req, res) {
         slug: product.slug,
         price: product.price,
         priceTiers: product.priceTiers,
+        ...(product.salePoints ? { salePoints: product.salePoints.map(({ shipping: _s, ...o }) => ({ ...o, price: Number(o.price) })) } : {}),
         currency: product.currency,
         size,
         quantity: unlimited ? i.quantity : Math.min(i.quantity, availableStock),
@@ -133,6 +140,7 @@ export async function getSharedCart(req, res) {
     .filter(Boolean);
 
   res.json({
+    point: sale ? { pointId: sale.point.pointId, name: sale.point.name, address: sale.point.address, whatsapp: sale.point.whatsapp, provinceId: sale.point.provinceId, provinceName: sale.point.provinceName, municipalityName: sale.point.municipalityName, pickup: sale.point.pickup, delivery: sale.point.delivery, covers: sale.point.covers } : null,
     vendor: {
       id: vendor.id,
       slug: vendor.slug,

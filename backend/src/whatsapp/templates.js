@@ -100,6 +100,8 @@ function storeNewOrder({ detail, url }) {
     detail.shipping ? `Envío: ${clean(detail.shipping, 60)}` : null,
     detail.buyer ? `Cliente: ${clean(detail.buyer, 60)}` : null,
     detail.recipient?.name ? `Recibe: ${clean(detail.recipient.name, 60)}${detail.recipient.phone ? ` (${clean(detail.recipient.phone, 20)})` : ""}` : null,
+    detail.point ? `Punto de venta: ${clean(detail.point, 60)}` : null,
+    detail.pickup ? clean(detail.pickup, 160) : null,
     detail.place ? `Entrega: ${clean(detail.place, 100)}` : null,
     "",
     `Confírmalo aquí: ${link(url)}`,
@@ -156,6 +158,8 @@ function customerOrder({ title, detail, url }) {
     "",
     detail.total ? `Total: *${clean(detail.total, 60)}*` : null,
     detail.shipping ? `Envío: ${clean(detail.shipping, 60)}` : null,
+    detail.point ? `Punto de venta: ${clean(detail.point, 60)}` : null,
+    detail.pickup ? clean(detail.pickup, 160) : null,
     detail.place ? `Entrega: ${clean(detail.place, 100)}` : null,
     "",
     "Te avisamos aquí cuando la tienda lo confirme.",
@@ -435,22 +439,14 @@ export function peakHourText({ companyName, slug, label, own, topProduct }, ref)
 
 // Oferta o recordatorio de una tienda a un cliente que eligió recibirlos por WhatsApp (jobs/customerReminders.job.js).
 // `kind`: "cart" (dejó productos en el carrito) o "store" (volvió a mirar la tienda y tiene puntos u oferta).
-export function customerPromoText({ kind, customerName, vendor, items, points, offer, product, provinceName, stores }, ref) {
+export function customerPromoText({ kind, customerName, vendor, items, points, offer, product }, ref) {
   const hi = customerName ? `Hola, ${clean(String(customerName).split(" ")[0], 30)}.` : "Hola.";
-  // Bloque 160: un favorito bajó de precio, o abrieron tiendas en su provincia (jobs/customerInterest.job.js).
+  // Bloque 160: un favorito bajó de precio (jobs/customerInterest.job.js).
   if (kind === "price_drop") {
     return withFooter(tidy([
       heading("🏷️", "Bajó de precio uno de tus favoritos"),
       `${hi} ${clean(product.name, 60)}, de ${clean(vendor.companyName, 60)}, bajó de ${clean(product.fromLabel, 30)} a *${clean(product.priceLabel, 30)}*.`,
       "", link(product.url), "", "Puedes apagar estos mensajes en tu perfil.",
-    ]), ref);
-  }
-  if (kind === "nearby") {
-    return withFooter(tidy([
-      heading("🏪", `Tiendas nuevas en ${clean(provinceName, 40)}`),
-      `${hi} Esta semana abrieron cerca de ti:`,
-      ...stores.slice(0, 3).map((s) => `• ${clean(s.companyName, 50)}${s.category ? ` (${clean(s.category, 30)})` : ""}`),
-      "", link(stores.length === 1 ? `/tienda/${stores[0].slug}` : "/tiendas"), "", "Puedes apagar estos mensajes en tu perfil.",
     ]), ref);
   }
   const store = clean(vendor.companyName, 60);

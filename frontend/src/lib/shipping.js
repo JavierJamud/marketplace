@@ -183,7 +183,16 @@ export function orderTotalLabel(order) {
   const currency = order.items?.find((i) => i.currency)?.currency ?? "CUP";
   return combineTotalsLabel({ [currency]: Number(order.total ?? 0) }, order.shippingFees ?? []);
 }
-export const orderShippingText = (order) => shippingRowText({ fees: order.shippingFees ?? [], coordinate: !!order.shippingCoordinate });
+export const orderShippingText = (order) =>
+  order.shippingSource === "PICKUP" ? "Sin envío (recoge el cliente)" : shippingRowText({ fees: order.shippingFees ?? [], coordinate: !!order.shippingCoordinate });
+
+// Pedido de una tienda con puntos de venta: de cuál sale y cómo lo recibe el cliente.
+export const orderPointText = (order) => {
+  if (!order.pointName) return null;
+  // Una venta cobrada en la caja no es ni recogida ni entrega: solo dice el punto.
+  if (!order.fulfillment) return order.pointName;
+  return `${order.pointName} (${order.fulfillment === "PICKUP" ? "recoge el cliente" : "entrega a domicilio"})`;
+};
 
 // Envío de una línea de un pedido ya creado (OrderItem.shippingMode/shippingAmount/shippingCurrency).
 export const orderLineShippingText = (it) => lineShippingText(it.shippingMode ? { mode: it.shippingMode, amount: it.shippingAmount != null ? Number(it.shippingAmount) : null, currency: it.shippingCurrency } : null);

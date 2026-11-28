@@ -104,6 +104,10 @@ export function ProductCard({ product, trackSource = "catalog", vendor, hideVend
   // Bloque 56: "disponible siempre" nunca se muestra como agotado/bajo stock.
   const isOutOfStock = !product.unlimitedStock && product.stock === 0;
   const isLowStock = !product.unlimitedStock && !isOutOfStock && product.stock != null && product.stock <= LOW_STOCK_THRESHOLD;
+  const points = product.salePoints ?? [];
+  const shownPoint = points.find((o) => o.pointId === product.pointId) ?? points[0];
+  const placeLabel = shownPoint?.name ?? (!hideVendor ? v?.locations?.[0]?.municipality?.name ?? v?.locations?.[0]?.province?.name ?? null : null);
+  const morePlaces = Math.max(0, points.length - 1);
   const productHref = `/producto/${v?.slug}/${product.slug}`;
   // Envío vigente (el de la tienda manda sobre el del producto, ver lib/shipping.js).
   const shipping = shippingLabel(product, v);
@@ -210,10 +214,13 @@ export function ProductCard({ product, trackSource = "catalog", vendor, hideVend
           <StarRating value={Number(product.rating)} size="h-3.5 w-3.5" showValue count={product.reviewCount} className="mb-1" />
         )}
         <span className="mb-0.5 line-clamp-2 text-[13.5px] font-bold leading-[18px] text-on-surface">{product.name}</span>
-        {!hideVendor && v?.locations?.[0] && (
-          <div className="mb-1 flex items-center gap-1 text-[11px] text-outline">
-            <MapPin className="h-3 w-3" />
-            {v.locations[0].municipality?.name ?? v.locations[0].province?.name}
+        {/* Con puntos de venta: dónde está este producto (también en la página de la tienda). Sin ellos, el lugar de la tienda. */}
+        {placeLabel && (
+          <div className="mb-1 flex min-w-0 items-center gap-1 text-[11px] text-outline">
+            <MapPin className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+            <span className="truncate">{placeLabel}</span>
+            {/* Aparte para que un nombre largo no se coma el aviso de que hay más lugares. */}
+            {morePlaces > 0 && <span className="flex-shrink-0">y {morePlaces} más</span>}
           </div>
         )}
         {/* Bloque 248 (auditoría 004, hallazgos 6 y 16): en celular (2 columnas) la

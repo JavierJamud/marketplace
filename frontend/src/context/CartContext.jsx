@@ -4,6 +4,7 @@ import toast from "../lib/toast.jsx";
 import { api } from "../lib/api.js";
 import { useAuth } from "./AuthContext.jsx";
 import { resolveUnitPrice } from "../lib/pricing.js";
+import { atPoint, canMoveAll, pickPoint, pointMeta, slimOptions } from "../lib/cartPoints.js";
 
 // Regla de negocio clave: el carrito pertenece a UN SOLO vendedor a la vez.
 // Si el cliente agrega un producto de otra tienda, se muestra un conflicto
@@ -50,6 +51,27 @@ function vendorMeta(product) {
   };
 }
 
+// Línea nueva del carrito a partir del producto que mandan las tarjetas, la ficha o el chat. Con punto de venta, el precio y
+// las existencias son los de ese punto.
+function newLine(product, quantity, selectedOptions, option) {
+  const line = {
+    productId: product.id,
+    name: product.name,
+    // Bloque 147: foto y enlace de la ficha, tal como llegan de cada punto de entrada.
+    image: product.image ?? null,
+    slug: product.slug ?? null,
+    price: product.price,
+    priceTiers: product.priceTiers ?? [],
+    currency: product.currency ?? "CUP",
+    size: product.size ?? null,
+    stock: product.stock,
+    selectedOptions,
+    ...(option ? { salePoints: slimOptions(product.salePoints) } : {}),
+  };
+  const priced = option ? atPoint(line, option) : line;
+  return { ...priced, quantity: Math.max(1, Math.min(quantity, resolveStockCap(priced.stock))) };
+}
+
 const EMPTY_STORED = { vendor: {}, items: [], discount: null, ownerId: null };
 
 function readStored() {
@@ -83,6 +105,8 @@ export function CartProvider({ children }) {
   const [vendor, setVendor] = useState(initial.vendor);
   const [items, setItems] = useState(initial.items); // { productId, name, price, quantity, selectedOptions }
   const [pendingConflict, setPendingConflict] = useState(null);
+  // Producto de una tienda con varios puntos de venta: falta saber de cuál lo quiere el cliente (SalePointChoiceModal).
+  const [pendingPoint, setPendingPoint] = useState(null);
   // Bloque 52: código de descuento aplicado a ESTE carrito (siempre de la
   // tienda vigente — el carrito es de un solo vendedor). { code, type,
   // value, amount } tal cual lo devuelve POST /discount-codes/validate — se
@@ -285,6 +309,24 @@ export function CartProvider({ children }) {
   // carrito (una por talla) — la identidad de un ítem pasa a ser
   // productId+size (size null para productos sin tallas, que siguen
   // comportándose exactamente igual que antes).
+  // Suma la línea al carrito (de la tienda y, si lo tiene, del punto ya decididos).
+  const place = useCallback((product, quantity, selectedOptions, option, replace = false) => {
+    const line = newLine(product, quantity, selectedOptions, option);
+    setVendor({ ...vendorMeta(product), point: option ? pointMeta(option) : null });
+    setItems((prev) => {
+      const base = replace ? [] : prev;
+      const existing = base.find((i) => i.productId === line.productId && i.size === line.size);
+      if (!existing) return [...base, line];
+      // Los datos del producto se refrescan; la cantidad se suma sin pasar del stock.
+      return base.map((i) =>
+        i === existing
+          ? { ...line, image: line.image ?? i.image, slug: line.slug ?? i.slug, selectedOptions: i.selectedOptions, quantity: Math.max(1, Math.min(i.quantity + quantity, resolveStockCap(line.stock))) }
+          : i
+      );
+    });
+    setBump((b) => b + 1);
+  }, []);
+
   const addItem = useCallback(
     (product, quantity = 1, selectedOptions = {}) => {
       // Bloque 107: además de comparar vendedores, se exige que el carrito
@@ -297,63 +339,20 @@ export function CartProvider({ children }) {
         return { conflict: true };
       }
 
-      // Techo de stock: nunca se acumula más de lo disponible, ni sumando
-      // desde distintas pantallas (Home, catálogo, tienda, producto). Piso
-      // de 1 siempre — un ítem en el carrito con cantidad 0 no tiene
-      // sentido (bug reportado: quedaba en 0 en vez de 1 en el primer
-      // agregado); Math.max(1, ...) lo hace matemáticamente imposible sin
-      // importar qué valor traiga stock/quantity.
-      const stock = resolveStockCap(product.stock);
-      const size = product.size ?? null;
-      const currency = product.currency ?? "CUP";
-      setVendor(vendorMeta(product));
-      setItems((prev) => {
-        const existing = prev.find((i) => i.productId === product.id && i.size === size);
-        if (existing) {
-          const nextQty = Math.max(1, Math.min(existing.quantity + quantity, stock));
-          // priceTiers se refresca con lo que trae `product` (por si el
-          // vendedor los cambió desde la última visita) en vez de conservar
-          // lo que ya había en el carrito.
-          return prev.map((i) =>
-            i.productId === product.id && i.size === size
-              ? {
-                  ...i,
-                  quantity: nextQty,
-                  stock,
-                  priceTiers: product.priceTiers ?? i.priceTiers,
-                  image: product.image ?? i.image ?? null,
-                  slug: product.slug ?? i.slug ?? null,
-                }
-              : i
-          );
+      let option = null;
+      if (product.salePoints?.length) {
+        // Un pedido sale de un solo punto: si el carrito ya es de uno y se pide de otro, se pregunta antes de tocar nada.
+        const current = items.length > 0 ? vendor.point ?? null : null;
+        option = pickPoint(product, current);
+        if (!option || (current && option.pointId !== current.pointId)) {
+          setPendingPoint({ product, quantity, selectedOptions, preselected: option?.pointId ?? null });
+          return { conflict: true, needsPoint: true };
         }
-        return [
-          ...prev,
-          {
-            productId: product.id,
-            name: product.name,
-            // Bloque 147 (bug real reportado en vivo — el carrito no
-            // mostraba la foto del producto ni linkeaba a su ficha):
-            // `image`/`slug` viajan desde cada punto de entrada
-            // (AddToCartControl.jsx/Product.jsx/StoreChatWidget.jsx) — acá
-            // solo se guardan tal cual llegan, mismo criterio que el resto
-            // de los campos de este objeto.
-            image: product.image ?? null,
-            slug: product.slug ?? null,
-            price: product.price,
-            priceTiers: product.priceTiers ?? [],
-            currency,
-            size,
-            quantity: Math.max(1, Math.min(quantity, stock)),
-            stock,
-            selectedOptions,
-          },
-        ];
-      });
-      setBump((b) => b + 1);
+      }
+      place(product, quantity, selectedOptions, option);
       return { conflict: false };
     },
-    [vendor.vendorId, items.length]
+    [vendor.vendorId, vendor.point, items.length, place]
   );
 
   const resolveConflict = useCallback(
@@ -361,34 +360,56 @@ export function CartProvider({ children }) {
       if (!pendingConflict) return;
       if (keepNewVendor) {
         const { product, quantity, selectedOptions } = pendingConflict;
-        const stock = product.stock ?? Infinity;
-        const size = product.size ?? null;
-        const currency = product.currency ?? "CUP";
-        setVendor(vendorMeta(product));
-        setItems([
-          {
-            productId: product.id,
-            name: product.name,
-            image: product.image ?? null,
-            slug: product.slug ?? null,
-            price: product.price,
-            priceTiers: product.priceTiers ?? [],
-            currency,
-            size,
-            quantity: Math.max(1, Math.min(quantity, stock)),
-            stock,
-            selectedOptions,
-          },
-        ]);
         // Bloque 52: un código de descuento pertenece a la tienda anterior —
-        // cambiar de vendedor lo invalida (el carrito vuelve a ser de la
-        // nueva tienda, sin descuento aplicado).
+        // cambiar de vendedor lo invalida.
         setDiscount(null);
-        setBump((b) => b + 1);
+        const option = product.salePoints?.length ? pickPoint(product, null) : null;
+        if (product.salePoints?.length && !option) {
+          // La tienda nueva tiene varios puntos: se vacía el carrito y se pregunta de cuál.
+          setItems([]);
+          setVendor({});
+          setPendingPoint({ product, quantity, selectedOptions, preselected: null });
+        } else {
+          place(product, quantity, selectedOptions, option, true);
+        }
       }
       setPendingConflict(null);
     },
-    [pendingConflict]
+    [pendingConflict, place]
+  );
+
+  // El cliente eligió punto. Si el carrito salía de otro, pasa entero a este cuando todo está disponible allí; si no, el
+  // pedido empieza de nuevo (la ventana lo dice antes). Devuelve qué pasó para el aviso.
+  const choosePoint = useCallback(
+    (pointId) => {
+      const pending = pendingPoint;
+      if (!pending) return null;
+      setPendingPoint(null);
+      if (!pointId) return null;
+      const { product, quantity, selectedOptions } = pending;
+      const option = product.salePoints.find((o) => o.pointId === pointId);
+      if (!option) return null;
+      const switching = items.length > 0 && vendor.point && vendor.point.pointId !== pointId;
+      if (!switching) {
+        place(product, quantity, selectedOptions, option);
+        return { moved: false, replaced: false };
+      }
+      // El descuento se calculó con los precios del otro punto.
+      setDiscount(null);
+      if (!canMoveAll(items, pointId)) {
+        place(product, quantity, selectedOptions, option, true);
+        return { moved: false, replaced: true };
+      }
+      setItems((prev) =>
+        prev.map((line) => {
+          const next = atPoint(line, line.salePoints.find((o) => o.pointId === pointId));
+          return { ...next, quantity: Math.max(1, Math.min(line.quantity, resolveStockCap(next.stock))) };
+        })
+      );
+      place(product, quantity, selectedOptions, option);
+      return { moved: true, replaced: false };
+    },
+    [pendingPoint, items, vendor.point, place]
   );
 
   // Bloque 107 (bug real reportado en vivo: "el carrito está vacío pero me
@@ -462,13 +483,15 @@ export function CartProvider({ children }) {
   // mientras el carrito o el pago están a la vista. Las líneas que ya no alcanzan se ajustan y se avisa de cada cambio.
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const pointRef = useRef(null);
+  pointRef.current = vendor.point?.pointId ?? null;
   const syncingRef = useRef(false);
   const syncStock = useCallback(async () => {
     if (!itemsRef.current.length || syncingRef.current) return;
     syncingRef.current = true;
     try {
       const ids = [...new Set(itemsRef.current.map((i) => i.productId))];
-      const { data } = await api.post("/products/stock", { ids });
+      const { data } = await api.post("/products/stock", { ids, pointId: pointRef.current ?? undefined });
       const byId = new Map(data.products.map((p) => [p.id, p]));
       const fresh = (it) => {
         const p = byId.get(it.productId);
@@ -555,6 +578,10 @@ export function CartProvider({ children }) {
         totalWithDiscount,
         bump,
         pendingConflict,
+        // Puntos de venta: de cuál sale el carrito y la elección pendiente.
+        point: vendor.point ?? null,
+        pendingPoint,
+        choosePoint,
         isDrawerOpen,
         openCart,
         closeCart,

@@ -1,3 +1,4 @@
+import { vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { z } from "zod";
 import * as Icons from "lucide-react";
 import { prisma } from "../lib/prisma.js";
@@ -70,7 +71,7 @@ export async function listBusinessCategories(req, res) {
       name: true,
       slug: true,
       icon: true,
-      _count: { select: { vendors: { where: { isBlocked: false, status: "ACTIVE", isPrivate: false, products: visibleProducts, ...(zone ? { locations: zone } : {}) } } } },
+      _count: { select: { vendors: { where: { isBlocked: false, status: "ACTIVE", isPrivate: false, products: visibleProducts, ...(zone ? { locations: zone } : {}), AND: [vendorPlaceWhere(zoneFromQuery(req.query), visibleProducts.some) ?? {}] } } } },
     },
   });
   const rows = categories.map(({ _count, ...c }) => ({ ...c, vendorCount: _count.vendors }));

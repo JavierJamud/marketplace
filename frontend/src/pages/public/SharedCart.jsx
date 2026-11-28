@@ -41,8 +41,10 @@ function rememberImported(id) {
   }
 }
 
-function vendorMetaFrom(vendor) {
+function vendorMetaFrom(vendor, point = null) {
   return {
+    // Tienda con puntos de venta: de cuál sale lo compartido.
+    point,
     vendorId: vendor.id,
     vendorName: vendor.companyName,
     vendorSlug: vendor.slug,
@@ -61,7 +63,7 @@ function vendorMetaFrom(vendor) {
 // solo vendedor por carrito" que rige en todo el sitio).
 export default function SharedCart() {
   const { id } = useParams();
-  const { vendorId: myVendorId, vendorName: myVendorName, items: myItems, replaceCart, mergeItems, ownerSettled } = useCart();
+  const { vendorId: myVendorId, vendorName: myVendorName, items: myItems, point: myPoint, replaceCart, mergeItems, ownerSettled } = useCart();
   // Por id de enlace y no un sí/no: al pasar de un enlace a otro sin salir de la página, el componente sigue montado y
   // el segundo enlace nunca se importaba porque "ya estaba hecho".
   const [committedId, setCommittedId] = useState(null);
@@ -77,15 +79,18 @@ export default function SharedCart() {
     retry: false,
   });
 
+  // Un pedido sale de un solo punto: lo compartido desde otro punto no se mezcla, reemplaza (con confirmación).
+  const otherPoint = () => myItems.length > 0 && !!myPoint && !!data.point && myPoint.pointId !== data.point.pointId;
+
   function commit() {
     // Sin nada que agregar no se toca el carrito: reemplazarlo por uno vacío dejaba puesta la tienda sin productos.
     if (data.items.length > 0) {
-      if (!myVendorId || myVendorId === data.vendor.id) {
-        if (!myVendorId) replaceCart(vendorMetaFrom(data.vendor), data.items);
+      if (!myVendorId || (myVendorId === data.vendor.id && !otherPoint())) {
+        if (!myVendorId) replaceCart(vendorMetaFrom(data.vendor, data.point), data.items);
         // Ya importado antes: "max" deja al menos lo compartido sin volver a sumarlo.
         else mergeItems(data.items, readImported().includes(id) ? "max" : "sum");
       } else {
-        replaceCart(vendorMetaFrom(data.vendor), data.items);
+        replaceCart(vendorMetaFrom(data.vendor, data.point), data.items);
       }
       rememberImported(id);
     }
@@ -99,7 +104,7 @@ export default function SharedCart() {
   useEffect(() => {
     if (!data || committed || !ownerSettled) return;
     if (data.items.length === 0) return;
-    const differentVendor = myVendorId && myVendorId !== data.vendor.id && myItems.length > 0;
+    const differentVendor = myItems.length > 0 && ((myVendorId && myVendorId !== data.vendor.id) || otherPoint());
     if (differentVendor) {
       setNeedsConfirm(true);
       return;
@@ -231,7 +236,11 @@ export default function SharedCart() {
       <ConfirmModal
         open={needsConfirm}
         title="¿Reemplazar tu carrito?"
-        message={`Tu carrito actual tiene productos de ${myVendorName}. Para agregar los de ${data.vendor.companyName} hay que reemplazarlo, porque un carrito solo puede tener productos de una tienda a la vez.`}
+        message={
+          myVendorId === data.vendor.id
+            ? `Tu carrito sale de ${myPoint?.name} y este de ${data.point?.name}. Un pedido sale de un solo punto: para agregar estos productos hay que reemplazar tu carrito.`
+            : `Tu carrito actual tiene productos de ${myVendorName}. Para agregar los de ${data.vendor.companyName} hay que reemplazarlo, porque un carrito solo puede tener productos de una tienda a la vez.`
+        }
         confirmLabel="Sí, reemplazar"
         confirmDisabled={false}
         onConfirm={commit}
