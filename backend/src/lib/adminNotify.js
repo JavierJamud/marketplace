@@ -1,7 +1,7 @@
 import { prisma } from "./prisma.js";
 import { sendAdminDirectEmail } from "./email.js";
 import { notifyAdmins } from "./notify.js";
-import { env } from "../config/env.js";
+import { siteLink } from "./siteUrl.js";
 import { esc } from "../templates/_shared.js";
 
 // Bloque 66: "el admin será notificado inmediatamente vía correo electrónico
@@ -21,6 +21,6 @@ export async function notifyAdminActionNeeded(subject, message, vendorId, { url 
   // Saludo neutro: el nombre del admin es privado y nunca va en correos.
   // El mensaje puede traer texto de clientes (motivo de un reporte): se escapa antes de ponerlo en el HTML del correo. Con `url`,
   // el correo lleva un botón que abre directo lo que hay que revisar, igual que el aviso push.
-  const cta = url ? { label: "Verlo en el panel", url: `${String(env.frontendUrl).replace(/\/+$/, "")}${url}` } : undefined;
+  const cta = url ? { label: "Verlo en el panel", url: siteLink(url) } : undefined;
   await sendAdminDirectEmail({ to: admin.email, subject, message: esc(String(message ?? "")), recipientName: "Administrador", vendorId, cta }).catch(() => {});
 }

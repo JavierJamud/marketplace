@@ -45,6 +45,9 @@ export const env = {
   integrationsEncryptionKey: required("INTEGRATIONS_ENCRYPTION_KEY"),
   frontendUrl: frontendUrls[0],
   frontendUrls,
+  // Si la lista trae un origen "admin.<dominio>", el panel de admin vive ahí y los enlaces al panel salen hacia esa
+  // dirección (ver lib/siteUrl.js). Sin él, como en local, van a la principal.
+  adminUrl: frontendUrls.find((u) => /^https?:\/\/admin\./i.test(u)) ?? frontendUrls[0],
   // Bloque 49: para armar URLs absolutas de archivos servidos por este
   // mismo backend (ej. el logo de la plataforma) en contextos que no tienen
   // el origin del navegador — un correo, un PDF. request.protocol/host no

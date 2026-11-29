@@ -1,5 +1,6 @@
 import { env } from "../config/env.js";
 import { money } from "../lib/orderSummary.js";
+import { siteLink } from "../lib/siteUrl.js";
 
 // Textos de los mensajes de WhatsApp. Todo sale de datos del sistema. La única parte escrita por IA es la motivación entre
 // semana (motivationText), que llega ya revisada desde jobs/vendorMotivation.job.js; si no llega, sale la plantilla fija.
@@ -24,7 +25,7 @@ function cleanMultiline(text, max) {
 function link(url) {
   if (!url || url === "/") return env.frontendUrl;
   if (/^https?:\/\//.test(url)) return url;
-  return `${env.frontendUrl}${url.startsWith("/") ? "" : "/"}${url}`;
+  return siteLink(url);
 }
 
 function withFooter(lines, ref) {

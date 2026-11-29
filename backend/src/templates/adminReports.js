@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { siteLink } from "../lib/siteUrl.js";
 import { emailShell, ctaButton, smallNote, paragraph, metaList, esc } from "./_shared.js";
 import { getBrandSettings } from "../controllers/settings.controller.js";
 
@@ -61,7 +62,7 @@ export async function newVendorAdminEmail(s) {
       ])}
       ${paragraph(`${strong("Pasos del registro")}<br>Correo confirmado con código: ${yesNo(s.checks.emailVerified)}<br>Cuenta de vendedor (rol): ${esc(s.checks.role)}<br>Tienda creada con su plan: ${yesNo(s.checks.hasPlan)}<br>Ubicación indicada: ${yesNo(s.checks.hasLocation)}<br>Verificación de la tienda: ${esc(s.checks.verification)}`)}
       ${paragraph("Ahora le falta cargar sus productos (cada uno con al menos una foto), poner el logo y la portada y, si quiere la insignia, completar la verificación.")}
-      ${ctaButton("Ver la tienda en el panel", `${site()}/admin/tiendas/${s.id}`)}
+      ${ctaButton("Ver la tienda en el panel", siteLink(`/admin/tiendas/${s.id}`))}
       ${smallNote("Te avisamos cada vez que se registra una tienda.")}
     `,
   });
@@ -95,12 +96,12 @@ export async function adminWeeklySummaryEmail(r) {
       ])}
       ${list("Zonas del sitio más visitadas", r.traffic.areas.slice(0, 5), (a) => `${esc(a.label)}: ${fmt(a.views)} ${a.views === 1 ? "página vista" : "páginas vistas"}`)}
       ${list("Zonas del sitio menos visitadas", r.traffic.leastAreas, (a) => `${esc(a.label)}: ${fmt(a.views)} ${a.views === 1 ? "página vista" : "páginas vistas"}`)}
-      ${list("Tiendas nuevas", r.newVendors.slice(0, 15), (v) => `<a href="${site()}/admin/tiendas/${v.id}" style="color:#1a5f60;font-weight:700;">${esc(v.companyName)}</a>: ${esc(v.category ?? "sin rubro")}, ${esc(v.place ?? "sin ubicación")}. ${fmt(v.products)} ${v.products === 1 ? "producto" : "productos"}.`)}
+      ${list("Tiendas nuevas", r.newVendors.slice(0, 15), (v) => `<a href="${siteLink(`/admin/tiendas/${v.id}`)}" style="color:#1a5f60;font-weight:700;">${esc(v.companyName)}</a>: ${esc(v.category ?? "sin rubro")}, ${esc(v.place ?? "sin ubicación")}. ${fmt(v.products)} ${v.products === 1 ? "producto" : "productos"}.`)}
       ${list("Provincias y países con más altas", r.geo.top, (g) => `${esc(g.name)}: ${fmt(g.vendors)} ${g.vendors === 1 ? "tienda" : "tiendas"} y ${fmt(g.customers)} ${g.customers === 1 ? "cliente" : "clientes"}`)}
       ${list("Tiendas con más pedidos", r.topStores, (v) => `${esc(v.companyName)}: ${fmt(v.orders)} ${v.orders === 1 ? "pedido" : "pedidos"}`)}
       ${list("Lo más buscado esta semana", r.searches, (t) => `${esc(t.term)} (${fmt(t.count)} ${t.count === 1 ? "búsqueda" : "búsquedas"} en total)`)}
       ${r.purchase ? `${grid("Del carrito al pedido (visitas)", r.purchase.steps.map((x) => [esc(x.label), fmt(x.visits), before(x.previous)]))}${smallNote(`Cuenta visitas, no personas, y no incluye a quien entra como tienda o admin.${r.purchase.since ? ` Se mide desde el ${esc(r.purchase.since)}.` : ""}`)}` : ""}
-      ${list(`Tiendas que no entraron en 7 días (${fmt(r.quietStores?.length ?? 0)})`, r.quietStores?.slice(0, QUIET_MAX), (v) => `<a href="${site()}/admin/tiendas/${v.id}" style="color:#1a5f60;font-weight:700;">${esc(v.companyName)}</a>: hace ${fmt(v.days)} días${waWrite(v.whatsapp, `Hola, te escribo de ${siteName}. ¿Cómo va tu tienda ${v.companyName}? Si necesitas ayuda con tus productos o pedidos, aquí estoy.`)}`)}
+      ${list(`Tiendas que no entraron en 7 días (${fmt(r.quietStores?.length ?? 0)})`, r.quietStores?.slice(0, QUIET_MAX), (v) => `<a href="${siteLink(`/admin/tiendas/${v.id}`)}" style="color:#1a5f60;font-weight:700;">${esc(v.companyName)}</a>: hace ${fmt(v.days)} días${waWrite(v.whatsapp, `Hola, te escribo de ${siteName}. ¿Cómo va tu tienda ${v.companyName}? Si necesitas ayuda con tus productos o pedidos, aquí estoy.`)}`)}
       ${r.quietStores?.length > QUIET_MAX ? smallNote(`Se muestran ${QUIET_MAX}. Todas están en Admin > Actividad.`) : ""}
       ${list(`Registros sin terminar (${fmt(r.pending?.total ?? 0)})`, r.pending?.people, (p) => `${strong(esc(p.fullName ?? "Sin nombre"))}, ${esc(p.email)}: hace ${fmt(p.days)} ${p.days === 1 ? "día" : "días"}${waWrite(p.phone, `Hola, te escribo de ${siteName}. Vi que empezaste a crear tu tienda. ¿Te ayudo a terminarla?`)}`)}
       ${r.pending?.total > (r.pending?.people.length ?? 0) ? smallNote(`Se muestran ${fmt(r.pending.people.length)}. Los demás están en Admin > Configuración.`) : ""}
@@ -110,7 +111,7 @@ export async function adminWeeklySummaryEmail(r) {
       ${list("Sugerencias de la IA", ai?.sugerencias, (x) => `${strong(esc(x.titulo))}: ${esc(x.detalle)}`)}
       ${list("Correcciones y arreglos que propone la IA", ai?.correcciones, (x) => `${strong(esc(x.titulo))}: ${esc(x.detalle)}`)}
       ${ai ? "" : paragraph("Esta semana la IA no pudo escribir el análisis. Los números de arriba son reales y están completos.")}
-      ${ctaButton("Abrir el panel de admin", `${site()}/admin`)}
+      ${ctaButton("Abrir el panel de admin", siteLink("/admin"))}
       ${smallNote(`Te enviamos este resumen cada sábado a las 12:00 (hora de Cuba). Los números salen de la base de datos de ${esc(siteName)}; el análisis y las sugerencias los escribe un asistente con inteligencia artificial.`)}
     `,
   });

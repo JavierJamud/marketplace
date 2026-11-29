@@ -1,6 +1,7 @@
 import { emailShell, paragraph, smallNote, metaList, ctaButton, esc } from "./_shared.js";
 import { getBrandSettings } from "../controllers/settings.controller.js";
 import { env } from "../config/env.js";
+import { siteLink } from "../lib/siteUrl.js";
 
 // Correos de los tickets de errores visuales. Todo lo que escribió la persona o el admin va escapado.
 
@@ -24,7 +25,7 @@ export async function supportTicketAdminEmail({ ticket, code, vendorName, hasScr
         ["Fecha", esc(new Date(ticket.createdAt).toLocaleString("es-CU", { timeZone: "America/Havana" }))],
       ])}
       ${paragraph(hasScreenshot ? "La captura de lo que veía la persona va adjunta a este correo." : "Este reporte llegó sin captura.", { color: "#5f6368", size: "12.5px" })}
-      ${ctaButton("Abrir el ticket", `${siteUrl()}/admin/errores?tab=tickets&ticket=${ticket.id}`)}
+      ${ctaButton("Abrir el ticket", siteLink(`/admin/errores?tab=tickets&ticket=${ticket.id}`))}
     `,
   });
   return { subject, html };
