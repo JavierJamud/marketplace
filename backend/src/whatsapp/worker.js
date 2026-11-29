@@ -6,7 +6,8 @@ import { clearAuthState } from "./authStore.js";
 import { createBaileysDriver } from "./drivers/baileys.js";
 import { createMockDriver } from "./drivers/mock.js";
 import { PRIORITY_BULK, PRIORITY_CODE, PRIORITY_NOTICE, SESSION_ID, enqueueDirect, getSession } from "./outbox.js";
-import { normalizePhone } from "./phone.js";
+import { normalizePhone, phoneVariants } from "./phone.js";
+import { handleVerificationMessage } from "../services/whatsappVerify.service.js";
 import { OPT_OUT_REPLY } from "./templates.js";
 
 // Proceso de WhatsApp. Corre aparte de la API (npm run whatsapp): mantiene la sesión abierta y envía la cola.
@@ -23,8 +24,9 @@ const BACKOFF_SEC = [2, 5, 10, 30, 60];
 const REPLACED_WAIT_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const RETRY_STEP_MS = 30_000;
-// Tope propio de los códigos: no pasan por el límite de avisos del admin.
-const CODES_PER_HOUR = 40;
+// Tope propio de las respuestas a quien verifica su número: no pasan por el límite de avisos del admin (la persona escribió
+// primero y está esperando).
+const CODES_PER_HOUR = 120;
 const JID_CACHE_MS = 24 * 60 * 60 * 1000;
 const IDLE_WAIT_MS = 1500;
 
@@ -92,16 +94,23 @@ const onClose = guard(async ({ code, loggedOut }) => {
   await setSession({ status: "CONNECTING", qr: null, qrAt: null, lastError: code === 515 ? null : `CLOSED_${code ?? "UNKNOWN"}` });
 });
 
-// Respuestas que llegan al número. Solo se atiende BAJA (o STOP, que mucha gente escribe por costumbre): esa persona deja
-// de recibir avisos. "Cancelar" no cuenta: un cliente lo puede escribir pensando en su pedido.
-const onText = guard(async ({ phone: raw, text }) => {
+// Mensajes que llegan al número. Se atienden dos cosas: el código con el que alguien verifica su WhatsApp, y BAJA (o STOP,
+// que mucha gente escribe por costumbre): esa persona deja de recibir avisos. "Cancelar" no cuenta: un cliente lo puede
+// escribir pensando en su pedido.
+const onText = guard(async ({ phone: raw, lid = null, text }) => {
   const phone = normalizePhone(raw);
+  const handled = await handleVerificationMessage({ text, phone, lid, isContact: driver?.isContact });
+  if (handled) {
+    log("mensaje con código de verificación");
+    return;
+  }
   if (!phone || !/^(baja|stop)[\s.!]*$/i.test(text.trim())) return;
-  const already = await prisma.whatsappOptOut.findUnique({ where: { phone } });
-  if (already) return;
-  await prisma.whatsappOptOut.create({ data: { phone } });
+  // También en la forma en que la persona escribe su número (México y Argentina llegan con un dígito de más).
+  const forms = phoneVariants(phone);
+  if (await prisma.whatsappOptOut.findFirst({ where: { phone: { in: forms } } })) return;
+  await prisma.whatsappOptOut.createMany({ data: forms.map((p) => ({ phone: p })), skipDuplicates: true });
   await prisma.whatsappMessage.updateMany({
-    where: { phone, status: "PENDING", priority: { gte: PRIORITY_NOTICE } },
+    where: { phone: { in: forms }, status: "PENDING", priority: { gte: PRIORITY_NOTICE } },
     data: { status: "SKIPPED", lastError: "OPT_OUT" },
   });
   await enqueueDirect({ phone, kind: "optout", audience: "SYSTEM", body: OPT_OUT_REPLY, priority: 2, ttlMs: 10 * 60 * 1000 });

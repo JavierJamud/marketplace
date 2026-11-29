@@ -379,9 +379,9 @@ export default function Product() {
   const stockLabel = product.unlimitedStock
     ? "Disponible"
     : hasSizes
-    ? (selectedSize ? (stockForSelection > 0 ? (stockForSelection < 12 ? `Últimas ${stockForSelection} unidades` : "Disponible") : "Sin stock") : "Elige una talla")
+    ? (selectedSize ? (stockForSelection > 0 ? (stockForSelection === 1 ? "Última unidad" : stockForSelection < 12 ? `Últimas ${stockForSelection} unidades` : "Disponible") : "Sin stock") : "Elige una talla")
     : product.stock > 0
-    ? (product.stock < 12 ? `Últimas ${product.stock} unidades` : "Disponible")
+    ? (product.stock === 1 ? "Última unidad" : product.stock < 12 ? `Últimas ${product.stock} unidades` : "Disponible")
     : "Sin stock";
   // Bloque 254: líneas de información real bajo el botón de compra.
   const store = product.storeInfo;

@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { computeShipping, shippingZone } from "../lib/shipping.js";
 import { resolveSessionUser } from "../middleware/auth.js";
 import { activeCodes } from "../lib/catalog.js";
+import { withItemCurrencies } from "../lib/tableAccount.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
@@ -739,7 +740,7 @@ export async function listMyOrders(req, res) {
     staffPoint: atPoint ? { id: atPoint.id, name: atPoint.name } : null,
     orders: orders.map((o) => withFollowUp(withPlace(posByOrder.has(o.id) ? { ...o, pos: posByOrder.get(o.id) } : o))),
     followUpHours: followUp.enabled ? followUp.cancelHours : null,
-    tableOrders,
+    tableOrders: await withItemCurrencies(tableOrders, vendor.currency),
     nextOrdersBefore,
     nextTablesBefore,
   });

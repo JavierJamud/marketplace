@@ -7,6 +7,7 @@ import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, S
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
+import { formatAccountTotal } from "../../lib/format.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { waLink } from "../../lib/whatsapp.js";
 import { Button } from "../../components/ui/Button.jsx";
@@ -26,10 +27,6 @@ import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { channelLabel } from "../../lib/catalog.js";
 import { canWriteSection } from "../../lib/vendorSections.js";
 import { Chip, ChipRow } from "../../components/ui/Chip.jsx";
-
-function fmtCUP(n) {
-  return `${Number(n).toLocaleString("es-CU")} CUP`;
-}
 
 // Bloque 29: NEW pasa a mostrarse como "Pendiente" (todavía no se descontó
 // stock real, ver orders.controller.js) y PREPARING como "Vendido" (recién
@@ -627,7 +624,7 @@ export default function VendorOrders() {
                   </div>
                 )}
               </div>
-              <div className={`text-[15px] font-bold text-on-surface ${isVoided ? "line-through opacity-60" : ""}`}>{o.isTable ? fmtCUP(o.total) : orderTotalLabel(o.raw)}</div>
+              <div className={`text-[15px] font-bold text-on-surface ${isVoided ? "line-through opacity-60" : ""}`}>{o.isTable ? formatAccountTotal(o.raw.items) : orderTotalLabel(o.raw)}</div>
 
               {/* Bloque 175 (pedido explícito — "habrá un botón en cada
                   pedido para ver pedido y ver los detalles de cada pedido

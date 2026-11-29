@@ -6,7 +6,7 @@ import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
 import { playNewOrderSound } from "../../lib/orderNotificationSound.js";
 import { Button } from "../ui/Button.jsx";
-import { formatPrice } from "../../lib/format.js";
+import { formatAccountTotal, formatPrice } from "../../lib/format.js";
 import { ConfirmModal } from "../ConfirmModal.jsx";
 import { EditTableOrderModal } from "../EditTableOrderModal.jsx";
 import { TableOrderDetailModal } from "./TableOrderDetailModal.jsx";
@@ -206,7 +206,7 @@ export function NewOrderPopup({ vendor, enabled = true, staffSectionPermissions 
 
         <div className="mb-5 flex items-center justify-between border-t border-surface-container-high pt-3.5">
           <span className="text-[13px] font-semibold text-on-surface-variant">Monto a pagar</span>
-          <span className="text-[18px] font-bold text-primary">{money(order.total, order.items?.[0]?.currency ?? vendor.currency)}</span>
+          <span className="text-[18px] font-bold text-primary">{formatAccountTotal(order.items, vendor.currency ?? "CUP")}</span>
         </div>
 
         {needsAccept ? (

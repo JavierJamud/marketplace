@@ -669,6 +669,9 @@ export default function VendorLayout() {
       ? currentNavItem
       : null;
   const planLockedFrom = planLockedItem ? firstPlanWith(plans, planLockedItem.planFlag) : null;
+  // Un restaurante puede tener mesas guardadas aunque su plan no las incluya (registro o bajada de plan): se le dice.
+  const savedTables = planLockedItem?.planFlag === "allowQrTables" ? (vendor?.tables ?? []).filter((t) => !t.deletedAt).length : 0;
+  const savedTablesText = savedTables > 0 ? ` Tienes ${savedTables} ${savedTables === 1 ? "mesa guardada: se activa" : "mesas guardadas: se activan"} al cambiar a un plan que las incluya.` : "";
 
   if (isStaff) {
     const isOwnerOnlyExtra = OWNER_ONLY_EXTRA_PATHS.some((p) => currentPath === p || currentPath.startsWith(`${p}/`));
@@ -997,7 +1000,7 @@ export default function VendorLayout() {
             <h1 className="mb-4 font-display text-[22px] font-extrabold leading-tight tracking-tight text-on-surface sm:text-[26px]">{planLockedItem.label}</h1>
             <PlanUpsell
               title={planLockedItem.upsell.title}
-              text={`${planLockedItem.upsell.text}${planLockedFrom ? ` Disponible desde el plan ${planLockedFrom.displayName}.` : ""}`}
+              text={`${planLockedItem.upsell.text}${planLockedFrom ? ` Disponible desde el plan ${planLockedFrom.displayName}.` : ""}${savedTablesText}`}
             />
           </div>
         ) : (

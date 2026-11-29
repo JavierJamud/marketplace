@@ -30,7 +30,9 @@ const ownerWrite = [requireRole("VENDOR"), requireVendorWrite()];
 const ownerAny = [requireRole("VENDOR"), requireVendorAccess()];
 
 router.get("/", publicCache(20_000, { skip: (req) => !!req.query.q }), vendorsController.listVendors);
-router.post("/check-availability", registerRateLimit, vendorsController.checkVendorAvailability);
+// optionalAuth: quien ya tiene cuenta y termina de crear su tienda manda su sesión; sin ella su propio teléfono salía como
+// "de otra cuenta" y no podía continuar.
+router.post("/check-availability", registerRateLimit, optionalAuth, vendorsController.checkVendorAvailability);
 // Nombre de usuario en vivo (se consulta mientras se escribe, por eso su propio límite).
 router.get("/username-check", usernameCheckRateLimit, optionalAuth, vendorsController.checkUsername);
 // Auditoría de seguridad: estas 4 eran las únicas rutas "/me/*" de este

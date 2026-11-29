@@ -1,30 +1,36 @@
-import crypto from "node:crypto";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
-import { encryptSecret } from "../lib/crypto.js";
-import { PRIORITY_CODE, canSendNow, enqueueDirect, getSession, isOptedOut, kindEnabled } from "../whatsapp/outbox.js";
+import { canSendNow, getSession, isOptedOut, kindEnabled } from "../whatsapp/outbox.js";
 import { normalizePhone, samePhone } from "../whatsapp/phone.js";
-import { CODE_MINUTES, verificationText } from "../whatsapp/templates.js";
+import { CODE_MINUTES, hashCode, newCode } from "../services/whatsappVerify.service.js";
 
-// Confirmación de WhatsApp de una cuenta (su teléfono) o de una tienda (su WhatsApp). Un número solo recibe
-// avisos por WhatsApp después de que su dueño escribe aquí el código que le llegó a ese mismo número.
+// Verificación del WhatsApp de una cuenta (su teléfono), de una tienda (su WhatsApp) o de un usuario del equipo. Un número solo
+// recibe avisos después de que su dueño nos envía, desde ese mismo número, el código que se le enseña aquí
+// (services/whatsappVerify.service.js). La plataforma no escribe primero.
 
-const RESEND_SEC = 60;
-const MAX_TRIES = 5;
-const PER_PHONE_HOURLY = 3;
-const PER_ACCOUNT_HOURLY = 5;
-// Cuánto espera la respuesta a que el proceso de WhatsApp diga si el código salió.
-const WAIT_SEND_MS = 15_000;
+// Códigos que puede pedir una cuenta por hora (generarlos no envía nada; el tope evita llenar la tabla).
+const PER_ACCOUNT_HOURLY = 15;
 
-const targetSchema = z.object({ target: z.enum(["user", "vendor"]) });
-const confirmSchema = targetSchema.extend({ code: z.string().trim().regex(/^\d{6}$/, "El código tiene 6 números.") });
+const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff"]), staffId: z.string().max(40).optional() });
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A quién se le confirma el número: la cuenta que hizo la solicitud, o la tienda de la que esa cuenta es dueña.
-async function subjectOf(req, target) {
+async function subjectOf(req, target, staffId) {
+  if (target === "staff") {
+    // El personal solo puede el suyo (se ignora staffId); el dueño, el de su propio equipo.
+    const where = req.user.role === "VENDOR_STAFF" ? { userId: req.user.id } : { id: staffId ?? "", vendor: { userId: req.user.id } };
+    const staff = await prisma.vendorStaff.findFirst({
+      where,
+      select: { id: true, userId: true, vendorId: true, isActive: true, phone: true, whatsappTables: true, whatsappVerifiedPhone: true, whatsappVerifiedAt: true, vendor: { select: { deletedAt: true } } },
+    });
+    if (!staff || !staff.isActive || staff.vendor.deletedAt) throw new AppError("Usuario no encontrado.", 404);
+    return {
+      target: "STAFF", userId: staff.userId, vendorId: staff.vendorId, phone: normalizePhone(staff.phone),
+      verifiedPhone: staff.whatsappVerifiedPhone, verifiedAt: staff.whatsappVerifiedAt, tablesOn: staff.whatsappTables,
+      save: (data) => prisma.vendorStaff.update({ where: { id: staff.id }, data }),
+    };
+  }
   if (target === "vendor") {
     const vendor = await prisma.vendor.findUnique({
       where: { userId: req.user.id },
@@ -59,8 +65,8 @@ export async function getAvailability(req, res) {
 }
 
 export async function getStatus(req, res) {
-  const { target } = targetSchema.parse(req.query);
-  const subject = await subjectOf(req, target);
+  const { target, staffId } = targetSchema.parse(req.query);
+  const subject = await subjectOf(req, target, staffId);
   const verified = Boolean(subject.phone && subject.verifiedPhone && samePhone(subject.verifiedPhone, subject.phone));
   const optedOut = subject.phone ? await isOptedOut(subject.phone) : false;
   res.json({
@@ -72,132 +78,93 @@ export async function getStatus(req, res) {
     optedOut,
     // Solo tiendas: le llegan si confirmó el número de ahora (o el admin se los activó), no los apagó y no respondió BAJA.
     ...(subject.target === "VENDOR" ? { noticesOn: Boolean(verified && !subject.noticesOff && !optedOut) } : {}),
+    ...(subject.target === "STAFF" ? { noticesOn: Boolean(verified && subject.tablesOn && !optedOut) } : {}),
     // Solo personas: si eligió recibir ofertas y recordatorios de tiendas por WhatsApp (Bloque 157).
     ...(subject.target === "USER" ? { promos: Boolean(subject.promos) } : {}),
   });
 }
 
 export async function startVerification(req, res) {
-  const { target } = targetSchema.parse(req.body);
-  const subject = await subjectOf(req, target);
+  const { target, staffId } = targetSchema.parse(req.body);
+  const subject = await subjectOf(req, target, staffId);
   if (!subject.phone) throw new AppError("Primero guarda un número de teléfono.", 400);
   const session = await getSession();
-  // El número vinculado es el que envía: un mensaje a sí mismo cae en su chat propio y el teléfono no avisa.
+  // El número vinculado es el de la plataforma: no puede verificarse escribiéndose a sí mismo.
   if (samePhone(subject.phone, session.phone)) {
     throw new AppError("Ese es el número desde el que Baznova envía los mensajes. Para recibir avisos usa otro número.", 400, { reason: "PLATFORM_NUMBER" });
   }
-  if (!codesAvailable(session)) {
-    throw new AppError("Ahora mismo no podemos enviar códigos por WhatsApp. Prueba más tarde.", 409);
+  if (!codesAvailable(session) || !session.phone) {
+    throw new AppError("Ahora mismo no se pueden verificar números de WhatsApp. Prueba más tarde.", 409);
   }
-
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
-  const [last, byPhone, byAccount] = await Promise.all([
-    prisma.whatsappVerification.findFirst({
-      where: { userId: subject.userId, target: subject.target, consumedAt: null },
-      orderBy: { createdAt: "desc" },
-      select: { createdAt: true },
-    }),
-    prisma.whatsappVerification.count({ where: { phone: subject.phone, createdAt: { gt: hourAgo } } }),
-    prisma.whatsappVerification.count({ where: { userId: subject.userId, createdAt: { gt: hourAgo } } }),
-  ]);
-  const sinceLast = last ? (Date.now() - last.createdAt.getTime()) / 1000 : Infinity;
-  if (sinceLast < RESEND_SEC) {
-    const retryInSec = Math.ceil(RESEND_SEC - sinceLast);
-    throw new AppError(`Espera ${retryInSec} segundos para pedir otro código.`, 429, { retryInSec });
-  }
-  if (byPhone >= PER_PHONE_HOURLY || byAccount >= PER_ACCOUNT_HOURLY) {
+  if ((await prisma.whatsappVerification.count({ where: { userId: subject.userId, createdAt: { gt: hourAgo } } })) >= PER_ACCOUNT_HOURLY) {
     throw new AppError("Ya pediste varios códigos. Espera una hora y prueba de nuevo.", 429);
   }
 
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = newCode();
   const verification = await prisma.whatsappVerification.create({
     data: {
       target: subject.target, userId: subject.userId, vendorId: subject.vendorId, phone: subject.phone,
-      codeHash: await bcrypt.hash(code, 10), expiresAt: new Date(Date.now() + CODE_MINUTES * 60 * 1000),
+      codeHash: hashCode(code), expiresAt: new Date(Date.now() + CODE_MINUTES * 60 * 1000),
     },
   });
-  // El código viaja cifrado en la cola: en el historial del admin solo se ve la etiqueta.
-  const message = await enqueueDirect({
-    phone: subject.phone, kind: "verify", audience: subject.target === "VENDOR" ? "VENDOR" : req.user.role === "ADMIN" ? "ADMIN" : "CLIENT",
-    userId: subject.userId, vendorId: subject.vendorId, body: "Código de confirmación",
-    secret: encryptSecret(verificationText(code)), priority: PRIORITY_CODE, ttlMs: 3 * 60 * 1000,
-  });
-  await prisma.whatsappVerification.update({ where: { id: verification.id }, data: { messageId: message.id } });
-
-  const sent = { sent: true, phone: subject.phone, expiresInSec: CODE_MINUTES * 60, resendInSec: RESEND_SEC };
-  const deadline = Date.now() + WAIT_SEND_MS;
-  while (Date.now() < deadline) {
-    await sleep(500);
-    const row = await prisma.whatsappMessage.findUnique({ where: { id: message.id }, select: { status: true, lastError: true } });
-    if (!row || row.status === "SENT") return res.json(sent);
-    if (row.status === "PENDING" || row.status === "SENDING") continue;
-    // No salió: ese intento ya no cuenta para la espera entre códigos, así la persona corrige el número y prueba otra vez.
-    await prisma.whatsappVerification.update({ where: { id: verification.id }, data: { consumedAt: new Date() } });
-    if (row.status === "SKIPPED" && row.lastError === "NO_WHATSAPP") {
-      throw new AppError("Ese número no tiene WhatsApp. Revisa el número o usa otro.", 422, { reason: "NO_WHATSAPP" });
-    }
-    throw new AppError("No pudimos enviar el código. Prueba de nuevo en un momento.", 502);
-  }
-  // Sigue en la cola: sale en cuanto pueda, y el código sirve igual.
-  res.json({ ...sent, delayed: true });
+  const platformPhone = normalizePhone(session.phone);
+  // El mensaje ya va escrito: en WhatsApp la persona solo toca Enviar.
+  const link = `https://wa.me/${platformPhone.slice(1)}?text=${encodeURIComponent(`Verificar mi WhatsApp: ${code}`)}`;
+  res.json({ id: verification.id, code, phone: subject.phone, platformPhone, link, expiresInSec: CODE_MINUTES * 60 });
 }
 
-export async function confirmVerification(req, res) {
-  const { target, code } = confirmSchema.parse(req.body);
-  const subject = await subjectOf(req, target);
-  const verification = await prisma.whatsappVerification.findFirst({
-    where: { userId: subject.userId, target: subject.target, consumedAt: null, expiresAt: { gt: new Date() } },
-    orderBy: { createdAt: "desc" },
-  });
-  if (!verification) throw new AppError("El código venció. Pide uno nuevo.", 400, { reason: "EXPIRED" });
-  if (!subject.phone || !samePhone(verification.phone, subject.phone)) {
-    throw new AppError("El número cambió después de pedir el código. Pide uno nuevo.", 409, { reason: "PHONE_CHANGED" });
-  }
-  if (verification.attempts >= MAX_TRIES) {
-    throw new AppError("Demasiados intentos. Pide un código nuevo.", 429, { reason: "TOO_MANY" });
-  }
-  if (!(await bcrypt.compare(code, verification.codeHash))) {
-    const updated = await prisma.whatsappVerification.update({
-      where: { id: verification.id }, data: { attempts: { increment: 1 } }, select: { attempts: true },
-    });
-    const left = Math.max(0, MAX_TRIES - updated.attempts);
-    throw new AppError(
-      left ? `Código incorrecto. Te quedan ${left} ${left === 1 ? "intento" : "intentos"}.` : "Código incorrecto. Pide un código nuevo.",
-      400, { reason: "WRONG_CODE", left },
-    );
-  }
-
-  const verifiedAt = new Date();
-  // updateMany con consumedAt null: si dos solicitudes llegan a la vez con el mismo código, solo una lo usa.
-  const used = await prisma.whatsappVerification.updateMany({ where: { id: verification.id, consumedAt: null }, data: { consumedAt: verifiedAt } });
-  if (!used.count) throw new AppError("El código venció. Pide uno nuevo.", 400, { reason: "EXPIRED" });
-  await subject.save({ whatsappVerifiedPhone: subject.phone, whatsappVerifiedAt: verifiedAt, ...(subject.target === "VENDOR" ? { whatsappNoticesOff: false } : {}) });
-  // Quien confirma de nuevo quiere los avisos: se quita la baja que hubiera dado antes respondiendo BAJA.
-  await prisma.whatsappOptOut.deleteMany({ where: { phone: subject.phone } });
-  res.json({ verified: true, phone: subject.phone, verifiedAt });
+// Cómo va una verificación. La pantalla pregunta cada pocos segundos mientras espera el mensaje.
+export async function getVerificationState(req, res) {
+  const { target, staffId, id } = targetSchema.extend({ id: z.string().max(40) }).parse(req.query);
+  const subject = await subjectOf(req, target, staffId);
+  const row = await prisma.whatsappVerification.findFirst({ where: { id, userId: subject.userId, target: subject.target } });
+  if (!row) throw new AppError("Ese código ya no existe. Pide uno nuevo.", 404);
+  const verifiedNow = subject.phone && subject.verifiedPhone && samePhone(subject.verifiedPhone, subject.phone);
+  if (row.verifiedAt || (row.consumedAt && verifiedNow)) return res.json({ state: "VERIFIED" });
+  if (!subject.phone || !samePhone(row.phone, subject.phone)) return res.json({ state: "PHONE_CHANGED" });
+  if (row.consumedAt || row.expiresAt.getTime() <= Date.now()) return res.json({ state: "EXPIRED" });
+  // Llegó, pero desde otro número ("?" = WhatsApp no dejó ver cuál).
+  if (row.fromPhone) return res.json({ state: "WRONG_NUMBER", from: row.fromPhone === "?" ? null : row.fromPhone.slice(-4) });
+  res.json({ state: "WAITING" });
 }
 
 export async function disableWhatsapp(req, res) {
-  const { target } = targetSchema.parse(req.body);
-  const subject = await subjectOf(req, target);
+  const { target, staffId } = targetSchema.parse(req.body);
+  const subject = await subjectOf(req, target, staffId);
   // La tienda apaga sus avisos sin perder el número confirmado: si los vuelve a encender no le pedimos otro código.
   if (subject.target === "VENDOR") await subject.save({ whatsappNoticesOff: true });
+  else if (subject.target === "STAFF") await subject.save({ whatsappTables: false });
   else await subject.save({ whatsappVerifiedPhone: null, whatsappVerifiedAt: null });
   res.json({ verified: false, noticesOn: false });
 }
 
-// La tienda vuelve a encender los avisos que había apagado. Sin código solo si ese mismo número ya está confirmado: un número
-// nuevo, o uno que respondió BAJA, se confirma con el código (así se sabe que quiere recibir mensajes).
+// La tienda vuelve a encender los avisos que había apagado. Sin verificar de nuevo solo si ese mismo número ya está confirmado:
+// un número nuevo, o uno que respondió BAJA, se verifica otra vez (así se sabe que quiere recibir mensajes).
 export async function enableVendorWhatsapp(req, res) {
   const subject = await subjectOf(req, "vendor");
   if (!subject.phone) throw new AppError("Primero guarda el WhatsApp de la tienda.", 400);
   if (!subject.verifiedPhone || !samePhone(subject.verifiedPhone, subject.phone)) {
-    throw new AppError("Confirma tu WhatsApp con un código para recibir avisos.", 409, { reason: "NEEDS_CODE" });
+    throw new AppError("Verifica tu WhatsApp para recibir avisos.", 409, { reason: "NEEDS_CODE" });
   }
   if (await isOptedOut(subject.phone)) {
-    throw new AppError("Respondiste BAJA desde este número. Para volver a recibir avisos confírmalo con un código.", 409, { reason: "OPTED_OUT" });
+    throw new AppError("Respondiste BAJA desde este número. Para volver a recibir avisos verifícalo otra vez.", 409, { reason: "OPTED_OUT" });
   }
   await subject.save({ whatsappNoticesOff: false });
+  res.json({ noticesOn: true });
+}
+
+// Volver a encender los avisos de mesa de un usuario del equipo: sin código solo si ese mismo número ya está confirmado.
+export async function enableStaffWhatsapp(req, res) {
+  const { staffId } = z.object({ staffId: z.string().max(40).optional() }).parse(req.body ?? {});
+  const subject = await subjectOf(req, "staff", staffId);
+  if (!subject.phone || !subject.verifiedPhone || !samePhone(subject.verifiedPhone, subject.phone)) {
+    throw new AppError("Verifica el WhatsApp para recibir avisos.", 409, { reason: "NEEDS_CODE" });
+  }
+  if (await isOptedOut(subject.phone)) {
+    throw new AppError("Desde ese número se respondió BAJA. Para volver a recibir avisos verifícalo otra vez.", 409, { reason: "OPTED_OUT" });
+  }
+  await subject.save({ whatsappTables: true });
   res.json({ noticesOn: true });
 }
 
@@ -209,10 +176,10 @@ export async function setWhatsappPromos(req, res) {
   const subject = await subjectOf(req, "user");
   if (on) {
     if (!subject.phone || !subject.verifiedPhone || !samePhone(subject.verifiedPhone, subject.phone)) {
-      throw new AppError("Primero confirma tu WhatsApp con un código.", 409, { reason: "NEEDS_CODE" });
+      throw new AppError("Primero verifica tu WhatsApp.", 409, { reason: "NEEDS_CODE" });
     }
     if (await isOptedOut(subject.phone)) {
-      throw new AppError("Respondiste BAJA desde este número. Para volver a recibir mensajes confírmalo con un código.", 409, { reason: "OPTED_OUT" });
+      throw new AppError("Respondiste BAJA desde este número. Para volver a recibir mensajes verifícalo otra vez.", 409, { reason: "OPTED_OUT" });
     }
   }
   await subject.save({ whatsappPromos: on });

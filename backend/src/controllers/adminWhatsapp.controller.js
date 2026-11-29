@@ -248,7 +248,7 @@ export async function activateVendorWhatsapp(req, res) {
   const phone = normalizePhone(vendor.whatsapp);
   if (!phone) throw new AppError("La tienda no tiene un WhatsApp válido. Corrígelo antes de activar los avisos.", 400);
   if (await isOptedOut(phone)) {
-    throw new AppError("Esta tienda respondió BAJA. Solo ella puede volver a activarlos desde su perfil, con un código.", 409);
+    throw new AppError("Esta tienda respondió BAJA. Solo ella puede volver a activarlos, verificando su número desde su perfil.", 409);
   }
   await prisma.vendor.update({ where: { id: vendor.id }, data: { whatsappVerifiedPhone: phone, whatsappVerifiedAt: new Date(), whatsappNoticesOff: false } });
   await enqueueVendorNotice(vendor.id, {

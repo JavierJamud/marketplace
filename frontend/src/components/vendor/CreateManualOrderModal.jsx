@@ -1,19 +1,17 @@
 import { useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { offlineRequest, QUEUED_TEXT, QUEUED_TITLE } from "../../lib/offlineQueue.js";
 import { X, Plus, Trash2 } from "lucide-react";
 import { api } from "../../lib/api.js";
+import { formatAccountTotal, formatPrice } from "../../lib/format.js";
 import { generateId } from "../../lib/uuid.js";
 import { Button } from "../ui/Button.jsx";
 import { Select } from "../ui/Select.jsx";
 import { Input } from "../ui/Input.jsx";
 import { UnsavedChangesModal } from "../UnsavedChangesModal.jsx";
 import { useDirtyModal } from "../../lib/useDirtyModal.js";
-
-function fmtCUP(n) {
-  return `${Number(n).toLocaleString("es-CU")} CUP`;
-}
 
 // Bloque 173 (pedido explícito — "también agreguemos que el camarero puede
 // crear un nuevo pedido asignado para una mesa en específico ya que a lo
@@ -27,6 +25,8 @@ function fmtCUP(n) {
 // items juntos en un solo request.
 export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated }) {
   const queryClient = useQueryClient();
+  // Moneda de la tienda: la de lo que se escribe a mano (el servidor guarda la misma).
+  const { vendor } = useOutletContext() ?? {};
   const [items, setItems] = useState([]);
   const [customerName, setCustomerName] = useState("");
   const [productId, setProductId] = useState("");
@@ -44,13 +44,13 @@ export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated
     const quantity = Number(qty) || 1;
     if (manualMode) {
       if (!manualName.trim() || !(Number(manualPrice) > 0)) return;
-      setItems((rows) => [...rows, { key: generateId(), name: manualName.trim(), price: Number(manualPrice), quantity }]);
+      setItems((rows) => [...rows, { key: generateId(), name: manualName.trim(), price: Number(manualPrice), currency: vendor?.currency ?? "CUP", quantity }]);
       setManualName("");
       setManualPrice("");
     } else {
       const product = (products ?? []).find((p) => p.id === productId);
       if (!product) return;
-      setItems((rows) => [...rows, { key: generateId(), productId: product.id, name: product.name, price: Number(product.price), quantity }]);
+      setItems((rows) => [...rows, { key: generateId(), productId: product.id, name: product.name, price: Number(product.price), currency: product.currency, quantity }]);
       setProductId("");
     }
     setQty("1");
@@ -60,7 +60,6 @@ export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated
     setItems((rows) => rows.filter((r) => r.key !== key));
   }
 
-  const total = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
 
   const create = useMutation({
     // Sin conexión también se ejecuta: la cola guarda la operación (lib/offlineQueue.js).
@@ -128,7 +127,7 @@ export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated
                   {it.quantity} × {it.name}
                 </span>
                 <div className="flex items-center gap-2">
-                  <span className="font-semibold text-on-surface-variant">{fmtCUP(it.price * it.quantity)}</span>
+                  <span className="font-semibold text-on-surface-variant">{formatPrice(it.price * it.quantity, it.currency)}</span>
                   <button onClick={() => removeRow(it.key)} className="text-error hover:opacity-70">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -137,7 +136,7 @@ export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated
             ))}
             <div className="flex items-center justify-between border-t border-surface-container-high pt-2">
               <span className="text-[13px] font-semibold text-on-surface-variant">Total</span>
-              <span className="text-[16px] font-bold text-primary">{fmtCUP(total)}</span>
+              <span className="text-[16px] font-bold text-primary">{formatAccountTotal(items)}</span>
             </div>
           </div>
         )}
@@ -168,7 +167,7 @@ export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated
                   <option value="">Elige un producto...</option>
                   {(products ?? []).map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} · {fmtCUP(p.price)}
+                      {p.name} · {formatPrice(p.price, p.currency)}
                     </option>
                   ))}
                 </Select>

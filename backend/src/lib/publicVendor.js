@@ -75,6 +75,9 @@ export const PRIVATE_VENDOR_FIELDS = [
   "whatsappVerifiedAt",
   // Si la tienda apagó sus avisos por WhatsApp: solo le sirve a ella y al admin.
   "whatsappNoticesOff",
+  // Avisos de mesa por WhatsApp (Bloque 171): ajustes internos de la tienda.
+  "tableReminderMinutes",
+  "whatsappTablesToStore",
 ];
 
 // Columnas de Vendor revisadas que sí ve el público (la ficha de la tienda, el listado, el carrito y el checkout). Una

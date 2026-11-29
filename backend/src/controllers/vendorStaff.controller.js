@@ -16,6 +16,7 @@ import { VENDOR_SECTION_KEYS, pruneSectionPermissions, withStaffTypeSections } f
 import { assertPlanAllows, getPlanLimit } from "../lib/planConfig.js";
 import { plansOffering, plansSentence } from "../lib/planUpsell.js";
 import { deleteUploadedImages } from "../lib/uploadFiles.js";
+import { samePhone } from "../whatsapp/phone.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const STAFF_PHOTO_UPLOAD_DIR = join(__dirname, "..", "..", "uploads", "vendor-staff");
@@ -27,9 +28,11 @@ export const STAFF_PHOTO_UPLOAD_DIR = join(__dirname, "..", "..", "uploads", "ve
 // requireRole("VENDOR","ADMIN"), nunca requireVendorAccess — evita que un
 // usuario con acceso pueda crear una puerta trasera para sí mismo).
 
+const whatsappConfirmed = (staff) => !!staff.whatsappVerifiedPhone && samePhone(staff.whatsappVerifiedPhone, staff.phone);
+
 function publicStaff(staff) {
   const { user, ...rest } = staff;
-  return { ...rest, email: user.email, fullName: user.fullName, isSuspended: user.isSuspended, lastLoginAt: user.lastLoginAt };
+  return { ...rest, whatsappConfirmed: whatsappConfirmed(staff), email: user.email, fullName: user.fullName, isSuspended: user.isSuspended, lastLoginAt: user.lastLoginAt };
 }
 
 export async function listMyStaff(req, res) {
@@ -88,6 +91,8 @@ const createStaffSchema = z.object({
     .enum(["true", "false"])
     .optional()
     .transform((v) => (v === undefined ? undefined : v === "true")),
+  // Bloque 171: avisos de mesa a su WhatsApp ("true"/"false", FormData). No sale nada hasta que confirme el número con código.
+  whatsappTables: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
   // Bloque 183: llega como JSON stringificado dentro de un FormData (va
   // junto con la foto, multipart/form-data) — nunca un array real en el
   // body de multer.
@@ -192,6 +197,7 @@ export async function createMyStaff(req, res) {
         phone: data.phone?.trim() || null,
         staffType: data.staffType,
         receivesOrderNotifications,
+        whatsappTables: data.whatsappTables,
         pointId: data.pointId,
         createdByUserId: req.user.id,
       },
@@ -240,6 +246,7 @@ const updateStaffSchema = z.object({
   // Bloque 205: PATCH normal (JSON), a diferencia de createStaffSchema —
   // acá sí llega como boolean real, no string.
   receivesOrderNotifications: z.boolean().optional(),
+  whatsappTables: z.boolean().optional(),
   // null = toda la tienda.
   pointId: z.string().max(40).nullable().optional(),
 });
@@ -309,6 +316,7 @@ export async function updateMyStaff(req, res) {
         ...(data.phone !== undefined ? { phone: data.phone?.trim() || null } : {}),
         ...(data.staffType !== undefined ? { staffType: data.staffType } : {}),
         ...(data.receivesOrderNotifications !== undefined ? { receivesOrderNotifications: data.receivesOrderNotifications } : {}),
+        ...(data.whatsappTables !== undefined ? { whatsappTables: data.whatsappTables } : {}),
         ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
         sectionPermissions: pruneSectionPermissions(nextSections, nextPermissions),
       },
@@ -422,7 +430,7 @@ export async function getMyStaffSessions(req, res) {
 export async function getMyStaffProfile(req, res) {
   const staff = await prisma.vendorStaff.findUnique({
     where: { userId: req.user.id },
-    include: { vendor: { select: { companyName: true, logoUrl: true } }, user: { select: { email: true, fullName: true } } },
+    include: { vendor: { select: { companyName: true, logoUrl: true, isRestaurant: true } }, user: { select: { email: true, fullName: true } } },
   });
   if (!staff) throw new AppError("No se encontró tu perfil de usuario.", 404);
 
@@ -452,6 +460,8 @@ export async function getMyStaffProfile(req, res) {
     // puntual — ver VendorLayout.jsx.
     receivesOrderNotifications: staff.receivesOrderNotifications,
     vendorName: staff.vendor.companyName,
+    isRestaurant: staff.vendor.isRestaurant,
+    phone: staff.phone,
     vendorLogoUrl: staff.vendor.logoUrl,
   });
 }

@@ -1,3 +1,4 @@
+import { withItemCurrencies } from "../lib/tableAccount.js";
 import { orderWhereAtPoint } from "../lib/staffPoint.js";
 import { prisma } from "../lib/prisma.js";
 import { lowButSellingWhere, outEverywhereWhere, placesOf, PLACES_SELECT, someStockWhere, stockStateOf } from "../lib/stockAlerts.js";
@@ -275,6 +276,7 @@ export async function searchVendorPanel(vendor, rawQ, sections, point = null) {
     else out[k] = values[i];
   });
   out.orders = out.orders.map((o) => ({ ...o, total: Number(o.total) }));
+  out.tableOrders = await withItemCurrencies(out.tableOrders, vendor.currency);
   out.posSales = out.posSales.map((s) => ({ ...s, total: Number(s.total) }));
   out.discountCodes = out.discountCodes.map((c) => ({ ...c, value: Number(c.value) }));
   out.reviews = out.reviews.map((r) => ({ ...r, comment: r.comment ? r.comment.slice(0, 90) : null }));

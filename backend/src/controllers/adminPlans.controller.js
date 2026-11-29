@@ -414,7 +414,7 @@ async function computeImpact(before, next, { moveTo = null, setDefault = false, 
     if (n.staffWithoutAccess) msg.push(`${plural(n.staffWithoutAccess, "usuario activo del equipo dejará", "usuarios activos del equipo dejarán")} de poder entrar al panel de su tienda.`);
     if (n.staffOverLimit) msg.push(`${plural(n.staffOverLimit, "usuario activo del equipo pasa", "usuarios activos del equipo pasan")} del nuevo tope: quedan en pausa (no entran al panel) hasta que la tienda desactive a alguien o cambie de plan.`);
     if (n.tablesDisabled) msg.push(`${plural(n.tablesDisabled, "mesa con QR dejará", "mesas con QR dejarán")} de aceptar pedidos.`);
-    if (n.tablesOverLimit) msg.push(`${plural(n.tablesOverLimit, "mesa pasa", "mesas pasan")} del nuevo tope: siguen funcionando, pero esas tiendas no podrán crear más.`);
+    if (n.tablesOverLimit) msg.push(`${plural(n.tablesOverLimit, "mesa pasa", "mesas pasan")} del nuevo tope: se guardan, pero dejan de mostrarse y de recibir pedidos hasta que el plan alcance para ellas.`);
     if (n.storeOffersTurnedOff) msg.push(`${plural(n.storeOffersTurnedOff, "oferta de tienda encendida se apagará", "ofertas de tienda encendidas se apagarán")} (las más viejas primero).`);
     if (n.discountCodesBlocked) msg.push(`${plural(n.discountCodesBlocked, "código de descuento activo dejará", "códigos de descuento activos dejarán")} de aplicarse en el carrito. Se conservan por si el plan los vuelve a incluir.`);
     if (n.cardSubscriptionsOldPrice) msg.push(`${plural(n.cardSubscriptionsOldPrice, "tienda paga", "tiendas pagan")} con tarjeta: Stripe les sigue cobrando el precio anterior hasta que cambien de suscripción.`);

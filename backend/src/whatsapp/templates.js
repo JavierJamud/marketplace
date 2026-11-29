@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { money } from "../lib/orderSummary.js";
 
 // Textos de los mensajes de WhatsApp. Todo sale de datos del sistema. La única parte escrita por IA es la motivación entre
 // semana (motivationText), que llega ya revisada desde jobs/vendorMotivation.job.js; si no llega, sale la plantilla fija.
@@ -126,6 +127,65 @@ export function vendorNoticeText(payload, ref) {
       VENDOR_LINK_LABEL[payload.category] ?? "Abrir tu panel",
     );
   return withFooter(lines, ref);
+}
+
+// ── Mesas (al personal) ──────────────────────────────────────────────────────────────────────────────────
+
+// Líneas de una cuenta de mesa: las iguales se juntan ("3 × Café"). `max` evita mensajes interminables.
+function tableLines(items, max = 15) {
+  const grouped = new Map();
+  for (const i of items ?? []) {
+    const key = `${i.name}|${i.price}|${i.currency}`;
+    const row = grouped.get(key);
+    if (row) row.quantity += i.quantity;
+    else grouped.set(key, { ...i });
+  }
+  const rows = [...grouped.values()];
+  const lines = rows.slice(0, max).map((i) => `• ${i.quantity} × ${clean(i.name, 60)} · ${money(Number(i.price) * i.quantity, i.currency)}`);
+  if (rows.length > max) lines.push(rows.length - max === 1 ? "y 1 producto más" : `y ${rows.length - max} productos más`);
+  return lines;
+}
+
+const accountLine = (data) => [`Cuenta #${data.orderNumber}`, data.customerName ? `Cliente: ${clean(data.customerName, 40)}` : null].filter(Boolean).join(" · ");
+
+// Cuenta nueva o consumo sumado a una cuenta abierta. `data`: { storeName, tableName, orderNumber, customerName, newItems,
+// items, total, opened, byName, pending, url }.
+export function tableAccountText(data, ref) {
+  const title = data.opened
+    ? `${clean(data.tableName, 40)} · ${data.byName ? "Cuenta abierta" : "Pedido nuevo"}`
+    : `${clean(data.tableName, 40)} · ${data.byName ? "Se sumó consumo" : "Pidió más"}`;
+  return withFooter(tidy([
+    heading(data.opened ? "🍽️" : "➕", title),
+    clean(data.storeName, 60),
+    accountLine(data),
+    data.byName ? `Lo agregó: ${clean(data.byName, 40)}` : null,
+    "",
+    data.opened ? null : "Recién pedido:",
+    ...tableLines(data.newItems),
+    ...(data.opened ? [] : ["", "La cuenta completa:", ...tableLines(data.items)]),
+    "",
+    `Total de la cuenta: *${clean(data.total, 80)}*`,
+    data.pending ? "Falta confirmarlo en el panel." : null,
+    "",
+    `Ver la cuenta: ${link(data.url)}`,
+  ]), ref);
+}
+
+// Cuenta abierta sin actividad (jobs/tableReminder.job.js).
+export function tableReminderText(data, ref) {
+  return withFooter(tidy([
+    heading("⏰", `${clean(data.tableName, 40)} · ${data.pending ? "Pedido sin confirmar" : "Cuenta sin cobrar"}`),
+    clean(data.storeName, 60),
+    accountLine(data),
+    `Lleva ${data.minutes} min sin actividad.`,
+    "",
+    ...tableLines(data.items),
+    "",
+    `Total: *${clean(data.total, 80)}*`,
+    data.pending ? "Confírmalo o cancélalo en el panel." : "Si ya pagaron, márcala como cobrada para liberar la mesa.",
+    "",
+    `Ver la cuenta: ${link(data.url)}`,
+  ]), ref);
 }
 
 // ── Clientes ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -477,10 +537,16 @@ export function broadcastText({ companyName, message, url }, ref) {
 
 // ── Mensajes sueltos ──────────────────────────────────────────────────────────────────────────────────────
 
-export const CODE_MINUTES = 10;
+// Respuestas a quien verifica su número (services/whatsappVerify.service.js). La persona escribió primero: son cortas.
+export function verifiedReplyText({ target, storeName }) {
+  const what = target === "STAFF"
+    ? `Desde ahora te llegan aquí los avisos de las mesas${storeName ? ` de ${clean(storeName, 60)}` : ""}.`
+    : "Desde ahora tus avisos pueden llegarte aquí.";
+  return [heading("✅", "WhatsApp verificado"), what, "Vuelve a Baznova para continuar. Guarda este número en tus contactos.", "", "_Responde BAJA cuando quieras para dejar de recibir avisos._"].join("\n");
+}
 
-export function verificationText(code) {
-  return `🔐 Tu código de Baznova es *${code}*\n\nEscríbelo en la web para confirmar este WhatsApp. Vence en ${CODE_MINUTES} minutos. Si no lo pediste, ignora este mensaje.`;
+export function wrongNumberReplyText(lastDigits) {
+  return [heading("⚠️", "Ese código es de otro número"), `Se pidió para el número que termina en ${lastDigits}. Envíalo desde ese WhatsApp o corrige el número en Baznova.`].join("\n");
 }
 
 export function testText() {

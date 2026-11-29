@@ -46,7 +46,7 @@ const WHATSAPP_TEMPLATE = {
     "<ol>",
     "<li>Toca <strong>Activar ahora</strong>.</li>",
     "<li>En «Avisos de la tienda por WhatsApp», enciende el interruptor.</li>",
-    "<li>Escribe el código de 6 números que te llega a tu WhatsApp.</li>",
+    "<li>Toca <strong>Abrir WhatsApp</strong>, envía el mensaje que aparece escrito y vuelve al panel.</li>",
     "</ol>",
     "<p>Ahí también te llegará el resumen de tu semana. Puedes apagarlo cuando quieras desde tu perfil.</p>",
   ].join("\n"),

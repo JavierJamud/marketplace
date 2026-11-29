@@ -6,6 +6,7 @@ import { offlineRequest, QUEUED_TEXT, QUEUED_TITLE } from "../../lib/offlineQueu
 import { X, Plus, Minus, Trash2, CheckCircle2, DollarSign, History, UtensilsCrossed, Store, ChevronRight, AlertTriangle } from "lucide-react";
 import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
+import { formatAccountTotal, formatPrice } from "../../lib/format.js";
 import { Button } from "../ui/Button.jsx";
 import { Select } from "../ui/Select.jsx";
 import { Input } from "../ui/Input.jsx";
@@ -13,9 +14,6 @@ import { ConfirmModal } from "../ConfirmModal.jsx";
 import { canWriteSection } from "../../lib/vendorSections.js";
 import { CardListSkeleton } from "../ui/Skeleton.jsx";
 
-function fmtCUP(n) {
-  return `${Number(n).toLocaleString("es-CU")} CUP`;
-}
 
 const KITCHEN_STATUS_LABEL = { RECEIVED: "Recibido", PREPARING: "Preparando", READY: "Listo" };
 
@@ -393,7 +391,7 @@ export function TableOrderDetailModal({ orderId, tableLabel, onClose }) {
                         producto"): antes solo se veía el subtotal de la
                         línea — el precio unitario es el que realmente
                         ayuda a verificar la cuenta contra el menú. */}
-                    <p className="text-[11px] text-outline">{fmtCUP(it.price)} c/u</p>
+                    <p className="text-[11px] text-outline">{formatPrice(it.price, it.currency)} c/u</p>
                   </div>
                   <div className="flex flex-shrink-0 items-center gap-2">
                     {canEditThis && (
@@ -417,7 +415,7 @@ export function TableOrderDetailModal({ orderId, tableLabel, onClose }) {
                         </button>
                       </div>
                     )}
-                    <span className="font-semibold text-on-surface-variant">{fmtCUP(it.price * it.quantity)}</span>
+                    <span className="font-semibold text-on-surface-variant">{formatPrice(it.price * it.quantity, it.currency)}</span>
                     {canEditThis && (
                       <button onClick={() => setRemovingItem(it)} aria-label={`Quitar ${it.name} de la cuenta`} className="flex h-11 w-11 items-center justify-center rounded-full text-error hover:bg-error/10">
                         <Trash2 className="h-4 w-4" />
@@ -451,7 +449,7 @@ export function TableOrderDetailModal({ orderId, tableLabel, onClose }) {
 
         <div className="mt-3 flex items-center justify-between border-t border-surface-container-high pt-3">
           <span className="text-[13px] font-semibold text-on-surface-variant">Total a pagar</span>
-          <span className="text-[18px] font-bold text-primary">{fmtCUP(order.total)}</span>
+          <span className="text-[18px] font-bold text-primary">{formatAccountTotal(order.items)}</span>
         </div>
 
         {activity?.length > 0 && (
@@ -501,7 +499,7 @@ export function TableOrderDetailModal({ orderId, tableLabel, onClose }) {
                     <option value="">Elige un producto...</option>
                     {(products ?? []).map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} · {fmtCUP(p.price)}
+                        {p.name} · {formatPrice(p.price, p.currency)}
                       </option>
                     ))}
                   </Select>
@@ -541,7 +539,7 @@ export function TableOrderDetailModal({ orderId, tableLabel, onClose }) {
       <ConfirmModal
         open={confirmClose}
         title="¿Cobrar y liberar la mesa?"
-        message={`Se cierra la cuenta por ${fmtCUP(order.total)}: el cliente ya pagó y se retira. Esta acción libera la mesa para clientes nuevos.`}
+        message={`Se cierra la cuenta por ${formatAccountTotal(order.items)}: el cliente ya pagó y se retira. Esta acción libera la mesa para clientes nuevos.`}
         confirmLabel={clearTable.isPending ? "Cerrando..." : "Cobrar y liberar"}
         confirmDisabled={clearTable.isPending}
         onConfirm={() => clearTable.mutate()}

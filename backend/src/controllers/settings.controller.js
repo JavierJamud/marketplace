@@ -17,10 +17,10 @@ import { clearPublicCache } from "../middleware/publicCache.js";
 import { resolveSessionUser } from "../middleware/auth.js";
 import { normalizeSocialLinks } from "../lib/socialLinks.js";
 
-// Bloque 294: tope de mesas de cada plan (null = sin tope), para los formularios del restaurante. Solo de los planes que
+// Bloque 294: tope de mesas de cada plan (null = sin tope, 0 = sin mesas con QR), para los formularios del restaurante. Solo de los planes que
 // quien pide puede ver con detalle (ver plansForViewer).
 function tablesLimitByPlan(detailedPlans) {
-  return Object.fromEntries(detailedPlans.map((c) => [c.planType, c.maxTables ?? null]));
+  return Object.fromEntries(detailedPlans.map((c) => [c.planType, c.allowQrTables === false ? 0 : c.maxTables ?? null]));
 }
 
 // GET /settings es público. Antes mandaba la fila completa de TODOS los planes no archivados, también los ocultos

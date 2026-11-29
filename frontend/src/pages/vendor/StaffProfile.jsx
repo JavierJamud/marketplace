@@ -10,6 +10,7 @@ import { DeleteAccountCard } from "../../components/DeleteAccountCard.jsx";
 import { NotificationSettings } from "../../components/pwa/NotificationSettings.jsx";
 import { APPS } from "../../lib/pwa.js";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
+import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
 
 function imgUrl(path) {
   if (!path) return null;
@@ -129,6 +130,12 @@ export default function StaffProfile() {
           {changePassword.isPending ? "Guardando..." : "Cambiar contraseña"}
         </Button>
       </div>
+
+      {profile.isRestaurant && (
+        <div className="mb-5">
+          <WhatsappVerifyCard target="staff" noPhoneText={`Pide a ${profile.vendorName} que agregue tu número de WhatsApp en tu usuario.`} />
+        </div>
+      )}
 
       <div className="mb-5">
         <NotificationSettings app={APPS.tienda} />

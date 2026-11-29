@@ -16,6 +16,18 @@ export function formatPrice(amount, currency = "CUP") {
   return `${Number(amount).toLocaleString("es-CU")} ${symbol}`;
 }
 
+// Total de una cuenta de mesa: sus líneas ya traen precio y moneda, y no hay tipo de cambio, así que cada moneda va aparte
+// ("1.200 CUP + 25 USD").
+export function formatAccountTotal(items, fallbackCurrency = "CUP") {
+  const totals = new Map();
+  for (const i of items ?? []) {
+    const currency = i.currency ?? fallbackCurrency;
+    totals.set(currency, (totals.get(currency) ?? 0) + Number(i.price) * i.quantity);
+  }
+  if (!totals.size) return formatPrice(0, fallbackCurrency);
+  return [...totals].map(([currency, amount]) => formatPrice(amount, currency)).join(" + ");
+}
+
 // Agrupa una lista de { price, priceTiers, quantity, currency } por moneda y
 // devuelve algo como "1,200 CUP + 25 USD" — usado en Cart.jsx/Checkout.jsx
 // para no fabricar un total único cuando el carrito mezcla productos en más

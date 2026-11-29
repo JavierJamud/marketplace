@@ -6,7 +6,8 @@ import { digitsOf } from "../phone.js";
 // - Muestra un QR falso y se "conecta" solo a los WHATSAPP_MOCK_SCAN_MS (6 s si no se indica).
 // - Los números que terminan en 0000 no tienen WhatsApp. Los que terminan en 9999 fallan al enviar.
 // - Cada mensaje "enviado" se imprime completo en la consola del proceso.
-// - WHATSAPP_MOCK_INBOX: archivo de texto con líneas "+5355512345|BAJA" que simulan respuestas que llegan.
+// - WHATSAPP_MOCK_INBOX: archivo de texto con líneas "+5355512345|BAJA" que simulan mensajes que llegan. Con
+//   "lid:5355512345|texto" llega sin teléfono, solo con un id interno (que corresponde a ese número).
 
 const LINKED_KEY = "mock-linked";
 const MOCK_PHONE = "+5350000001";
@@ -30,7 +31,8 @@ export function createMockDriver({ onQr, onOpen, onText }) {
       }
       for (const line of lines.slice(readLines)) {
         const [phone, ...rest] = line.split("|");
-        onText({ phone: `+${digitsOf(phone)}`, text: rest.join("|") });
+        if (phone.startsWith("lid:")) onText({ phone: null, lid: `${digitsOf(phone)}@lid`, text: rest.join("|") });
+        else onText({ phone: `+${digitsOf(phone)}`, text: rest.join("|") });
       }
       readLines = lines.length;
     }, 1000));
@@ -66,5 +68,7 @@ export function createMockDriver({ onQr, onOpen, onText }) {
     return `MOCK-${Date.now()}-${sequence}`;
   }
 
-  return { start, stop, logout: stop, resolveJid, sendText };
+  const isContact = async (phone, lid) => digitsOf(phone) === lid.split("@")[0];
+
+  return { start, stop, logout: stop, resolveJid, sendText, isContact };
 }

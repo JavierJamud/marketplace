@@ -8,6 +8,11 @@ import { sendTableOrderStatusEmail } from "../lib/email.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { isVendorOpenNow } from "../services/schedule.service.js";
 import { assertPlanAllows, getPlanLimit, planAllows } from "../lib/planConfig.js";
+import { isTableInPlan, tableCapOf } from "../lib/tableQuota.js";
+import { withItemCurrencies } from "../lib/tableAccount.js";
+import { announceTableAccount, staffIdsAllowedByPlan } from "../services/tableNotify.service.js";
+import { VENDOR_NOTICE_SELECT, canSendNow, getSession, kindEnabled, vendorNoticePhone } from "../whatsapp/outbox.js";
+import { samePhone } from "../whatsapp/phone.js";
 import { assertVendorAcceptsOrders, isBillingOverdue } from "../services/planBilling.service.js";
 
 // Bloque 185 (pedido explícito — "se podrán identificar tanto para el
@@ -55,8 +60,8 @@ import { assertVendorAcceptsOrders, isBillingOverdue } from "../services/planBil
 // esas líneas descuentan en el momento: al aceptar la cuenta se volvían a
 // descontar, y al cancelarla en Recibido no se devolvían. Cada línea lo lleva
 // ahora; ver lineStockTaken para las líneas viejas que no traen el campo.
-function makeOrderItem({ productId = null, name, price, quantity, source, addedByName = null, status = "RECEIVED", stockTaken = false }) {
-  return { id: randomUUID(), productId, name, price, quantity, source, addedByName, status, stockTaken };
+function makeOrderItem({ productId = null, name, price, currency, quantity, source, addedByName = null, status = "RECEIVED", stockTaken = false }) {
+  return { id: randomUUID(), productId, name, price, currency, quantity, source, addedByName, status, stockTaken };
 }
 
 // Si el stock de esta línea ya se descontó. Las líneas de antes de `stockTaken`
@@ -122,9 +127,13 @@ export async function lockTable(tx, tableId) {
 // cuentas en sus mesas viejas. Terminar lo que ya está abierto (aceptar,
 // avanzar, entregar, cobrar, cancelar, quitar) no lo exige: si no, una
 // cuenta abierta antes de bajar de plan quedaba sin poder cerrarse.
-async function assertTablesPlan(vendor) {
+async function assertTablesPlan(vendor, table) {
   if (!vendor.isRestaurant) throw new AppError("Esta función es solo para tiendas tipo restaurante.", 403);
   await assertPlanAllows(vendor, "allowQrTables", "Tu plan actual no incluye mesas con QR.");
+  // Bloque 170: una mesa que quedó fuera del cupo del plan tampoco recibe consumo nuevo.
+  if (!(await isTableInPlan(table, vendor.planType))) {
+    throw new AppError(`La mesa #${table.tableNumber} está fuera del cupo de tu plan. Puedes cobrar o cancelar su cuenta; para sumarle consumo, mejora tu plan.`, 403, { planRequired: "allowQrTables" });
+  }
 }
 
 // Bloque 186: el JWT solo trae {id, role} (ver middleware/auth.js) — el
@@ -249,7 +258,16 @@ export async function listMyTables(req, res) {
     include: { tableOrders: { where: { clearedAt: null, cancelledAt: null }, orderBy: { createdAt: "desc" } } },
     orderBy: { tableNumber: "asc" },
   });
-  res.json({ tables });
+  // Bloque 170: solo se muestran las del cupo del plan. Una que quedó fuera con la cuenta todavía abierta (la tienda bajó
+  // de plan) se sigue viendo hasta cobrarla o cancelarla.
+  const cap = await tableCapOf(vendor.planType);
+  const visible = tables
+    .map((t, i) => ({ ...t, outOfPlan: cap !== null && i >= cap }))
+    .filter((t) => !t.outOfPlan || t.tableOrders.length > 0);
+  const filled = await withItemCurrencies(visible.flatMap((t) => t.tableOrders), vendor.currency);
+  const byId = new Map(filled.map((o) => [o.id, o]));
+  const shown = visible.map((t) => ({ ...t, tableOrders: t.tableOrders.map((o) => byId.get(o.id)) }));
+  res.json({ tables: shown, totalTables: tables.length, hiddenTables: tables.length - shown.length });
 }
 
 // Bloque 164 (pedido explícito — "cuando entra un pedido nuevo el popup
@@ -294,7 +312,7 @@ export async function listPendingTableOrders(req, res) {
     ...updatedOrders.map((o) => ({ ...o, needsAccept: false, eventAt: o.customerUpdatedAt })),
   ].sort((a, b) => new Date(a.eventAt) - new Date(b.eventAt));
 
-  res.json({ orders });
+  res.json({ orders: await withItemCurrencies(orders, vendor.currency) });
 }
 
 // Bloque 188 (pedido explícito — "le debe salir una alerta que notifique
@@ -341,7 +359,7 @@ export async function listStaleTableOrders(req, res) {
       minutesInStatus,
     }));
 
-  res.json({ orders: stale });
+  res.json({ orders: await withItemCurrencies(stale, vendor.currency) });
 }
 
 // Bloque 188 (pedido explícito — "se le preguntará si el pedido cambió ya
@@ -574,7 +592,7 @@ export async function addTableOrderItem(req, res) {
 
   const tableOrder = await prisma.tableOrder.findUnique({ where: { id: tableOrderId }, include: { table: true } });
   if (!tableOrder || tableOrder.table.vendorId !== vendor.id) throw new AppError("Pedido de mesa no encontrado.", 404);
-  await assertTablesPlan(vendor);
+  await assertTablesPlan(vendor, tableOrder.table);
 
   const addedByName = await resolveActorFullName(req.user.id);
   let newItem;
@@ -602,9 +620,9 @@ export async function addTableOrderItem(req, res) {
       // decidió sumar esto a la cuenta, no hace falta un paso de "revisar"
       // que él mismo se saltearía igual (mismo criterio que
       // createManualTableOrder, que arranca la cuenta entera en PREPARING).
-      newItem = makeOrderItem({ productId: product.id, name: product.name, price: Number(product.price), quantity: data.quantity, source: "staff", addedByName, status: "PREPARING", stockTaken: true });
+      newItem = makeOrderItem({ productId: product.id, name: product.name, price: Number(product.price), currency: product.currency, quantity: data.quantity, source: "staff", addedByName, status: "PREPARING", stockTaken: true });
     } else {
-      newItem = makeOrderItem({ name: data.name, price: data.price, quantity: data.quantity, source: "staff", addedByName, status: "PREPARING" });
+      newItem = makeOrderItem({ name: data.name, price: data.price, currency: vendor.currency ?? "CUP", quantity: data.quantity, source: "staff", addedByName, status: "PREPARING" });
     }
 
     const nextItems = [...current.items, newItem];
@@ -620,6 +638,7 @@ export async function addTableOrderItem(req, res) {
     description: `Agregó "${newItem.quantity} × ${newItem.name}" a la cuenta de la mesa #${tableOrder.table.tableNumber}`,
     meta: { tableOrderId, item: newItem },
   });
+  announceTableAccount({ tableOrderId, addedIds: [newItem.id], opened: false, actorUserId: req.user.id });
 
   res.json({ tableOrder: updated });
 }
@@ -712,7 +731,7 @@ export async function updateTableOrderItemQuantity(req, res) {
     const delta = quantity - item.quantity;
     // Subir la cantidad es sumar consumo (ver assertTablesPlan); bajarla se
     // permite siempre, para poder ajustar una cuenta antes de cerrarla.
-    if (delta > 0) await assertTablesPlan(vendor);
+    if (delta > 0) await assertTablesPlan(vendor, current.table);
     if (delta !== 0 && item.productId) {
       const product = await tx.product.findUnique({ where: { id: item.productId } });
       if (product && !product.unlimitedStock) {
@@ -834,7 +853,7 @@ export async function createManualTableOrder(req, res) {
 
   const table = await prisma.table.findUnique({ where: { id } });
   if (!table || table.vendorId !== vendor.id || table.deletedAt) throw new AppError("Mesa no encontrada.", 404);
-  await assertTablesPlan(vendor);
+  await assertTablesPlan(vendor, table);
 
   const productIds = data.items.filter((i) => i.productId).map((i) => i.productId);
   const products = productIds.length
@@ -868,9 +887,9 @@ export async function createManualTableOrder(req, res) {
         // Bloque 190: la cuenta entera arranca en PREPARING (ver más abajo,
         // kitchenStatus: "PREPARING") — cada item nace en ese mismo estado,
         // nunca en "Revisando".
-        orderItems.push(makeOrderItem({ productId: product.id, name: product.name, price: Number(product.price), quantity: item.quantity, source: "staff", addedByName, status: "PREPARING", stockTaken: true }));
+        orderItems.push(makeOrderItem({ productId: product.id, name: product.name, price: Number(product.price), currency: product.currency, quantity: item.quantity, source: "staff", addedByName, status: "PREPARING", stockTaken: true }));
       } else {
-        orderItems.push(makeOrderItem({ name: item.name, price: item.price, quantity: item.quantity, source: "staff", addedByName, status: "PREPARING" }));
+        orderItems.push(makeOrderItem({ name: item.name, price: item.price, currency: vendor.currency ?? "CUP", quantity: item.quantity, source: "staff", addedByName, status: "PREPARING" }));
       }
     }
     const total = orderItems.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);
@@ -893,6 +912,7 @@ export async function createManualTableOrder(req, res) {
     description: `Abrió una cuenta manual en la mesa #${table.tableNumber}`,
     meta: { tableId: table.id, tableOrderId: tableOrder.id },
   });
+  announceTableAccount({ tableOrderId: tableOrder.id, addedIds: tableOrder.items.map((i) => i.id), opened: true, actorUserId: req.user.id });
 
   res.status(201).json({ tableOrder });
 }
@@ -1306,8 +1326,9 @@ export async function getTableByToken(req, res) {
   // y le pide que llame al personal. El horario no entra aquí: ya lo resuelve
   // la página con el estado de apertura de la tienda.
   const { isRestaurant, planType, nextPaymentDueDate, billingNoticeStage, ...publicVendor } = table.vendor;
+  // isTableInPlan: sin mesas con QR en el plan, o con esta mesa fuera de su cupo, tampoco.
   const acceptsOrders =
-    !!isRestaurant && (await planAllows(planType, "allowQrTables")) && !(await isBillingOverdue({ planType, nextPaymentDueDate, billingNoticeStage }));
+    !!isRestaurant && (await isTableInPlan(table, planType)) && !(await isBillingOverdue({ planType, nextPaymentDueDate, billingNoticeStage }));
 
   // Bloque 172 (pedido explícito — "todos los que escaneen el QR de la mesa
   // podrán ver la cuenta de la mesa en tiempo real mientras están en la
@@ -1391,7 +1412,7 @@ export async function createTableOrder(req, res) {
   if (!table || table.deletedAt || table.vendor.isBlocked || table.vendor.status !== "ACTIVE") throw new AppError("Mesa no encontrada.", 404);
   // Mismas reglas que acceptsOrders en getTableByToken: una tienda que dejó de
   // ser restaurante tampoco recibe pedidos por las mesas que le quedaron.
-  if (!table.vendor.isRestaurant || !(await planAllows(table.vendor.planType, "allowQrTables"))) {
+  if (!table.vendor.isRestaurant || !(await isTableInPlan(table, table.vendor.planType))) {
     throw new AppError("Esta tienda no recibe pedidos por mesa en este momento. Pide al personal.", 409);
   }
   await assertVendorAcceptsOrders(table.vendor);
@@ -1450,7 +1471,7 @@ export async function createTableOrder(req, res) {
   // libre abrían dos cuentas. La cuenta abierta se relee bloqueada (ver
   // lockTableOrder) antes de sumarle la ronda, para no pisar lo que el
   // mesero o la caja le agregaron en el mismo momento.
-  const { tableOrder, opened } = await prisma.$transaction(async (tx) => {
+  const { tableOrder, opened, addedIds } = await prisma.$transaction(async (tx) => {
     const fresh = await lockTable(tx, table.id);
     // Si mientras tanto la eliminaron o le regeneraron el QR, este QR ya no vale.
     if (!fresh || fresh.deletedAt || fresh.qrToken !== qrToken) throw new AppError("Mesa no encontrada.", 404);
@@ -1467,7 +1488,7 @@ export async function createTableOrder(req, res) {
     // Una ronda sobre una cuenta ya aceptada descuenta el stock aquí mismo (ver
     // más abajo); un pedido que abre la cuenta lo descuenta al aceptarlo.
     const orderItems = items.map((i) =>
-      makeOrderItem({ productId: i.productId, name: productById[i.productId].name, price: Number(productById[i.productId].price), quantity: i.quantity, source: "customer", stockTaken: !!open })
+      makeOrderItem({ productId: i.productId, name: productById[i.productId].name, price: Number(productById[i.productId].price), currency: productById[i.productId].currency, quantity: i.quantity, source: "customer", stockTaken: !!open })
     );
 
     if (open) {
@@ -1506,7 +1527,7 @@ export async function createTableOrder(req, res) {
         // estaba en la cuenta antes.
         data: { items: mergedItems, total: mergedTotal, customerUpdatedAt: new Date(), lastCustomerAddCount: orderItems.length },
       });
-      return { tableOrder: merged, opened: false };
+      return { tableOrder: merged, opened: false, addedIds: orderItems.map((i) => i.id) };
     }
 
     // Bloque 29: chequeo informativo — igual que createOrder, NO reserva ni
@@ -1529,8 +1550,9 @@ export async function createTableOrder(req, res) {
     const created = await tx.tableOrder.create({
       data: { tableId: table.id, items: orderItems, total, kitchenStatus: "RECEIVED", customerName: customerName.trim(), customerEmail: customerEmail || null },
     });
-    return { tableOrder: created, opened: true };
+    return { tableOrder: created, opened: true, addedIds: orderItems.map((i) => i.id) };
   });
+  announceTableAccount({ tableOrderId: tableOrder.id, addedIds, opened });
 
   // Confirmación al cliente — best-effort, nunca bloquea ni revierte el
   // pedido si el email falla (mismo criterio que sendOrderConfirmationEmail).
@@ -1564,7 +1586,7 @@ export async function getTableOrderStatus(req, res) {
   const { id } = req.params;
   const tableOrder = await prisma.tableOrder.findUnique({
     where: { id },
-    include: { table: { select: { tableNumber: true, label: true, vendorId: true, vendor: { select: { companyName: true } } } } },
+    include: { table: { select: { tableNumber: true, label: true, vendorId: true, vendor: { select: { companyName: true, currency: true } } } } },
   });
   if (!tableOrder) throw new AppError("Pedido no encontrado.", 404);
 
@@ -1575,7 +1597,8 @@ export async function getTableOrderStatus(req, res) {
   // arriba); para cualquier otro caso (cliente, o incluso un vendedor/
   // usuario de OTRA tienda con su propio token válido) se oculta.
   const isVendorSide = await isVendorSideRequester(req, tableOrder.table.vendorId);
-  res.json({ tableOrder: isVendorSide ? tableOrder : hideStaffNamesFromCustomer(tableOrder) });
+  const [full] = await withItemCurrencies([tableOrder], tableOrder.table.vendor.currency);
+  res.json({ tableOrder: isVendorSide ? full : hideStaffNamesFromCustomer(full) });
 }
 
 // Bloque 158 (pedido explícito — "si el vendedor modifica su pedido, el
@@ -1605,7 +1628,7 @@ export async function updateTableOrderItems(req, res) {
   if (tableOrder.cancelledAt) throw new AppError("Este pedido está cancelado.", 400);
   // Rearmar el pedido es como armarlo (ver assertTablesPlan); sin el plan, el
   // pedido que quedó pendiente se puede aceptar o cancelar igual.
-  await assertTablesPlan(vendor);
+  await assertTablesPlan(vendor, tableOrder.table);
 
   const uniqueProductIds = [...new Set(items.map((i) => i.productId))];
   const products = await prisma.product.findMany({ where: { id: { in: uniqueProductIds }, vendorId: vendor.id } });
@@ -1617,6 +1640,7 @@ export async function updateTableOrderItems(req, res) {
       productId: i.productId,
       name: productById[i.productId].name,
       price: Number(productById[i.productId].price),
+      currency: productById[i.productId].currency,
       quantity: i.quantity,
       // Bloque 185: esto es el vendedor AJUSTANDO el pedido que el cliente
       // ya había mandado (botón "Modificar" en VendorOrders.jsx/mesas, solo
@@ -1663,4 +1687,66 @@ export async function updateTableOrderItems(req, res) {
   });
 
   res.json({ tableOrder: updated });
+}
+
+// --- Avisos de mesa por WhatsApp (Bloque 171) --------------------------------
+
+const REMINDER_OPTIONS = [0, 30, 45, 60];
+
+// Quién recibe y cómo está cada uno: lo que el dueño ve y cambia en Mesas / QR.
+export async function getTableNotices(req, res) {
+  const found = await resolveMyVendor(req.user.id);
+  const [vendor, staff, session] = await Promise.all([
+    prisma.vendor.findUnique({ where: { id: found.id }, select: { ...VENDOR_NOTICE_SELECT, planType: true, tableReminderMinutes: true, whatsappTablesToStore: true } }),
+    prisma.vendorStaff.findMany({
+      where: { vendorId: found.id, isActive: true },
+      select: { id: true, phone: true, whatsappTables: true, whatsappVerifiedPhone: true, point: { select: { isMain: true } }, user: { select: { fullName: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+    getSession(),
+  ]);
+  const allowed = await staffIdsAllowedByPlan(vendor.id, vendor.planType);
+  res.json({
+    // false: la plataforma no puede enviar ahora (sin número vinculado o el admin apagó este tipo de aviso).
+    available: canSendNow(session) && !session.paused && kindEnabled(session, "VENDOR:tables"),
+    reminderMinutes: vendor.tableReminderMinutes,
+    reminderOptions: REMINDER_OPTIONS,
+    toStore: vendor.whatsappTablesToStore,
+    storeReady: !!vendorNoticePhone(vendor),
+    storePhone: vendor.whatsapp,
+    staffInPlan: await planAllows(vendor.planType, "allowStaffUsers"),
+    staff: staff.map((s) => ({
+      id: s.id,
+      fullName: s.user.fullName,
+      phone: s.phone,
+      enabled: s.whatsappTables,
+      confirmed: !!s.whatsappVerifiedPhone && samePhone(s.whatsappVerifiedPhone, s.phone),
+      // Fuera del cupo de usuarios del plan o asignado a otro punto de venta: no le llegan.
+      blocked: allowed && !allowed.has(s.id) ? "plan" : s.point && !s.point.isMain ? "point" : null,
+    })),
+  });
+}
+
+const tableNoticesSchema = z.object({
+  reminderMinutes: z.number().int().refine((n) => REMINDER_OPTIONS.includes(n), "Elige uno de los plazos de la lista.").optional(),
+  toStore: z.boolean().optional(),
+});
+
+export async function updateTableNotices(req, res) {
+  const found = await resolveMyVendor(req.user.id);
+  const data = tableNoticesSchema.parse(req.body ?? {});
+  if (data.toStore) {
+    const vendor = await prisma.vendor.findUnique({ where: { id: found.id }, select: VENDOR_NOTICE_SELECT });
+    if (!vendorNoticePhone(vendor)) throw new AppError("Primero confirma el WhatsApp de la tienda en Mi perfil.", 409, { reason: "NEEDS_CODE" });
+  }
+  await prisma.vendor.update({ where: { id: found.id }, data: { tableReminderMinutes: data.reminderMinutes, whatsappTablesToStore: data.toStore } });
+  logActivity({
+    actorId: req.user.id,
+    actorRole: actorRoleForVendorAction(req),
+    vendorId: found.id,
+    action: "table_notices_updated",
+    description: "Cambió los avisos de mesas por WhatsApp",
+    meta: data,
+  });
+  res.json({ ok: true });
 }

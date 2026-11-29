@@ -29,6 +29,9 @@ import { ConfirmDeleteModal } from "../../components/ConfirmDeleteModal.jsx";
 import { UnsavedChangesModal } from "../../components/UnsavedChangesModal.jsx";
 import { useDirtyModal } from "../../lib/useDirtyModal.js";
 import { SimplePhotoCapture } from "../../components/vendor/SimplePhotoCapture.jsx";
+import { PhoneInput } from "../../components/ui/PhoneInput.jsx";
+import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
+import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
 import { SectionAccessPicker } from "../../components/vendor/SectionAccessPicker.jsx";
 import { vendorSectionLabel } from "../../lib/vendorSections.js";
 import { STAFF_TYPES, STAFF_TYPE_DEFAULT_SECTIONS, staffTypeLabel } from "../../lib/staffTypes.js";
@@ -114,6 +117,49 @@ function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSe
   );
 }
 
+// Bloque 171: teléfono del usuario y avisos de mesas a su WhatsApp. En un restaurante el número va con el código de su país
+// (a un número sin él no se le puede escribir).
+function StaffPhoneFields({ isRestaurant, phone, onPhone, whatsappOn, onWhatsapp }) {
+  if (!isRestaurant) return <Input label="Teléfono" value={phone} onChange={(e) => onPhone(e.target.value)} placeholder="+53 5555 5555" />;
+  return (
+    <div className="flex flex-col gap-2">
+      <PhoneInput label="Teléfono (WhatsApp)" value={phone} onChange={onPhone} anyCountry />
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[13px] font-semibold text-on-surface">Avisos de mesas a su WhatsApp</span>
+        <ToggleSwitch isActive={whatsappOn} label="Avisos de mesas a su WhatsApp" onToggle={() => onWhatsapp(!whatsappOn)} />
+      </div>
+      {whatsappOn && (
+        <p className="text-[11.5px] text-outline">
+          {hasWhatsappNumber(phone)
+            ? "Al guardar aparece un código QR: la persona lo escanea con su teléfono y envía el mensaje. Sin verificarlo no le llega ningún aviso."
+            : "Escribe su número de WhatsApp para poder activarlos."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const hasWhatsappNumber = (phone) => String(phone ?? "").replace(/\D/g, "").length >= 8;
+
+// Confirmación del WhatsApp justo después de crear o editar al usuario.
+function StaffWhatsappModal({ staff, onClose }) {
+  const firstName = staff.fullName.trim().split(/\s+/)[0];
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-inverse-surface/40 p-4">
+      <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <h3 className="text-title-lg font-bold text-on-surface">Verifica el WhatsApp de {firstName}</h3>
+          <button onClick={onClose} aria-label="Cerrar" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <WhatsappVerifyCard target="staff" staffId={staff.id} otherPerson={firstName} variant="step" onVerified={onClose} onSkip={onClose} />
+        <p className="mt-3 text-[12px] text-outline">También se puede verificar después desde su ficha, o {firstName} desde "Mi perfil".</p>
+      </div>
+    </div>
+  );
+}
+
 // Bloque 183 (pedido explícito — "vamos a crear una nueva sección para
 // crear usuarios de sistema o administrar... también se podrán administrar
 // los usuarios y poder ver el historial de qué ha hecho cada usuario"):
@@ -161,6 +207,8 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   const [receivesOrderNotifications, setReceivesOrderNotifications] = useState(false);
   // Si el dueño ya tocó la casilla a mano, nada la vuelve a cambiar sola.
   const [notifTouched, setNotifTouched] = useState(false);
+  const [whatsappTables, setWhatsappTables] = useState(false);
+  const [whatsappTouched, setWhatsappTouched] = useState(false);
 
   const create = useMutation({
     mutationFn: async () => {
@@ -171,14 +219,15 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       formData.append("staffType", staffType);
       formData.append("pointId", pointId);
       formData.append("receivesOrderNotifications", String(receivesOrderNotifications));
+      formData.append("whatsappTables", String(isRestaurant && whatsappTables && hasWhatsappNumber(phone)));
       formData.append("allowedSections", JSON.stringify(sections));
       formData.append("sectionPermissions", JSON.stringify(permissions));
       if (photoBlob) formData.append("photo", photoBlob, "foto.jpg");
       return (await api.post("/vendor-staff", formData, { headers: { "Content-Type": "multipart/form-data" } })).data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       toast.success(`Se creó el usuario "${fullName.trim()}". Le mandamos un correo con las instrucciones para entrar.`);
-      onCreated();
+      onCreated(data?.staff);
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo crear el usuario."),
   });
@@ -203,6 +252,8 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
     setStaffType(next);
     const defaults = STAFF_TYPE_DEFAULT_SECTIONS[next] ?? [];
     if (defaults.length > 0) setSections((prev) => [...new Set([...prev, ...defaults])]);
+    // A un mesero se le ofrecen ya encendidos los avisos de mesas por WhatsApp (el dueño puede apagarlos).
+    if (isRestaurant && !whatsappTouched) setWhatsappTables(next === "WAITER");
     // Fuera de restaurantes el valor por defecto lo decide la sección Pedidos (ver toggleSection), no el tipo de usuario.
     if (notifTouched || !isRestaurant) return;
     setReceivesOrderNotifications(next === "WAITER");
@@ -218,10 +269,10 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   // sí mismo con JSON.stringify), así que se compara su sola presencia, no
   // su contenido.
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: !!photoBlob })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSubmit ? () => create.mutateAsync() : undefined });
 
@@ -251,7 +302,16 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             Le vamos a mandar un aviso a este correo. La primera vez que intente entrar, el sistema le va a pedir crear su
             propia contraseña con un código: nunca la defines tú.
           </p>
-          <Input label="Teléfono" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+53 5555 5555" />
+          <StaffPhoneFields
+            isRestaurant={isRestaurant}
+            phone={phone}
+            onPhone={setPhone}
+            whatsappOn={whatsappTables}
+            onWhatsapp={(v) => {
+              setWhatsappTouched(true);
+              setWhatsappTables(v);
+            }}
+          />
 
           <Select label="Tipo de usuario" value={staffType} onChange={(e) => handleStaffTypeChange(e.target.value)}>
             {STAFF_TYPES.filter((t) => t.key !== "WAITER" || isRestaurant).map((t) => (
@@ -328,6 +388,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   const [permissions, setPermissions] = useState(staff.sectionPermissions ?? {});
   const [receivesOrderNotifications, setReceivesOrderNotifications] = useState(!!staff.receivesOrderNotifications);
   const [notifTouched, setNotifTouched] = useState(false);
+  const [whatsappTables, setWhatsappTables] = useState(!!staff.whatsappTables);
   // El personal que ya tenía Pedidos en una tienda que no es restaurante quedó con el aviso apagado: la casilla no se mostraba
   // y el servidor solo lo encendía para meseros. Como la sección ya viene marcada, toggleSection no lo enciende solo; se le
   // explica al dueño hasta que toque la casilla (sin migración de datos, para no encender avisos que nadie pidió).
@@ -346,6 +407,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
           staffType: staffType || null,
           pointId: pointId || null,
           receivesOrderNotifications,
+          ...(isRestaurant ? { whatsappTables: whatsappTables && hasWhatsappNumber(phone) } : {}),
           allowedSections: sections,
           sectionPermissions: permissions,
         })
@@ -357,9 +419,9 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
       }
       return result;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       toast.success("Usuario actualizado.");
-      onSaved();
+      onSaved(data?.staff);
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo actualizar."),
   });
@@ -382,10 +444,10 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   // borrador arranca con los datos reales del staff (no en blanco, a
   // diferencia de "crear").
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: false })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: false })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   // Bloque 200: ya no exige sections.length > 0 — ver el mismo criterio en
   // CreateStaffModal.
@@ -407,7 +469,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
         <div className="flex flex-col gap-3.5">
           <Input data-guard="name" label="Nombre completo" value={fullName} onChange={(e) => setFullName(e.target.value)} />
           <Input label="Correo electrónico" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Input label="Teléfono" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+53 5555 5555" />
+          <StaffPhoneFields isRestaurant={isRestaurant} phone={phone} onPhone={setPhone} whatsappOn={whatsappTables} onWhatsapp={setWhatsappTables} />
           <Select label="Tipo de usuario" value={staffType} onChange={(e) => handleStaffTypeChange(e.target.value)}>
             {STAFF_TYPES.filter((t) => t.key !== "WAITER" || isRestaurant).map((t) => (
               <option key={t.key} value={t.key}>
@@ -583,6 +645,10 @@ function StaffCard({ staff, onView }) {
         </span>
       </div>
 
+      {staff.whatsappTables && !staff.whatsappConfirmed && (
+        <p className="w-fit rounded-full bg-secondary/10 px-2.5 py-0.5 text-[11px] font-bold text-on-surface">WhatsApp sin confirmar</p>
+      )}
+
       {hasSalesStats && staff.productsClaimed > 0 && (
         <p className="text-[12px] text-outline">
           <span className="font-bold text-on-surface">{staff.productsClaimed}</span> producto(s) asignado(s) ·{" "}
@@ -695,7 +761,7 @@ function StaffAllocationRow({ staffId, allocation, onChanged }) {
 // usuario"): todo lo que antes vivía suelto en la tarjeta (stats, editar,
 // resetear contraseña, activar/desactivar, reasignar stock) más el detalle
 // nuevo por producto, en un solo lugar que se abre con "Ver".
-function StaffDetailModal({ staff, onClose, onEdit, onHistory, onReassign }) {
+function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onReassign }) {
   const pointName = useSalePoints().find((p) => p.id === staff.pointId)?.name ?? null;
   const queryClient = useQueryClient();
   const [confirmReset, setConfirmReset] = useState(false);
@@ -843,6 +909,18 @@ function StaffDetailModal({ staff, onClose, onEdit, onHistory, onReassign }) {
             <ArrowRightLeft className="h-3.5 w-3.5" /> Reasignar stock
           </button>
         </div>
+
+        {/* Bloque 171: avisos de mesas a su WhatsApp. El código le llega a esa persona y se escribe aquí. */}
+        {isRestaurant && staff.isActive && (
+          <div className="mb-5">
+            <WhatsappVerifyCard
+              target="staff"
+              staffId={staff.id}
+              otherPerson={staff.fullName.trim().split(/\s+/)[0]}
+              noPhoneText='Agrega su número de WhatsApp con "Editar" para activar los avisos.'
+            />
+          </div>
+        )}
 
         <div>
           <h4 className="mb-2 text-[14px] font-bold text-on-surface">Productos asignados</h4>
@@ -1484,6 +1562,11 @@ export default function VendorUsers() {
   // con la foto vieja tomada en el momento del clic en "Ver".
   const [viewingStaffId, setViewingStaffId] = useState(null);
   const [reassigningStaffId, setReassigningStaffId] = useState(null);
+  const [confirmingWhatsapp, setConfirmingWhatsapp] = useState(null);
+  // Recién guardado con los avisos de mesas encendidos y el número sin confirmar: se pide el código en ese momento.
+  const askWhatsapp = (saved) => {
+    if (saved?.whatsappTables && !saved.whatsappConfirmed) setConfirmingWhatsapp(saved);
+  };
 
   const { data, isLoading } = useQuery({
     queryKey: ["my-staff"],
@@ -1569,9 +1652,10 @@ export default function VendorUsers() {
         <CreateStaffModal
           isRestaurant={vendor?.isRestaurant}
           onClose={() => setCreating(false)}
-          onCreated={() => {
+          onCreated={(saved) => {
             setCreating(false);
             invalidate();
+            askWhatsapp(saved);
           }}
         />
       )}
@@ -1580,6 +1664,7 @@ export default function VendorUsers() {
       {viewingStaff && (
         <StaffDetailModal
           staff={viewingStaff}
+          isRestaurant={vendor?.isRestaurant}
           onClose={() => setViewingStaffId(null)}
           onEdit={setEditing}
           onHistory={setViewingHistory}
@@ -1591,13 +1676,15 @@ export default function VendorUsers() {
           staff={editing}
           isRestaurant={vendor?.isRestaurant}
           onClose={() => setEditing(null)}
-          onSaved={() => {
+          onSaved={(saved) => {
             setEditing(null);
             invalidate();
+            askWhatsapp(saved);
           }}
         />
       )}
       {viewingHistory && <StaffHistoryModal staff={viewingHistory} onClose={() => setViewingHistory(null)} />}
+      {confirmingWhatsapp && <StaffWhatsappModal staff={confirmingWhatsapp} onClose={() => setConfirmingWhatsapp(null)} />}
       {reassigningStaffId && (
         <ReassignModal staffList={mergedStaff} initialToId={reassigningStaffId} onClose={() => setReassigningStaffId(null)} />
       )}

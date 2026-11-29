@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma.js";
 import { digitsOf, normalizePhone, samePhone } from "./phone.js";
 import {
   adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, customerPromoText, motivationText,
-  peakHourText, vendorInactivityText, vendorNoticeText, weeklySummaryText,
+  peakHourText, tableAccountText, tableReminderText, vendorInactivityText, vendorNoticeText, weeklySummaryText,
 } from "./templates.js";
 
 // Cola de mensajes de WhatsApp. La API solo deja filas aquí; el proceso de WhatsApp (worker.js) las envía.
@@ -22,6 +22,8 @@ const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 // es lo que la lleva a reportar el número, y los reportes son lo que hace que WhatsApp lo bloquee.
 const PER_PHONE_HOURLY = 30;
 const PER_PHONE_DAILY = 80;
+// Los avisos de mesa son del trabajo de cada momento (una ronda, un mensaje): su tope por número es más alto.
+const TABLE_PHONE_LIMITS = { hourly: 60, daily: 250 };
 // Algunos tipos tienen un tope propio más bajo por número y por hora: un error que se repite no puede llenar el teléfono.
 const KIND_HOURLY = { "ADMIN:errors": 6 };
 // El proceso marca su latido cada 15 s; un minuto sin latido es un proceso caído.
@@ -29,9 +31,10 @@ const WORKER_ALIVE_MS = 60_000;
 
 // Tipos de mensaje que el admin puede encender o apagar (Admin → WhatsApp).
 export const WHATSAPP_KINDS = [
-  { key: "verify", label: "Códigos de confirmación", hint: "El código que confirma que un número tiene WhatsApp." },
+  { key: "verify", label: "Verificación de números", hint: "La persona envía su código y aquí se le responde que quedó verificada. Si lo apagas, nadie puede verificar su número." },
   { key: "VENDOR:orders", label: "Tiendas: pedidos nuevos", hint: "Pedido nuevo, pedido cambiado o cancelado por el cliente y problemas con un pedido." },
   { key: "VENDOR:orders_pending", label: "Tiendas: pedidos pendientes", hint: "Pedidos que siguen sin confirmar o van atrasados: recordatorio, aviso antes de cerrarse solo y pedido cerrado." },
+  { key: "VENDOR:tables", label: "Tiendas: mesas (al personal)", hint: "A los meseros que la tienda eligió: cuenta abierta desde el QR, cada consumo que se suma y el recordatorio de una cuenta sin cobrar. Un restaurante activo envía muchos: revisa los topes por hora y por día." },
   { key: "VENDOR:stock", label: "Tiendas: stock bajo", hint: "Productos que se están agotando." },
   { key: "VENDOR:customers", label: "Tiendas: clientes nuevos", hint: "Cuando alguien le compra por primera vez." },
   { key: "VENDOR:messages", label: "Tiendas: mensajes", hint: "Mensajes nuevos en el chat del panel." },
@@ -103,7 +106,7 @@ export async function isOptedOut(phone) {
 }
 
 // Deja un aviso en la cola. `render(ref)` devuelve el texto.
-async function enqueueNotice({ phone: raw, kind, audience, userId, vendorId, refCode, render, ttlMs = NOTICE_TTL_MS, priority = PRIORITY_NOTICE }) {
+async function enqueueNotice({ phone: raw, kind, audience, userId, vendorId, refCode, render, ttlMs = NOTICE_TTL_MS, priority = PRIORITY_NOTICE, limits = { hourly: PER_PHONE_HOURLY, daily: PER_PHONE_DAILY } }) {
   const phone = normalizePhone(raw);
   if (!phone || !KIND_KEYS.has(kind)) return null;
   const session = await cachedSession();
@@ -117,7 +120,7 @@ async function enqueueNotice({ phone: raw, kind, audience, userId, vendorId, ref
     prisma.whatsappMessage.count({ where: { phone, priority: { gte: PRIORITY_NOTICE }, createdAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } }),
     KIND_HOURLY[kind] ? prisma.whatsappMessage.count({ where: { phone, kind, createdAt: { gt: hourAgo } } }) : 0,
   ]);
-  if (hour >= PER_PHONE_HOURLY || day >= PER_PHONE_DAILY || (KIND_HOURLY[kind] && sameKind >= KIND_HOURLY[kind])) return null;
+  if (hour >= limits.hourly || day >= limits.daily || (KIND_HOURLY[kind] && sameKind >= KIND_HOURLY[kind])) return null;
   // La llave sale del texto sin referencia; la referencia sale de la llave.
   const key = dedupeKey(phone, kind, render(""));
   await prisma.whatsappMessage.createMany({
@@ -168,6 +171,21 @@ export async function enqueueVendorNotice(vendorId, payload) {
     phone, kind, audience: "VENDOR", vendorId, refCode: payload.detail?.code ?? null,
     render: (ref) => vendorNoticeText(payload, ref),
   });
+}
+
+// Aviso de una mesa a quienes la tienda eligió (services/tableNotify.service.js decide a quién). `data` alimenta la plantilla;
+// `reminder` usa la del recordatorio. Vence pronto: pasado ese rato ya no sirve. Devuelve cuántos mensajes quedaron en la cola.
+export async function enqueueTableNotice({ vendorId, recipients, data, reminder = false }) {
+  let queued = 0;
+  for (const r of recipients) {
+    const key = await enqueueNotice({
+      phone: r.phone, kind: "VENDOR:tables", audience: "VENDOR", userId: r.userId ?? null, vendorId, refCode: `MESA-${data.orderNumber}`,
+      render: (ref) => (reminder ? tableReminderText(data, ref) : tableAccountText(data, ref)),
+      ttlMs: (reminder ? 20 : 45) * 60 * 1000, limits: TABLE_PHONE_LIMITS,
+    });
+    if (key) queued += 1;
+  }
+  return queued;
 }
 
 // Resumen semanal de la tienda. Todas las tiendas lo reciben el mismo día: va con los masivos, que salen despacio y solo de día

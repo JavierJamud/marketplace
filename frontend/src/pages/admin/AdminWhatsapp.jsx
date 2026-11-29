@@ -169,7 +169,7 @@ function ConnectionCard({ data }) {
       <ConfirmModal
         open={confirmUnlink}
         title="¿Desvincular el número?"
-        message="Dejan de salir los códigos y los avisos por WhatsApp hasta que vuelvas a escanear un QR. Los números ya confirmados siguen confirmados."
+        message="Dejan de salir los avisos por WhatsApp y nadie podrá verificar su número hasta que vuelvas a escanear un QR. Los números ya verificados siguen igual."
         confirmLabel="Desvincular"
         danger
         onCancel={() => setConfirmUnlink(false)}
@@ -439,7 +439,7 @@ function VendorsCard() {
         title={confirm?.action === "activate" ? `¿Activar los avisos de ${confirm?.vendor.companyName}?` : `¿Apagar los avisos de ${confirm?.vendor.companyName}?`}
         message={
           confirm?.action === "activate"
-            ? `Los avisos le llegarán al ${confirm?.vendor.whatsapp} sin que confirme un código, con un mensaje de bienvenida que le explica cómo apagarlos. Hazlo solo si la tienda te lo pidió.`
+            ? `Los avisos le llegarán al ${confirm?.vendor.whatsapp} sin que verifique el número, con un mensaje de bienvenida que le explica cómo apagarlos. Hazlo solo si la tienda te lo pidió.`
             : "Deja de recibir avisos por WhatsApp. Puede volver a encenderlos desde su perfil."
         }
         confirmLabel={confirm?.action === "activate" ? "Activar" : "Apagar"}

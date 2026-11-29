@@ -3,9 +3,12 @@ import makeWASocket, {
   isLidUser, isPnUser, jidDecode,
 } from "baileys";
 import { dbAuthState } from "../authStore.js";
+import { codeInText } from "../../services/whatsappVerify.service.js";
 
 // Conexión real con WhatsApp como "dispositivo vinculado" (lo mismo que WhatsApp Web), sin navegador.
 // Solo envía texto a personas y lee respuestas de texto: nada de grupos, estados ni historial.
+// Un mensaje recibido mientras se reconectaba se atiende si trae un código de verificación y es de hace poco.
+const LATE_CODE_MS = 15 * 60 * 1000;
 
 // Baileys escribe mucho en su registro; aquí no se guarda nada de eso.
 const silent = { level: "silent", child: () => silent, trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {} };
@@ -69,13 +72,17 @@ export function createBaileysDriver({ onQr, onOpen, onClose, onText }) {
     });
 
     current.ev.on("messages.upsert", async ({ type, messages }) => {
-      if (mine !== generation || type !== "notify") return;
+      if (mine !== generation) return;
       for (const item of messages) {
         if (item.key?.fromMe || ignoredJid(item.key?.remoteJid)) continue;
         const text = textOf(item.message).trim();
         if (!text) continue;
+        const late = type !== "notify";
+        if (late && !(codeInText(text) && Date.now() - Number(item.messageTimestamp ?? 0) * 1000 < LATE_CODE_MS)) continue;
         const phone = await phoneOfSender(item.key).catch(() => null);
-        if (phone) onText({ phone, text });
+        // Sin teléfono visible se pasa el id interno: para verificar un número se le pregunta a WhatsApp si es el mismo.
+        const lid = [item.key.remoteJid, item.key.remoteJidAlt].find((jid) => jid && isLidUser(jid)) ?? null;
+        if (phone || lid) onText({ phone, lid, text });
       }
     });
   }
@@ -117,5 +124,13 @@ export function createBaileysDriver({ onQr, onOpen, onClose, onText }) {
     return sent?.key?.id ?? null;
   }
 
-  return { start, stop, logout, resolveJid, sendText };
+  // ¿El id interno `lid` es el de ese teléfono?
+  async function isContact(phone, lid) {
+    const jid = await resolveJid(phone);
+    if (!jid) return false;
+    const own = isLidUser(jid) ? jid : await sock?.signalRepository?.lidMapping?.getLIDForPN(jid);
+    return !!own && jidDecode(own)?.user === jidDecode(lid)?.user;
+  }
+
+  return { start, stop, logout, resolveJid, sendText, isContact };
 }

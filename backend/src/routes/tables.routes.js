@@ -1,5 +1,6 @@
 import { Router } from "express";
 import * as tablesController from "../controllers/tables.controller.js";
+import { requireRole } from "../middleware/requireRole.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireVendorAccess, requireVendorWrite } from "../middleware/requireVendorAccess.js";
 import { orderStatusRateLimit } from "../middleware/rateLimit.js";
@@ -34,6 +35,9 @@ router.patch("/orders/:tableOrderId/catch-up", authenticate, requireVendorWrite(
 // a una cuenta ya aceptada — ver ackCustomerTableOrderUpdate.
 router.patch("/orders/:tableOrderId/ack-customer-update", authenticate, requireVendorWrite("pedidos"), tablesController.ackCustomerTableOrderUpdate);
 router.post("/me", authenticate, requireVendorWrite("mesas"), tablesController.createTable);
+// Avisos de mesas por WhatsApp: deciden a qué números escribe la plataforma, así que solo el dueño.
+router.get("/me/notices", authenticate, requireRole("VENDOR"), requireVendorAccess(), tablesController.getTableNotices);
+router.patch("/me/notices", authenticate, requireRole("VENDOR"), requireVendorWrite(), tablesController.updateTableNotices);
 // Bloque 173/183: el mesero abre una cuenta manual en una mesa (nadie
 // escaneó el QR todavía) — vive en la pantalla de Mesas pero es, en el
 // fondo, crear un pedido — cualquiera de las 2 secciones alcanza (en modo

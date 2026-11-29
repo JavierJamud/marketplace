@@ -105,8 +105,8 @@ function flattenScheduleDays(days) {
   return rows;
 }
 
-// Tope técnico del número de mesas, aparte del tope del plan (maxTables). Con un plan sin tope (null) nada frenaba un
-// tableCount enorme, y createVendor/updateMyVendor crean una fila Table por mesa de una sola vez: 1.000.000 saturaba la base.
+// Tope técnico del número de mesas, igual en todos los planes (el del plan, maxTables, decide cuántas se usan: ver
+// lib/tableQuota.js). Sin este máximo nada frenaba un tableCount enorme, y createVendor/updateMyVendor crean una fila Table por mesa de una sola vez: 1.000.000 saturaba la base.
 const MAX_TABLE_COUNT = 500;
 const tableCountField = z.number().int().positive().max(MAX_TABLE_COUNT, `Puedes declarar hasta ${MAX_TABLE_COUNT} mesas.`);
 
@@ -187,31 +187,15 @@ function pickVendorColor(seed) {
 
 // Registro de tienda (el usuario ya debe existir y estar autenticado).
 // Empieza siempre en el plan por defecto (isDefault, hoy el Básico); el KYC/verificación se pide aparte.
-// Bloque 294 (pedido explícito — "el número de mesas al registrar un restaurante debe respetar el máximo
-// que el admin fija para el plan de esa tienda: con el plan gratis, 10 mesas es el tope"): valida el
-// número de mesas pedido contra PlanConfig.maxTables del plan (null = sin tope). Se usa al registrar la
-// tienda y al convertirla en restaurante, igual que ya hace createTable con "+ Agregar mesa".
-async function assertTableCountWithinPlan(planType, tableCount) {
-  if (!tableCount) return;
-  const config = await getPlanConfig(planType);
-  const max = config?.maxTables ?? null;
-  if (max !== null && tableCount > max) {
-    throw new AppError(`Tu plan permite hasta ${max} ${max === 1 ? "mesa" : "mesas"}. Escribe ${max} o menos.`, 400);
-  }
-}
-
 export async function createVendor(req, res) {
   const data = createVendorSchema.parse(req.body);
-  // Toda tienda nueva arranca en el plan por defecto: ese es su tope de mesas. Se busca por su bandera (isDefault), no por
-  // la clave "REGULAR": el admin puede elegir otro plan como plan de registro.
+  // Toda tienda nueva arranca en el plan por defecto. Se busca por su bandera (isDefault), no por la clave "REGULAR": el
+  // admin puede elegir otro plan como plan de registro.
   const defaultPlanKey = await getDefaultPlanKey();
   const defaultPlan = await getPlanConfig(defaultPlanKey);
-  // Las mesas con QR y el horario son funciones del plan (createTable y updateSchedule ya las exigen). Si el admin las apaga
-  // en el plan de registro, el registro tampoco las crea: antes sembraba las mesas y guardaba el horario igual. No se
-  // rechaza el registro (el formulario siempre manda las dos cosas): se ignoran, y aparecen al pasar a un plan que las trae.
-  const canSeedTables = await planAllows(defaultPlanKey, "allowQrTables");
+  // El horario es una función del plan (updateSchedule ya la exige): si el admin la apaga en el plan de registro, no se
+  // guarda y el registro sigue. Las mesas se crean todas, sin importar el plan: el plan decide cuántas se usan.
   const canSaveSchedule = await planAllows(defaultPlanKey, "allowSchedules");
-  if (data.isRestaurant && canSeedTables) await assertTableCountWithinPlan(defaultPlanKey, data.tableCount);
 
   const existing = await prisma.vendor.findUnique({ where: { userId: req.user.id } });
   if (existing) throw new AppError("Este usuario ya tiene una tienda registrada.", 409);
@@ -311,9 +295,9 @@ export async function createVendor(req, res) {
         // Un restaurante con N mesas declaradas en el registro arranca con N
         // QRs ya generados (mismo mecanismo de Table.qrToken que VendorTables.jsx)
         // — no hace falta pasar por "+ Agregar mesa" una por una después.
-        // Solo si el plan de registro incluye mesas con QR (canSeedTables, arriba).
+        // Las que pasen del cupo del plan quedan guardadas (lib/tableQuota.js).
         tables:
-          data.isRestaurant && data.tableCount && canSeedTables
+          data.isRestaurant && data.tableCount
             ? { create: Array.from({ length: data.tableCount }, (_, i) => ({ tableNumber: i + 1 })) }
             : undefined,
         // Bloque 171: horario cargado desde el registro mismo, si el
@@ -991,12 +975,9 @@ export async function updateMyVendor(req, res) {
   // "se hace restaurante recién ahora" — el chequeo de 0 mesas existentes
   // evita chocar con @@unique([vendorId, tableNumber]) si ya tuvo mesas
   // antes (se desactivó y se vuelve a activar).
-  // Cualquier cambio del número de mesas respeta el tope del plan de esta tienda. Sin mesas con QR en el plan no se
-  // siembra ninguna (mismo criterio que createVendor y createTable) y el tope no aplica: tableCount queda solo como dato.
-  const canSeedTables = await planAllows(vendor, "allowQrTables");
-  if (data.tableCount && canSeedTables) await assertTableCountWithinPlan(vendor.planType, data.tableCount);
+  // Igual que en createVendor: se crean todas y el plan decide cuántas se usan.
   let seedTables;
-  if (data.isRestaurant === true && !vendor.isRestaurant && data.tableCount && canSeedTables) {
+  if (data.isRestaurant === true && !vendor.isRestaurant && data.tableCount) {
     const existingTableCount = await prisma.table.count({ where: { vendorId: vendor.id } });
     if (existingTableCount === 0) {
       seedTables = Array.from({ length: data.tableCount }, (_, i) => ({ tableNumber: i + 1 }));

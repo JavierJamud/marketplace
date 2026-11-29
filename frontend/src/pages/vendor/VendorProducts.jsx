@@ -171,8 +171,10 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // categoría con mesas), enabled evita el request de más para todos los
   // demás vendedores que ni siquiera van a ver este bloque del formulario.
   const { data: myTables } = useQuery({
+    // Misma clave y misma respuesta que VendorTables.jsx; aquí solo interesa la lista.
     queryKey: ["my-tables"],
-    queryFn: async () => (await api.get("/tables/me")).data.tables,
+    queryFn: async () => (await api.get("/tables/me")).data,
+    select: (d) => d.tables,
     enabled: !!isRestaurant,
   });
   const [removeImageTarget, setRemoveImageTarget] = useState(null); // url de la foto a eliminar

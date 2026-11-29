@@ -441,11 +441,6 @@ export default function VendorSettings() {
       toast.error("Indica cuántas mesas tiene tu restaurante.");
       return false;
     }
-    const tablesCap = maxTablesByPlan?.[vendor?.planType] ?? null;
-    if (form.isRestaurant && tablesCap != null && Number(form.tableCount) > tablesCap) {
-      toast.error(`Tu plan permite hasta ${tablesCap} mesas. Escribe ${tablesCap} o menos.`);
-      return false;
-    }
     // El horario va aparte (PATCH /me/schedule) y el servidor lo rechaza si el plan no trae allowSchedules. Antes se mandaba
     // siempre con Promise.all: con el interruptor apagado desde el admin, cada guardado salía en error aunque el resto sí se
     // guardara. Ahora solo se manda si el plan lo permite y si los días cambiaron respecto a lo guardado. Si la tienda nunca
@@ -669,15 +664,19 @@ export default function VendorSettings() {
               label="Número de mesas"
               type="number"
               min={1}
-              max={maxTablesByPlan?.[vendor?.planType] ?? undefined}
+              max={500}
               required
               value={form.tableCount}
               onChange={(e) => setForm((f) => ({ ...f, tableCount: e.target.value }))}
             />
             {maxTablesByPlan?.[vendor?.planType] != null && (
-              <p className="mt-1 text-label-sm text-outline">Tu plan permite hasta {maxTablesByPlan[vendor.planType]} mesas.</p>
+              <p className="mt-1 text-label-sm text-outline">
+                {maxTablesByPlan[vendor.planType] === 0
+                  ? "Tu plan no incluye mesas con QR: se guardan y se activan al cambiar a un plan que las incluya."
+                  : `Tu plan muestra hasta ${maxTablesByPlan[vendor.planType]} ${maxTablesByPlan[vendor.planType] === 1 ? "mesa" : "mesas"}; las demás se guardan y se activan al mejorar tu plan.`}
+              </p>
             )}
-            {!vendor?.isRestaurant && (
+            {!vendor?.isRestaurant && maxTablesByPlan?.[vendor?.planType] !== 0 && (
               <p className="mt-1 text-label-sm text-outline">Generamos un código QR por cada mesa apenas guardes.</p>
             )}
           </div>

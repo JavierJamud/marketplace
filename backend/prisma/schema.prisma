@@ -1280,6 +1280,10 @@ model Vendor {
   // La tienda (o el admin a pedido suyo) apagó los avisos sin perder el número confirmado: al encenderlos no se pide otro
   // código. Responder BAJA es otra cosa: va por número.
   whatsappNoticesOff    Boolean   @default(false)
+  // Bloque 171: avisos de mesa por WhatsApp. Cada cuántos minutos sin actividad se recuerda una cuenta abierta (0 = no
+  // recordar) y si además del personal llegan al WhatsApp de la tienda.
+  tableReminderMinutes  Int       @default(30)
+  whatsappTablesToStore Boolean   @default(false)
   panelNoticeViews      VendorPanelNoticeView[]
   email       String?
   // Bloque 29: datos de facturación — distinto del idNumber de
@@ -1767,6 +1771,11 @@ model VendorStaff {
   // de UX al crear, no algo que la base de datos deba inventar sola); ver
   // el default por staffType en CreateStaffModal, VendorUsers.jsx.
   receivesOrderNotifications Boolean @default(false)
+  // Bloque 171: avisos de mesa a su WhatsApp. Solo salen si está encendido y el número confirmado con código es el mismo
+  // que `phone` (si cambia, hay que confirmarlo otra vez).
+  whatsappTables        Boolean   @default(false)
+  whatsappVerifiedPhone String?
+  whatsappVerifiedAt    DateTime?
   createdByUserId String
   // Desactivar en vez de borrar — el historial de ActivityLog/Session de
   // este usuario tiene que sobrevivir siempre (auditoría real, no se pierde
@@ -2418,6 +2427,11 @@ model TableOrder {
   // nuevo en el siguiente poll (ver snoozeStaleReminder). null = nunca
   // pospuesto, o ya venció el plazo.
   staleReminderSnoozedUntil DateTime?
+
+  // Bloque 171: recordatorios por WhatsApp de una cuenta abierta sin actividad. Se escriben sin tocar updatedAt (que es
+  // justamente la marca de la última actividad), ver jobs/tableReminder.job.js.
+  waiterReminderAt    DateTime?
+  waiterReminderCount Int       @default(0)
 
   table Table @relation(fields: [tableId], references: [id], onDelete: Cascade)
 
@@ -4788,7 +4802,7 @@ model WhatsappAuthKey {
 // Código de 6 dígitos que confirma que un número tiene WhatsApp y es de quien dice.
 model WhatsappVerification {
   id         String   @id @default(cuid())
-  // USER (el teléfono de la cuenta) | VENDOR (el WhatsApp de la tienda)
+  // USER (el teléfono de la cuenta) | VENDOR (el WhatsApp de la tienda) | STAFF (el de un usuario del equipo)
   target     String
   userId     String
   vendorId   String?
@@ -4799,9 +4813,14 @@ model WhatsappVerification {
   messageId  String?
   consumedAt DateTime?
   createdAt  DateTime @default(now())
+  // Bloque 172: la persona envía el código por WhatsApp. `verifiedAt` = llegó desde su número; `fromPhone` = llegó desde otro
+  // ("?" si WhatsApp no dejó ver cuál).
+  verifiedAt DateTime?
+  fromPhone  String?
 
   @@index([userId, target])
   @@index([phone, createdAt])
+  @@index([codeHash])
 }
 
 // Números que respondieron BAJA: no reciben avisos hasta que vuelvan a confirmar el número.

@@ -14,6 +14,8 @@ import { recordOrderEvent } from "../lib/orderEvents.js";
 import { lockTable, lockTableOrder } from "./tables.controller.js";
 import { productAtRegister, registerPoint } from "../lib/posPoint.js";
 import { takePointStock } from "../lib/pointStock.js";
+import { isTableInPlan } from "../lib/tableQuota.js";
+import { announceTableAccount } from "../services/tableNotify.service.js";
 
 // Caja con código de barras (ver PosSale en schema.prisma). Todo lo que cobra o descuenta stock se decide aquí: el panel
 // solo manda qué se escaneó y cuánto efectivo entregó el cliente.
@@ -356,10 +358,10 @@ export async function sendToTable(req, res) {
 
 // Pasa una venta pendiente a la cuenta de una mesa: si la mesa ya tiene cuenta abierta se suma a ella; si no, se abre una.
 // El stock se descuenta aquí, igual que cuando el mesero abre una cuenta a mano.
-export async function attachSaleToTable({ sale, table, actorName }) {
+export async function attachSaleToTable({ sale, table, actorName, actorUserId = null }) {
   if (sale.status !== "PENDING_TABLE") throw new AppError("Esta venta no está esperando una mesa.", 409);
   if (table.vendorId !== sale.vendorId) throw new AppError("Ese QR es de otra tienda.", 400);
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     // Mismo orden de candados que tables.controller.js (mesa, cuenta y después producto). Antes la caja descontaba stock y
     // después escribía la cuenta sin candado: podía trabarse con un pedido por QR (orden inverso) o abrir una segunda
     // cuenta en la misma mesa a la vez que el QR o el mesero.
@@ -379,14 +381,17 @@ export async function attachSaleToTable({ sale, table, actorName }) {
       }
       // stockTaken: el stock ya se descontó aquí. Si la mesa tiene una cuenta todavía en Recibido, al aceptarla no se vuelve a
       // descontar, y si se cancela se devuelve (ver lineStockTaken en tables.controller.js).
-      newItems.push({ id: crypto.randomUUID(), productId: item.productId, name: item.name, price: item.price, quantity: item.quantity, source: "staff", addedByName: actorName ?? `Caja ${sale.code}`, status: "PREPARING", stockTaken: true });
+      newItems.push({ id: crypto.randomUUID(), productId: item.productId, name: item.name, price: item.price, currency: item.currency ?? sale.currency, quantity: item.quantity, source: "staff", addedByName: actorName ?? `Caja ${sale.code}`, status: "PREPARING", stockTaken: true });
     }
     const tableOrder = open
       ? await tx.tableOrder.update({ where: { id: open.id }, data: { items: [...open.items, ...newItems], total: money(Number(open.total) + totalOf(newItems)) } })
       : await tx.tableOrder.create({ data: { tableId: table.id, items: newItems, total: totalOf(newItems), kitchenStatus: "PREPARING", customerName: sale.customerName || `Mesa #${table.tableNumber}` } });
     const updated = await tx.posSale.update({ where: { id: sale.id }, data: { tableOrderId: tableOrder.id } });
-    return { sale: updated, tableOrder };
+    return { sale: updated, tableOrder, opened: !open, addedIds: newItems.map((i) => i.id) };
   });
+  const { opened, addedIds, ...out } = result;
+  announceTableAccount({ tableOrderId: out.tableOrder.id, addedIds, opened, actorUserId });
+  return out;
 }
 
 // El QR de la mesa guarda la dirección /mesa/<token>; se acepta la dirección completa o solo el token.
@@ -402,8 +407,9 @@ export async function attachToTable(req, res) {
   const sale = await ownSale(vendor.id, req.params.id, ["PENDING_TABLE"]);
   const table = await prisma.table.findUnique({ where: { qrToken: qrTokenFrom(qr) } });
   if (!table || table.deletedAt || table.vendorId !== vendor.id) throw new AppError("Ese código no es el QR de una de tus mesas.", 400);
+  if (!(await isTableInPlan(table, vendor.planType))) throw new AppError(`La mesa #${table.tableNumber} está fuera del cupo de tu plan. Elige otra mesa o mejora tu plan.`, 403, { planRequired: "allowQrTables" });
   const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { fullName: true } });
-  const result = await attachSaleToTable({ sale, table, actorName: user?.fullName });
+  const result = await attachSaleToTable({ sale, table, actorName: user?.fullName, actorUserId: req.user.id });
   res.json(result);
 }
 
@@ -714,7 +720,7 @@ export async function getBoard(req, res) {
 export async function claimForTable(req, res) {
   const { code } = z.object({ code: z.string().trim().toUpperCase().length(4, "El número tiene 4 caracteres.") }).parse(req.body);
   const table = await prisma.table.findUnique({ where: { qrToken: req.params.qrToken }, include: { vendor: { select: { planType: true } } } });
-  if (!table || !(await planAllows(table.vendor.planType, "allowQrTables"))) throw new AppError("Mesa no encontrada.", 404);
+  if (!table || !(await isTableInPlan(table, table.vendor.planType))) throw new AppError("Mesa no encontrada.", 404);
   const sale = await prisma.posSale.findFirst({ where: { vendorId: table.vendorId, code, status: "PENDING_TABLE", updatedAt: { gte: new Date(Date.now() - 12 * 60 * 60 * 1000) } } });
   if (!sale) throw new AppError("No hay ningún pedido de caja con ese número esperando mesa.", 404);
   const { tableOrder } = await attachSaleToTable({ sale, table, actorName: null });

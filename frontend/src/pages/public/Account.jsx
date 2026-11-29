@@ -481,13 +481,17 @@ export default function Account({ mode = "customer" }) {
   const [searchParams] = useSearchParams();
   // Nunca hay que elegir — está implícito en qué URL se usó para llegar acá.
   const accountType = mode === "vendor" ? "vendor" : "customer";
-  // Bloque 294: toda tienda nueva empieza en el plan por defecto (bandera isDefault, lo elige el admin); su tope de mesas
-  // también lo fija el admin. Antes se leía siempre el de "REGULAR".
-  // El plan por defecto y su tope salen de la misma consulta (/settings): así el tope no espera a otra respuesta y la
-  // validación del número de mesas no se salta mientras carga /settings/plans.
+  // Bloque 170: se puede declarar cualquier número de mesas; el plan por defecto (el de toda tienda nueva) solo decide
+  // cuántas se muestran, y aquí se avisa. El plan y su tope salen de la misma consulta (/settings).
   const { maxTablesByPlan, defaultPlanKey, defaultPlanName } = usePlatformSettings();
   const maxTables = defaultPlanKey ? maxTablesByPlan?.[defaultPlanKey] ?? null : null;
-  const tablesLimitText = maxTables != null ? `${defaultPlanName ? `Con el plan ${defaultPlanName}` : "Con tu plan"} puedes tener hasta ${maxTables} ${maxTables === 1 ? "mesa" : "mesas"}.` : "";
+  const startPlanText = defaultPlanName ? `Con el plan ${defaultPlanName}` : "Con tu plan inicial";
+  const tablesLimitText =
+    maxTables == null
+      ? ""
+      : maxTables === 0
+        ? `${startPlanText} las mesas con QR no están incluidas: se guardan y se activan al cambiar a un plan que las incluya.`
+        : `${startPlanText} se muestran hasta ${maxTables} ${maxTables === 1 ? "mesa" : "mesas"}; si indicas más, se guardan y se activan al mejorar tu plan.`;
   // Misma consulta y clave que usePublicPlans (PlansCatalog.jsx), pero solo en el ingreso de vendedor: el login de
   // clientes, admin y socios no necesita los planes. Solo la usa afterSignupStep, al terminar de crear la tienda.
   const { data: publicPlansData } = useQuery({
@@ -881,10 +885,6 @@ export default function Account({ mode = "customer" }) {
     if (accountType === "vendor") {
       if (storeForm.isRestaurant && !storeForm.tableCount) {
         toast.error("Indica la cantidad de mesas de tu restaurante.");
-        return;
-      }
-      if (storeForm.isRestaurant && maxTables != null && Number(storeForm.tableCount) > maxTables) {
-        toast.error(`${tablesLimitText} Escribe ${maxTables} o menos.`);
         return;
       }
       if (!storeForm.businessCategoryId) {
@@ -1318,8 +1318,8 @@ export default function Account({ mode = "customer" }) {
           <h1 className="mb-2 text-headline-md text-on-surface">Confirma tu WhatsApp</h1>
           <p className="mb-5 text-body-md text-on-surface-variant">
             {vendorSignup
-              ? "Confírmalo con un código y los avisos de tu tienda te llegan también ahí."
-              : "Confírmalo con un código y los avisos de tus pedidos te llegan también ahí."}
+              ? "Envíanos un mensaje desde ese WhatsApp para verificarlo y los avisos de tu tienda te llegarán también ahí."
+              : "Envíanos un mensaje desde ese WhatsApp para verificarlo y los avisos de tus pedidos te llegarán también ahí."}
           </p>
           <WhatsappVerifyCard target={vendorSignup ? "vendor" : "user"} variant="step" onVerified={next} onSkip={next} />
           <p className="mt-4 text-label-md text-outline">Puedes activarlo o quitarlo cuando quieras desde tu perfil.</p>
@@ -1769,14 +1769,15 @@ export default function Account({ mode = "customer" }) {
                         label="Número de mesas"
                         type="number"
                         min={1}
-                        max={maxTables ?? undefined}
+                        max={500}
                         required
                         value={storeForm.tableCount}
                         onChange={(e) => setStoreForm({ ...storeForm, tableCount: e.target.value })}
                       />
                       <p className="mt-1 text-label-sm text-outline">
-                        Generamos un código QR por cada mesa apenas creas la tienda. Los pedidos te van a llegar al panel de vendedor.
-                        {maxTables != null && ` ${tablesLimitText}`}
+                        {/* Sin mesas con QR en el plan inicial no se promete que ya se puedan usar. */}
+                        {maxTables !== 0 && "Generamos un código QR por cada mesa apenas creas la tienda. Los pedidos te van a llegar al panel de vendedor. "}
+                        {tablesLimitText}
                       </p>
                     </div>
                   )}

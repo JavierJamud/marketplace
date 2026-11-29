@@ -235,7 +235,7 @@ export function ProductCard({ product, trackSource = "catalog", vendor, hideVend
         )}
         {isLowStock && (
           <span className="mb-1.5 w-fit rounded-full bg-secondary/10 px-2 py-0.5 text-[10px] font-bold text-secondary">
-            ¡Últimas {product.stock} unidades!
+            {product.stock === 1 ? "¡Última unidad!" : `¡Últimas ${product.stock} unidades!`}
           </span>
         )}
         {/* Envío: gratis en verde azulado; con costo o a coordinar en gris, para que el cliente lo sepa antes de abrir el producto. */}

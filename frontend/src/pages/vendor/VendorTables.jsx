@@ -7,6 +7,8 @@ import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
+import { formatAccountTotal } from "../../lib/format.js";
+import { TableWhatsappCard } from "../../components/vendor/TableWhatsappCard.jsx";
 import { ConfirmModal } from "../../components/ConfirmModal.jsx";
 import { TableOrderDetailModal } from "../../components/vendor/TableOrderDetailModal.jsx";
 import { CreateManualOrderModal } from "../../components/vendor/CreateManualOrderModal.jsx";
@@ -14,9 +16,6 @@ import { canWriteSection } from "../../lib/vendorSections.js";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 import { shareOrigin } from "../../lib/seo.js";
 
-function fmtCUP(n) {
-  return `${Number(n).toLocaleString("es-CU")} CUP`;
-}
 
 const KITCHEN_STATUS_LABEL = { RECEIVED: "Recibido", PREPARING: "Preparando", READY: "Listo" };
 
@@ -178,6 +177,17 @@ function TableCard({ table, logoDataUrl, tableUrl, canManageTable, canManageOrde
   const color = colorForTable(table.tableNumber);
   const openOrder = table.tableOrders[0];
   const occupied = table.tableOrders.length > 0;
+  // Solo cuentas viejas pueden tener más de una abierta en la misma mesa: se suman en el monto y se avisa.
+  const amount = occupied ? formatAccountTotal(table.tableOrders.flatMap((o) => o.items ?? [])) : "";
+  const accountNote = !openOrder
+    ? ""
+    : [
+        table.outOfPlan ? "Fuera del plan: solo cobrar" : openOrder.kitchenStatus === "RECEIVED" ? "Por confirmar" : KITCHEN_STATUS_LABEL[openOrder.kitchenStatus],
+        formatElapsed(openOrder.createdAt),
+        table.tableOrders.length > 1 ? `${table.tableOrders.length} cuentas` : openOrder.customerName,
+      ]
+        .filter(Boolean)
+        .join(" · ");
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["my-tables"] });
 
@@ -241,12 +251,12 @@ function TableCard({ table, logoDataUrl, tableUrl, canManageTable, canManageOrde
             </button>
           </div>
         ) : canManageTable ? (
-          <button onClick={() => setRenaming(true)} className="flex items-center gap-1.5 font-display text-base font-bold text-on-surface hover:text-tertiary-accent" title="Renombrar mesa">
-            <span style={{ color }}>●</span> {label} <Pencil className="h-3 w-3 opacity-50" />
+          <button onClick={() => setRenaming(true)} className="flex h-8 min-w-0 items-center gap-1.5 font-display text-base font-bold text-on-surface hover:text-tertiary-accent" title={`Renombrar ${label}`}>
+            <span style={{ color }}>●</span> <span className="truncate">{label}</span> <Pencil className="h-3 w-3 flex-shrink-0 opacity-50" />
           </button>
         ) : (
-          <span className="flex items-center gap-1.5 font-display text-base font-bold text-on-surface">
-            <span style={{ color }}>●</span> {label}
+          <span className="flex h-8 min-w-0 items-center gap-1.5 font-display text-base font-bold text-on-surface" title={label}>
+            <span style={{ color }}>●</span> <span className="truncate">{label}</span>
           </span>
         )}
         <span
@@ -257,77 +267,38 @@ function TableCard({ table, logoDataUrl, tableUrl, canManageTable, canManageOrde
         </span>
       </div>
 
-      {/* Bloque 141: pedido de verdad recibido en esta mesa (RECEIVED, sin
-          liberar) — muestra el nombre del cliente acá mismo, para que el
-          vendedor sepa a quién buscar antes de ir a "Pedidos" a
-          verificarlo/aceptarlo. */}
-      {/* Bloque 164 (pedido explícito — "debe salir el monto a pagar en
-          todo momento, debe mostrar todos los detalles como qué tiempo
-          lleva el cliente en mesa"): mismo bloque de arriba, ahora con el
-          monto del pedido activo y hace cuánto está sentada la mesa (desde
-          que se hizo ESE pedido — si hubo varios sin liberar, desde el más
-          reciente, que es justo `openOrder`). */}
-      {openOrder && (
-        // Bloque 185 (bug real reportado en vivo, con captura — "donde
-        // muestra el pedido muestra la información muy desorganizada"): antes
-        // "Monto" y "En mesa" iban en una sola fila flex-justify-between que
-        // se apretaba/envolvía feo en tarjetas angostas (grid de 4 columnas
-        // en desktop, o el nombre del cliente largo empujando todo). Grid de
-        // 2 columnas con label arriba/valor abajo — cada dato tiene su
-        // propio espacio fijo, nunca compite por línea con el de al lado.
-        <div className="mb-3 rounded-md bg-surface-container p-2.5 text-on-surface-variant">
-          {openOrder.customerName && (
-            <p className="mb-1.5 truncate text-[11.5px] font-semibold">
-              Pidió: <span className="font-bold text-on-surface">{openOrder.customerName}</span>
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2 border-t border-surface-container-high pt-1.5">
-            <div>
-              <p className="text-[9.5px] font-bold uppercase tracking-wide text-outline">Monto</p>
-              <p className="text-[13px] font-bold text-primary">{fmtCUP(openOrder.total)}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-[9.5px] font-bold uppercase tracking-wide text-outline">En mesa</p>
-              <p className="text-[13px] font-bold text-on-surface">{formatElapsed(openOrder.createdAt)}</p>
-            </div>
-          </div>
-          {/* Bloque 186 (bug real reportado en vivo, con captura — "hay dos
-              botones de ver pedido en la tarjeta del QR, solo debe quedar
-              el primero... cuando se hace clic en el primer botón de ver
-              pedido debe mostrarse el mismo pedido que se muestra al hacer
-              clic en el botón de ver pedido de la sección de Pedidos"):
-              reemplaza el paso intermedio de "Ver el pedido" (que solo
-              desplegaba un resumen con OTRO botón "Ver pedido →" adentro)
-              — ahora un solo clic abre directo TableOrderDetailModal, el
-              MISMO componente que usa VendorOrders.jsx (Bloque 175), así
-              que muestra exactamente la misma información sin duplicar
-              nada. Un botón por pedido sin liberar de esta mesa — lo
-              normal es que haya uno solo. */}
-          <div className="mt-2 flex flex-col gap-1.5">
-            {table.tableOrders.map((o) => (
-              <button
-                key={o.id}
-                onClick={() => setViewingOrderId(o.id)}
-                className="flex w-full items-center justify-between gap-2 rounded-md bg-surface-container-lowest px-2.5 py-1.5 text-left text-[11px] font-bold text-tertiary-accent hover:underline"
-              >
-                <span className="truncate text-on-surface">
-                  Pedido #{o.orderNumber} · {KITCHEN_STATUS_LABEL[o.kitchenStatus] ?? o.kitchenStatus}
-                </span>
-                <span className="flex-shrink-0">Ver pedido →</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {!occupied && canManageOrders && (
-        <button
-          onClick={() => setCreatingOrder(true)}
-          className="mb-3 w-full rounded-md bg-tertiary-accent/10 py-1.5 text-[11.5px] font-bold text-tertiary-accent hover:bg-tertiary-accent/20"
-        >
-          + Crear pedido en esta mesa
-        </button>
-      )}
+      {/* Bloque 171 (pedido explícito — "no debería estirar las tarjetas"): una sola franja del mismo alto, haya cuenta o no,
+          así abrir una cuenta no cambia el tamaño de ninguna tarjeta. Quién pidió, qué pidió y los estados están en la ventana
+          de la cuenta, a un toque. */}
+      <div className="mb-3 h-[64px]">
+        {openOrder ? (
+          <button
+            type="button"
+            onClick={() => setViewingOrderId(openOrder.id)}
+            aria-label={`Ver la cuenta de ${label}: ${amount}`}
+            className="flex h-full w-full flex-col justify-center rounded-lg bg-secondary/10 px-3 text-left transition-colors hover:bg-secondary/[0.17]"
+          >
+            {/* El monto va en su propia línea y nunca se corta: si es largo (varias monedas), pasa a dos líneas más chicas. */}
+            <span className={`w-full font-extrabold leading-tight text-on-surface ${amount.length > 15 ? "line-clamp-2 text-[13px]" : "text-[16px]"}`}>{amount}</span>
+            <span className="flex w-full items-center justify-between gap-2">
+              <span className={`min-w-0 truncate text-[11px] font-semibold ${openOrder.kitchenStatus === "RECEIVED" ? "text-error" : "text-on-surface-variant"}`}>
+                {accountNote}
+              </span>
+              <span className="flex-shrink-0 text-[11.5px] font-bold text-tertiary-accent underline">Ver</span>
+            </span>
+          </button>
+        ) : canManageOrders ? (
+          <button
+            type="button"
+            onClick={() => setCreatingOrder(true)}
+            className="h-full w-full rounded-lg bg-tertiary-accent/10 text-[12px] font-bold text-tertiary-accent hover:bg-tertiary-accent/20"
+          >
+            + Crear pedido en esta mesa
+          </button>
+        ) : (
+          <p className="flex h-full items-center justify-center rounded-lg bg-surface-container text-[12px] font-semibold text-on-surface-variant">Sin cuenta abierta</p>
+        )}
+      </div>
 
       <div className="mx-auto mb-3 flex aspect-square w-full max-w-[150px] items-center justify-center rounded-md border border-surface-container-high bg-white p-2">
         <QRCodeCanvas
@@ -420,7 +391,8 @@ export default function VendorTables() {
 
   const { data, isLoading, error: tablesError, refetch: refetchTables, isFetching: tablesFetching } = useQuery({
     queryKey: ["my-tables"],
-    queryFn: async () => (await api.get("/tables/me")).data.tables,
+    // { tables, totalTables, hiddenTables }: la lista trae solo las del cupo del plan (más las que aún tengan cuenta abierta).
+    queryFn: async () => (await api.get("/tables/me")).data,
     // Bloque 168 (pedido explícito — "los cambios de los estados de los
     // pedidos y de las mesas ocupadas o liberadas deben ser en tiempo
     // real sin tener que recargar el sistema"): antes esta lista solo se
@@ -445,7 +417,10 @@ export default function VendorTables() {
   const planFeatures = vendorInfo?.planFeatures;
   const planHasTables = !planFeatures || !!planFeatures.allowQrTables;
   const maxTables = planFeatures ? planFeatures.maxTables ?? null : null;
-  const tableCount = data?.length ?? 0;
+  const tables = data?.tables ?? [];
+  // Todas las guardadas (el tope para agregar cuenta todas) y las que el plan deja fuera.
+  const tableCount = data?.totalTables ?? 0;
+  const hiddenCount = data?.hiddenTables ?? 0;
   const atTableLimit = !planHasTables || (maxTables !== null && tableCount >= maxTables);
 
   // Bloque 141: el logo se resuelve UNA vez por vendedor (no por mesa) y se
@@ -583,7 +558,7 @@ export default function VendorTables() {
             <span
               className={`rounded-full px-3 py-1.5 text-[12px] font-bold ${atTableLimit ? "bg-secondary/10 text-secondary" : "bg-verified/10 text-verified-dark"}`}
             >
-              {tableCount} de {maxTables} {maxTables === 1 ? "mesa" : "mesas"}
+              {Math.min(tableCount, maxTables)} de {maxTables} {maxTables === 1 ? "mesa" : "mesas"}
             </span>
           )}
           {canManageTable && (
@@ -601,15 +576,21 @@ export default function VendorTables() {
 
       {/* Tope del plan alcanzado (o superado tras bajar de plan): se dice por qué no se puede agregar y dónde se cambia. El
           personal no puede cambiar el plan (Suscripción es solo del dueño), así que a él se le pide que avise. */}
-      {canManageTable && planHasTables && atTableLimit && (
+      {((canManageTable && planHasTables && atTableLimit) || hiddenCount > 0) && (
         <div role="status" className="mb-5 rounded-xl border border-secondary/30 bg-secondary/[0.06] px-4 py-3 text-[13px] text-on-surface">
           <p>
-            {maxTables === 0
-              ? "Tu plan no incluye mesas nuevas."
-              : tableCount > maxTables
-                ? `Tu plan permite hasta ${maxTables} ${maxTables === 1 ? "mesa" : "mesas"} y tienes ${tableCount}. No puedes agregar más.`
+            {hiddenCount > 0
+              ? `${planHasTables && maxTables ? `Tu plan muestra hasta ${maxTables} ${maxTables === 1 ? "mesa" : "mesas"}.` : "Tu plan no incluye mesas con QR."} Tienes ${hiddenCount} ${hiddenCount === 1 ? "mesa guardada que no se muestra ni recibe" : "mesas guardadas que no se muestran ni reciben"} pedidos.`
+              : maxTables === 0
+                ? "Tu plan no incluye mesas nuevas."
                 : `Llegaste al tope de tu plan: ${maxTables} ${maxTables === 1 ? "mesa" : "mesas"}.`}{" "}
-            {isStaff ? "Para agregar más, pide al dueño de la tienda que mejore el plan." : "Para agregar más, mejora tu plan."}
+            {hiddenCount > 0
+              ? isStaff
+                ? "Para usarlas, pide al dueño de la tienda que mejore el plan."
+                : "Se activan solas al mejorar tu plan."
+              : isStaff
+                ? "Para agregar más, pide al dueño de la tienda que mejore el plan."
+                : "Para agregar más, mejora tu plan."}
           </p>
           {!isStaff && (
             <Link to="/vendedor/verificacion" className="inline-flex min-h-11 items-center font-bold text-tertiary-accent underline">
@@ -618,6 +599,9 @@ export default function VendorTables() {
           )}
         </div>
       )}
+
+      {/* Bloque 171: avisos de mesa por WhatsApp. Solo el dueño decide a qué números escribe la plataforma. */}
+      {!isStaff && planHasTables && <TableWhatsappCard />}
 
       {/* Bloque 141 (pedido explícito — "busca alguna alternativa para
           cuando le hacen una foto al QR y lo usan desde afuera"): la
@@ -636,7 +620,7 @@ export default function VendorTables() {
           y el QR pasa a ser responsivo (max-w-[150px] en vez de w-[150px]
           fijo, ver TableCard) en vez de desbordar. */}
       <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-2 sm:gap-[18px] md:grid-cols-3 lg:grid-cols-4">
-        {data?.map((t) => (
+        {tables.map((t) => (
           <TableCard
             key={t.id}
             table={t}
@@ -651,7 +635,7 @@ export default function VendorTables() {
           />
         ))}
       </div>
-      {data?.length === 0 && <p className="text-body-md text-on-surface-variant">Todavía no agregaste ninguna mesa.</p>}
+      {data && tableCount === 0 && <p className="text-body-md text-on-surface-variant">Todavía no agregaste ninguna mesa.</p>}
     </div>
   );
 }

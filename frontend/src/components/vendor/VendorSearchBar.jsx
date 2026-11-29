@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, ShoppingCart, UtensilsCrossed, Package, LayoutGrid, X, ScanBarcode, Contact, Tag, Gift, Star } from "lucide-react";
 import { api } from "../../lib/api.js";
+import { formatAccountTotal } from "../../lib/format.js";
 import { planIncludesFlag } from "../../lib/planStatus.js";
 
 function fmtCUP(n, currency = "CUP") {
@@ -271,7 +272,7 @@ export function VendorSearchBar({ vendor, staffSections }) {
                     {t.table.label || `Mesa ${t.table.tableNumber}`} · Pedido #{t.orderNumber}
                     {t.customerName && ` · ${t.customerName}`}
                   </span>
-                  <span className="flex-shrink-0 text-[12px] font-semibold text-outline">{fmtCUP(t.total)}</span>
+                  <span className="flex-shrink-0 text-[12px] font-semibold text-outline">{formatAccountTotal(t.items)}</span>
                 </button>
               ))}
             </div>

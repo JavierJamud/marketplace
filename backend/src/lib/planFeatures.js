@@ -133,7 +133,7 @@ export const FEATURE_REGISTRY = {
     group: "Ventas",
     sortOrder: 81,
     label: "Tope de mesas",
-    description: "Cuántas mesas puede tener. Se cumple al crear una mesa y al registrar un restaurante. Vacío = ilimitado.",
+    description: "Cuántas mesas se muestran y reciben pedidos. Al registrar un restaurante se guardan todas las que indique; las que pasen del tope se activan al subir de plan. Vacío = ilimitado.",
     publicLabel: "Menú con QR para hasta {n} {mesa|mesas}",
     unlimitedLabel: "Menú con QR para mesas",
   },
