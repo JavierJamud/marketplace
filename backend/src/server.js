@@ -11,6 +11,7 @@ import { startAiChatbotAvailabilityJob } from "./jobs/aiChatbotAvailability.job.
 import { startLowStockJob } from "./jobs/lowStock.job.js";
 import { startOrderOverdueJob } from "./jobs/orderOverdue.job.js";
 import { startStoreSetupReminderJob } from "./jobs/storeSetupReminder.job.js";
+import { startInvoicePurgeJob } from "./jobs/invoicePurge.job.js";
 import { startCustomerRemindersJob } from "./jobs/customerReminders.job.js";
 import { startCashCloseReminderJob } from "./jobs/cashCloseReminder.job.js";
 import { startAccountDeletionJob } from "./jobs/accountDeletion.job.js";
@@ -115,6 +116,8 @@ startOrderOverdueJob();
 startCustomerRemindersJob();
 // Un recordatorio a quien se registró para vender y no creó su tienda (jobs/storeSetupReminder.job.js).
 startStoreSetupReminderJob();
+// Facturas pendientes de eliminar que cumplieron 30 días (jobs/invoicePurge.job.js).
+startInvoicePurgeJob();
 // Bloque 198 (pedido explícito — "se enviará un correo a los usuarios que
 // ese día tienen que ir y reportar todas las ventas"): 8:30am, entre el
 // recordatorio de pago (8:00) y el de reportes de fraude (9:00).

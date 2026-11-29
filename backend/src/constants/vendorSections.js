@@ -28,6 +28,7 @@ export const VENDOR_SECTIONS = [
   { key: "clientes", label: "Clientes" },
   { key: "puntos", label: "Programa de fidelidad" },
   { key: "caja", label: "Caja" },
+  { key: "facturas", label: "Facturas" },
   { key: "mesas", label: "Mesas / QR" },
   { key: "mensajes", label: "Mensajes" },
   { key: "resenas", label: "Reseñas" },

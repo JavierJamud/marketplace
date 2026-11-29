@@ -1,6 +1,7 @@
 import { orderWhereAtPoint, staffPointOfRequest } from "../lib/staffPoint.js";
 import { pickupAddress, pointOfOrder, pointShipping, resolveOrderPoint } from "../lib/salePointOrder.js";
 import { extraPointOf, returnPointStock, takePointStock } from "../lib/pointStock.js";
+import { decrementSizeStock, incrementSizeStock } from "../lib/productStock.js";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { computeShipping, shippingZone } from "../lib/shipping.js";
@@ -744,26 +745,6 @@ export async function listMyOrders(req, res) {
   });
 }
 
-// Bloque 52: decremento/incremento atómico de stock POR TALLA. `sizeStock`
-// es JSON, y Prisma no da un `updateMany({ where: { stock: { gte } } })`
-// para un valor DENTRO de un JSON — en vez de armar SQL crudo con
-// jsonb_set/to_jsonb a mano (frágil, fácil de romper con un paréntesis de
-// más), se usa `SELECT ... FOR UPDATE` dentro de la misma transacción: eso
-// bloquea la fila hasta que la transacción termina, así que dos
-// confirmaciones concurrentes sobre el mismo producto quedan serializadas
-// (la segunda espera a que la primera termine y lee el valor YA actualizado)
-// — misma garantía atómica que el updateMany+WHERE que protege el stock
-// general, solo que con lock explícito en vez de un WHERE condicional.
-async function decrementSizeStock(tx, productId, size, quantity) {
-  const rows = await tx.$queryRaw`SELECT "sizeStock" FROM "Product" WHERE id = ${productId} FOR UPDATE`;
-  const current = Number(rows[0]?.sizeStock?.[size] ?? 0);
-  if (current < quantity) return false;
-  const nextSizeStock = { ...rows[0].sizeStock, [size]: current - quantity };
-  const nextTotal = Object.values(nextSizeStock).reduce((sum, n) => sum + Number(n), 0);
-  await tx.product.update({ where: { id: productId }, data: { sizeStock: nextSizeStock, stock: nextTotal } });
-  return true;
-}
-
 // Cancelar una venta ya confirmada también la resta de "ventas" (salesCount, lo que ordena "Más vendidos"); sin esto un
 // pedido cancelado seguía contando como vendido. Nunca baja de 0 (productos con ventas anteriores a este contador).
 async function revertSalesCount(tx, items) {
@@ -785,14 +766,6 @@ async function restockItems(tx, order, items, unlimited) {
     else if (item.size) await incrementSizeStock(tx, item.productId, item.size, item.quantity);
     else await tx.product.updateMany({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } });
   }
-}
-
-async function incrementSizeStock(tx, productId, size, quantity) {
-  const rows = await tx.$queryRaw`SELECT "sizeStock" FROM "Product" WHERE id = ${productId} FOR UPDATE`;
-  const current = Number(rows[0]?.sizeStock?.[size] ?? 0);
-  const nextSizeStock = { ...(rows[0]?.sizeStock ?? {}), [size]: current + quantity };
-  const nextTotal = Object.values(nextSizeStock).reduce((sum, n) => sum + Number(n), 0);
-  await tx.product.update({ where: { id: productId }, data: { sizeStock: nextSizeStock, stock: nextTotal } });
 }
 
 const updateOrderStatusSchema = z.object({

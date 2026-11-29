@@ -24,6 +24,9 @@ import adminRoutes from "./routes/admin.routes.js";
 import customersRoutes from "./routes/customers.routes.js";
 import summaryRoutes from "./routes/summary.routes.js";
 import trafficRoutes from "./routes/traffic.routes.js";
+import rateLimit from "express-rate-limit";
+import vendorInvoicesRoutes from "./routes/vendorInvoices.routes.js";
+import { publicInvoice } from "./controllers/vendorInvoices.controller.js";
 import settingsRoutes from "./routes/settings.routes.js";
 import suggestionsRoutes from "./routes/suggestions.routes.js";
 import aiRoutes from "./routes/ai.routes.js";
@@ -192,6 +195,9 @@ app.use("/uploads/reports", express.static(REPORT_UPLOAD_DIR));
 // Bloque 137: HTML con meta tags reales de la tienda, para que un link
 // compartido se previsualice con SUS datos — ver el comentario largo en
 // og.controller.js (incluye la pieza de hosting que falta para producción).
+const publicInvoiceLimit = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: "Demasiadas solicitudes." } });
+// Factura compartida por la tienda con su enlace privado (antes del mantenimiento: el cliente debe poder abrirla).
+app.get("/factura/:token", publicInvoiceLimit, publicInvoice);
 app.get("/og/tienda/:slug", renderStorePage);
 app.get("/og/producto/:vendorSlug/:productSlug", renderProductPage);
 app.get("/sitemap.xml", sitemapXml);
@@ -214,6 +220,7 @@ app.use("/business-categories", businessCategoriesRoutes);
 app.use("/search", searchRoutes);
 app.use("/reviews", reviewsRoutes);
 app.use("/orders", ordersRoutes);
+app.use("/vendor-invoices", vendorInvoicesRoutes);
 app.use("/tables", tablesRoutes);
 app.use("/verification", verificationRoutes);
 app.use("/admin", adminRoutes);

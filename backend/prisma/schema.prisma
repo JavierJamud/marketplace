@@ -661,6 +661,7 @@ model Product {
   // Bloque 229 (Fase 2): anomalías de ranking detectadas contra este
   // producto — ver RankingAnomaly más abajo.
   rankingAnomalies RankingAnomaly[]
+  invoiceItems     InvoiceItem[]
 
   @@unique([vendorId, slug])
   // Bloque 241: listas paginadas del admin (AdminProducts) y orden por
@@ -1615,6 +1616,8 @@ model Vendor {
   supportTickets SupportTicket[]
   plan           PlanConfig         @relation(fields: [planType], references: [planType], onDelete: Restrict, onUpdate: Cascade)
   planChanges    VendorPlanChange[]
+  invoices        Invoice[]
+  invoiceSettings VendorInvoiceSettings?
 
   // Bloque 241: lista de tiendas del admin (filtro por plan, orden por fecha).
   @@index([planType, createdAt])
@@ -2084,6 +2087,7 @@ model Order {
   // Datos técnicos de la solicitud (IP, dispositivo). Tabla aparte a propósito: los pedidos del vendedor se leen con la
   // fila completa, y estos datos son solo para el admin.
   requestInfo OrderRequestInfo?
+  invoices     Invoice[]
 
   // Bloque 241: agregados por tienda en una ventana de fechas (ventas y
   // pedidos de 30 días en las listas del admin y el asistente).
@@ -4931,4 +4935,111 @@ model ProductPoint {
 
   @@unique([productId, pointId])
   @@index([pointId])
+}
+
+// Facturas de la tienda (services/invoices.service.js). Datos que la tienda guarda una vez y salen en todas.
+model VendorInvoiceSettings {
+  vendorId             String    @id
+  legalName            String?
+  taxId                String?
+  companyCode          String?
+  license              String?
+  contractNumber       String?
+  bankDetails          String?   @db.Text
+  paymentTerms         String?   @db.Text
+  notes                String?   @db.Text
+  prefix               String    @default("F")
+  nextNumber           Int       @default(1)
+  signerName           String?
+  signerRole           String?
+  // Firma digital guardada del dueño (PNG). Privada: solo se entrega a quien puede usarla.
+  signature            Bytes?
+  signatureUpdatedAt   DateTime?
+  staffCanUseSignature Boolean   @default(false)
+  updatedAt            DateTime  @updatedAt
+
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+}
+
+model Invoice {
+  id                  String    @id @default(cuid())
+  vendorId            String
+  number              String
+  orderId             String?
+  orderCode           String?
+  pointId             String?
+  pointName           String?
+  issueDate           DateTime  @db.Date
+  clientName          String
+  clientIdNumber      String
+  clientEmail         String?
+  // Copias tomadas al emitir o editar: cambiar la tienda o el catálogo no altera una factura ya hecha.
+  client              Json
+  issuer              Json
+  adjustments         Json
+  totals              Json
+  payment             Json
+  delivery            Json
+  signature           Bytes?
+  signerName          String?
+  signerRole          String?
+  stockDeducted       Boolean   @default(false)
+  version             Int       @default(1)
+  createdByUserId     String?
+  lastSentAt          DateTime?
+  lastSentTo          String?
+  // Enlace privado para mandarla por WhatsApp (se crea al pedirlo) y cuándo se pidió por última vez.
+  shareToken          String?   @unique
+  lastSharedAt        DateTime?
+  // Eliminación pedida: queda suspendida y se borra sola a los 30 días (jobs/invoicePurge.job.js).
+  deletionRequestedAt DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  vendor    Vendor            @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  order     Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  items     InvoiceItem[]
+  revisions InvoiceRevision[]
+
+  @@unique([vendorId, number])
+  @@index([vendorId, createdAt])
+  @@index([orderId])
+  @@index([deletionRequestedAt])
+}
+
+model InvoiceItem {
+  id          String   @id @default(cuid())
+  invoiceId   String
+  position    Int
+  productId   String?
+  code        String?
+  description String   @db.Text
+  unit        String   @default("U")
+  quantity    Decimal  @db.Decimal(12, 3)
+  price       Decimal  @db.Decimal(12, 2)
+  currency    String
+  size        String?
+  serials     String[] @default([])
+  // Unidades que esta línea descontó del inventario (0 si no descontó): es lo que vuelve al eliminar o editar.
+  stockTaken  Int      @default(0)
+
+  invoice Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId])
+  @@index([productId])
+}
+
+// Cómo estaba la factura antes de cada cambio, y quién lo hizo.
+model InvoiceRevision {
+  id        String   @id @default(cuid())
+  invoiceId String
+  version   Int
+  actorName String?
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
 }

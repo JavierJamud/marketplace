@@ -803,6 +803,8 @@ export const LINKS_BY_SCOPE = {
     "/vendedor/productos": "Productos",
     "/vendedor/ofertas-tienda": "Ofertas y códigos",
     "/vendedor/pedidos": "Pedidos",
+    "/vendedor/facturas": "Facturas",
+    "/vendedor/facturas?vista=datos": "Facturas › Datos y firma",
     "/vendedor/mesas": "Mesas / QR",
     "/vendedor/mensajes": "Mensajes",
     "/vendedor/resenas": "Reseñas",

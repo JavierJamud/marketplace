@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, Link, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock, ReceiptText } from "lucide-react";
 import { useMediaQuery } from "../../lib/useMediaQuery.js";
 import { api } from "../../lib/api.js";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
@@ -78,6 +78,7 @@ const NAV = [
     },
   },
   { to: "/vendedor/pedidos", label: "Pedidos", icon: ShoppingCart, section: "pedidos", group: "ventas" },
+  { to: "/vendedor/facturas", label: "Facturas", icon: ReceiptText, section: "facturas", group: "ventas" },
   {
     to: "/vendedor/caja",
     label: "Caja",

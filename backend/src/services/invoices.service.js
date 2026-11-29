@@ -1,0 +1,494 @@
+// Facturas de las tiendas: emitidas desde un pedido confirmado o sueltas, guardadas, editables y con eliminación diferida
+// (quedan suspendidas 30 días y luego se borran solas, jobs/invoicePurge.job.js). El controlador decide quién puede qué; aquí
+// están las reglas de la factura.
+import crypto from "node:crypto";
+import sharp from "sharp";
+import { prisma } from "../lib/prisma.js";
+import { env } from "../config/env.js";
+import { AppError } from "../utils/AppError.js";
+import { computeInvoice, lineAmount } from "../lib/invoiceMath.js";
+import { decrementSizeStock, incrementSizeStock } from "../lib/productStock.js";
+import { extraPointOf, returnPointStock, takePointStock } from "../lib/pointStock.js";
+import { registerPoint, productAtRegister } from "../lib/posPoint.js";
+import { orderWhereAtPoint } from "../lib/staffPoint.js";
+import { channelLabel } from "../lib/catalog.js";
+import { havanaDay } from "../lib/siteTraffic.js";
+
+export const PURGE_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SIGNATURE_MAX_CHARS = 500_000;
+
+export const purgeDate = (invoice) => (invoice.deletionRequestedAt ? new Date(invoice.deletionRequestedAt.getTime() + PURGE_DAYS * DAY_MS) : null);
+
+const clean = (v) => {
+  const s = String(v ?? "").trim();
+  return s || null;
+};
+
+// ---------------------------------------------------------------- datos de la tienda y firma
+export async function getSettingsRow(vendorId, db = prisma) {
+  return (await db.vendorInvoiceSettings.findUnique({ where: { vendorId } })) ?? { vendorId, prefix: "F", nextNumber: 1, staffCanUseSignature: false, signature: null };
+}
+
+export const signatureDataUrl = (bytes) => (bytes ? `data:image/png;base64,${Buffer.from(bytes).toString("base64")}` : null);
+
+// La firma llega dibujada como PNG en la página. Se comprueba, se recorta a lo dibujado y se guarda pequeña.
+export async function signatureFromDataUrl(dataUrl) {
+  const text = String(dataUrl ?? "");
+  if (!text.startsWith("data:image/png;base64,") || text.length > SIGNATURE_MAX_CHARS) throw new AppError("La firma no es válida. Vuelve a dibujarla.", 400);
+  const input = Buffer.from(text.slice("data:image/png;base64,".length), "base64");
+  try {
+    const meta = await sharp(input, { limitInputPixels: 4_000_000 }).metadata();
+    if (meta.format !== "png") throw new Error("formato");
+    const base = await sharp(input, { limitInputPixels: 4_000_000 }).ensureAlpha().toBuffer();
+    const stats = await sharp(base).stats();
+    // Sin ningún trazo (todo transparente) no hay firma.
+    if (stats.channels[3].max === 0) throw new AppError("La firma está vacía: dibújala antes de usarla.", 400);
+    const trimmed = await sharp(base).trim({ background: { r: 0, g: 0, b: 0, alpha: 0 }, threshold: 1 }).toBuffer();
+    return await sharp(trimmed).resize(600, 220, { fit: "inside", withoutEnlargement: true }).png().toBuffer();
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw new AppError("La firma no es válida. Vuelve a dibujarla.", 400);
+  }
+}
+
+export async function saveSettings(vendorId, data) {
+  const current = await getSettingsRow(vendorId);
+  if (data.nextNumber !== undefined && data.nextNumber < current.nextNumber) {
+    throw new AppError(`El próximo número no puede bajar de ${current.nextNumber}: ya hay facturas hasta ahí.`, 400);
+  }
+  const fields = ["legalName", "taxId", "companyCode", "license", "contractNumber", "bankDetails", "paymentTerms", "notes", "signerName", "signerRole"];
+  const values = Object.fromEntries(fields.filter((f) => data[f] !== undefined).map((f) => [f, clean(data[f])]));
+  if (data.prefix !== undefined) values.prefix = clean(data.prefix)?.toUpperCase() ?? "F";
+  if (data.nextNumber !== undefined) values.nextNumber = data.nextNumber;
+  if (data.staffCanUseSignature !== undefined) values.staffCanUseSignature = data.staffCanUseSignature;
+  return prisma.vendorInvoiceSettings.upsert({ where: { vendorId }, create: { vendorId, ...values }, update: values });
+}
+
+export async function saveSignature(vendorId, dataUrl) {
+  const signature = await signatureFromDataUrl(dataUrl);
+  const values = { signature, signatureUpdatedAt: new Date() };
+  return prisma.vendorInvoiceSettings.upsert({ where: { vendorId }, create: { vendorId, ...values }, update: values });
+}
+
+export async function removeSignature(vendorId) {
+  await prisma.vendorInvoiceSettings.updateMany({ where: { vendorId }, data: { signature: null, signatureUpdatedAt: null, staffCanUseSignature: false } });
+}
+
+export function issuerSnapshot(vendor, settings) {
+  const site = env.frontendUrl.split(",")[0].trim().replace(/\/+$/, "");
+  return {
+    companyName: vendor.companyName,
+    legalName: settings.legalName ?? null,
+    taxId: settings.taxId ?? vendor.companyTaxId ?? null,
+    companyCode: settings.companyCode ?? null,
+    license: settings.license ?? null,
+    contractNumber: settings.contractNumber ?? null,
+    address: vendor.companyAddress ?? null,
+    phone: vendor.whatsapp ?? null,
+    email: vendor.email ?? null,
+    color: vendor.color ?? null,
+    logoUrl: vendor.logoUrl ?? null,
+    storeUrl: `${site}/tienda/${vendor.slug}`,
+  };
+}
+
+// ---------------------------------------------------------------- productos y clientes para escribir la factura
+export async function searchProducts(vendorId, { q, pointId }) {
+  const { current, pointId: extra, points } = await registerPoint(vendorId, pointId, { strict: false });
+  const term = clean(q);
+  const where = {
+    vendorId,
+    isActive: true,
+    ...(extra ? { pointOffers: { some: { pointId: extra } } } : points.length ? { soldAtMain: true } : {}),
+    ...(term ? { OR: [{ name: { contains: term, mode: "insensitive" } }, { barcode: term }] } : {}),
+  };
+  const rows = await prisma.product.findMany({
+    where,
+    orderBy: [{ name: "asc" }],
+    take: 20,
+    select: { id: true, name: true, barcode: true, price: true, currency: true, stock: true, unlimitedStock: true, sizes: true, sizeStock: true, images: true, soldAtMain: true },
+  });
+  const products = [];
+  for (const row of rows) {
+    const shown = extra ? await productAtRegister(prisma, row, extra) : row;
+    const sizeStock = extra ? (await prisma.productPoint.findUnique({ where: { productId_pointId: { productId: row.id, pointId: extra } }, select: { sizeStock: true } }))?.sizeStock : row.sizeStock;
+    products.push({
+      id: row.id,
+      name: row.name,
+      code: row.barcode,
+      price: Number(shown.price),
+      currency: shown.currency,
+      stock: shown.stock,
+      unlimitedStock: shown.unlimitedStock,
+      sizes: row.sizes,
+      sizeStock: sizeStock ?? null,
+      image: row.images?.[0] ?? null,
+    });
+  }
+  return { products, point: current };
+}
+
+// Clientes ya facturados (el más reciente de cada uno), con sus datos y su contrato para no escribirlos otra vez.
+export async function pastClients(where, q) {
+  const term = clean(q);
+  const rows = await prisma.invoice.findMany({
+    where: { ...where, ...(term ? { AND: [{ OR: [{ clientName: { contains: term, mode: "insensitive" } }, { clientIdNumber: { contains: term, mode: "insensitive" } }] }] } : {}) },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: { client: true, clientIdNumber: true },
+  });
+  const seen = new Map();
+  for (const r of rows) if (!seen.has(r.clientIdNumber.toUpperCase())) seen.set(r.clientIdNumber.toUpperCase(), r.client);
+  return [...seen.values()].slice(0, 8);
+}
+
+// ---------------------------------------------------------------- desde un pedido
+export async function loadOrder(vendorId, orderId, staffPoint) {
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, vendorId, ...(staffPoint ? orderWhereAtPoint(staffPoint) : {}) },
+    include: { items: { include: { product: { select: { barcode: true } } } }, discountCode: { select: { code: true, currency: true } }, vendor: { select: { currency: true } } },
+  });
+  if (!order) throw new AppError("Pedido no encontrado.", 404);
+  if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado. Confirma la venta antes de facturarlo.", 400);
+  if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado o cancelado, no se puede facturar.", 400);
+  return order;
+}
+
+const optionsText = (selected) => {
+  if (!selected || typeof selected !== "object") return "";
+  return Object.entries(selected)
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+    .join(" · ");
+};
+
+// El borrador de factura de un pedido: sus productos, su descuento, sus puntos usados y su envío, para revisarlo antes de emitir.
+export async function draftFromOrder(order) {
+  const items = order.items.map((i) => ({
+    productId: i.productId,
+    code: i.product?.barcode ?? null,
+    description: [i.name, optionsText(i.selectedOptions)].filter(Boolean).join(". "),
+    unit: "U",
+    quantity: i.quantity,
+    price: Number(i.price),
+    currency: i.currency ?? "CUP",
+    size: i.size ?? null,
+    serials: [],
+  }));
+  const currencies = new Set(items.map((i) => i.currency));
+  const onlyCurrency = currencies.size === 1 ? [...currencies][0] : null;
+  const adjustments = [];
+  if (Number(order.discountAmount) > 0) {
+    const currency = order.discountCode?.currency ?? onlyCurrency ?? order.vendor.currency;
+    adjustments.push({ kind: "DISCOUNT", label: order.discountCode?.code ? `Código ${order.discountCode.code}` : "Descuento", mode: "FIXED", value: Number(order.discountAmount), currency });
+  }
+  if (Number(order.loyaltyDiscount) > 0) {
+    adjustments.push({ kind: "DISCOUNT", label: "Puntos usados", mode: "FIXED", value: Number(order.loyaltyDiscount), currency: onlyCurrency ?? order.vendor.currency });
+  }
+  for (const fee of Array.isArray(order.shippingFees) ? order.shippingFees : []) {
+    if (Number(fee.amount) > 0) adjustments.push({ kind: "CHARGE", label: "Envío", mode: "FIXED", value: Number(fee.amount), currency: fee.currency });
+  }
+  const province = order.shippingProvinceId ? await prisma.province.findUnique({ where: { id: order.shippingProvinceId }, select: { name: true } }) : null;
+  return {
+    orderId: order.id,
+    orderCode: order.code,
+    pointId: order.pointId,
+    pointName: order.pointName,
+    client: {
+      name: order.customerName ?? "",
+      idNumber: "",
+      kind: "",
+      address: [order.shippingAddress, province?.name].filter(Boolean).join(", "),
+      phone: order.customerPhone ?? "",
+      email: order.customerEmail ?? "",
+      contractNumber: "",
+    },
+    items,
+    adjustments,
+    payment: { method: channelLabel(order.channel) || "" },
+    delivery: { receivedByName: order.recipientName ?? "", receivedById: order.recipientIdNumber ?? "" },
+  };
+}
+
+// ---------------------------------------------------------------- inventario
+async function takeStock(tx, vendorId, extraPoint, item) {
+  if (!item.productId) return 0;
+  const product = await tx.product.findFirst({ where: { id: item.productId, vendorId }, select: { id: true, name: true, stock: true, unlimitedStock: true, sizes: true, soldAtMain: true } });
+  if (!product) return 0;
+  const quantity = Number(item.quantity);
+  if (!Number.isInteger(quantity)) throw new AppError(`Para descontar "${product.name}" del inventario la cantidad tiene que ser entera.`, 400);
+  if (product.sizes.length && !item.size) throw new AppError(`Elige la talla de "${product.name}" para descontarla del inventario.`, 400);
+  if (extraPoint) {
+    const taken = await takePointStock(tx, { pointId: extraPoint.id, productId: product.id, size: item.size ?? null, quantity });
+    if (!taken.ok) throw new AppError(`No hay suficiente existencia de "${product.name}" en ${extraPoint.name} (quedan ${taken.available}).`, 409);
+    return taken.available === null ? 0 : quantity;
+  }
+  if (product.soldAtMain === false) throw new AppError(`"${product.name}" no se vende en el punto principal.`, 409);
+  if (product.unlimitedStock) return 0;
+  const ok = item.size
+    ? await decrementSizeStock(tx, product.id, item.size, quantity)
+    : (await tx.product.updateMany({ where: { id: product.id, stock: { gte: quantity } }, data: { stock: { decrement: quantity } } })).count > 0;
+  if (!ok) throw new AppError(`No hay suficiente existencia de "${product.name}"${item.size ? ` en la talla ${item.size}` : ""}.`, 409);
+  return quantity;
+}
+
+// Devuelve al inventario lo que las líneas habían descontado, al sitio del que salió.
+async function returnStock(tx, invoice, items) {
+  const point = await extraPointOf(tx, invoice.pointId);
+  for (const item of items) {
+    if (!item.productId || !item.stockTaken) continue;
+    if (point) await returnPointStock(tx, { pointId: point.id, productId: item.productId, size: item.size, quantity: item.stockTaken });
+    else if (item.size) await incrementSizeStock(tx, item.productId, item.size, item.stockTaken);
+    else await tx.product.updateMany({ where: { id: item.productId }, data: { stock: { increment: item.stockTaken } } });
+  }
+}
+
+// Un número de serie no puede salir en dos facturas vigentes de la tienda: es lo que prueba qué se vendió a quién.
+async function assertSerialsFree(db, vendorId, items, exceptId) {
+  const all = items.flatMap((i) => i.serials);
+  const repeated = all.find((s, i) => all.indexOf(s) !== i);
+  if (repeated) throw new AppError(`El número de serie ${repeated} está repetido en esta factura.`, 400);
+  if (!all.length) return;
+  const clash = await db.invoiceItem.findFirst({
+    where: { serials: { hasSome: all }, invoice: { vendorId, deletionRequestedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) } },
+    select: { serials: true, invoice: { select: { number: true } } },
+  });
+  if (clash) throw new AppError(`El número de serie ${clash.serials.find((s) => all.includes(s))} ya está en la factura ${clash.invoice.number}.`, 409);
+}
+
+// Un solo cambio a la vez por tienda mientras se mueven números, series e inventario.
+const lockVendor = (tx, vendorId) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`invoices:${vendorId}`}))`;
+
+// ---------------------------------------------------------------- armar y comprobar
+// `input` ya viene validado en forma por el controlador. Devuelve todo lo que se guarda (y lo que dibuja la vista previa).
+export async function buildInvoice({ vendor, input, order = null, point = null, existing = null }) {
+  const settings = await getSettingsRow(vendor.id);
+  if (!clean(vendor.companyAddress)) throw new AppError("Completa la dirección de la empresa en Configuración > Facturación y otros antes de emitir facturas.", 400);
+
+  const ids = [...new Set(input.items.map((i) => i.productId).filter(Boolean))];
+  const products = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, vendorId: vendor.id }, select: { id: true, barcode: true } }) : [];
+  const byId = new Map(products.map((p) => [p.id, p]));
+  // Líneas de un pedido o de una factura anterior cuyo producto ya se borró: quedan como líneas escritas a mano.
+  const items = input.items.map((i, position) => {
+    const product = i.productId ? byId.get(i.productId) : null;
+    if (i.productId && !product && !order && !existing) throw new AppError(`Uno de los productos ya no está en tu tienda: "${i.description}".`, 400);
+    const serials = (i.serials ?? []).map((s) => s.trim().toUpperCase()).filter(Boolean);
+    const quantity = Math.round(Number(i.quantity) * 1000) / 1000;
+    if (serials.length > Math.ceil(quantity)) throw new AppError(`"${i.description}" tiene más números de serie (${serials.length}) que unidades.`, 400);
+    return {
+      position,
+      productId: product?.id ?? null,
+      code: clean(i.code) ?? product?.barcode ?? null,
+      description: i.description.trim(),
+      unit: clean(i.unit) ?? "U",
+      quantity,
+      price: Math.round(Number(i.price) * 100) / 100,
+      currency: i.currency,
+      size: clean(i.size),
+      serials,
+    };
+  });
+  const adjustments = input.adjustments.map((a) => ({ kind: a.kind, label: a.label.trim(), mode: a.mode, value: Number(a.value), currency: a.mode === "FIXED" ? a.currency : null }));
+  const { totals, errors } = computeInvoice(items, adjustments);
+  if (errors.length) throw new AppError(errors[0], 400);
+  if (items.some((i) => lineAmount(i) > 9_999_999_999)) throw new AppError("El importe de una línea es demasiado grande.", 400);
+
+  const client = Object.fromEntries(["name", "idNumber", "kind", "address", "phone", "email", "contractNumber"].map((f) => [f, clean(input.client[f])]));
+  const payment = Object.fromEntries(["method", "terms", "bankDetails", "notes"].map((f) => [f, clean(input.payment?.[f])]));
+  const delivery = Object.fromEntries(["deliveredByName", "deliveredById", "deliveredByRole", "receivedByName", "receivedById", "receivedByRole"].map((f) => [f, clean(input.delivery?.[f])]));
+  const issueDate = input.issueDate ? new Date(`${input.issueDate}T00:00:00Z`) : existing?.issueDate ?? havanaDay();
+  if (Number.isNaN(issueDate.getTime()) || issueDate.getUTCFullYear() < 2000 || issueDate.getTime() > havanaDay().getTime() + DAY_MS) {
+    throw new AppError("La fecha de la factura no es válida: no puede ser futura.", 400);
+  }
+
+  return {
+    settings,
+    items,
+    data: {
+      issueDate,
+      orderId: order?.id ?? existing?.orderId ?? null,
+      orderCode: order?.code ?? existing?.orderCode ?? null,
+      pointId: point?.id ?? null,
+      pointName: point?.name ?? null,
+      clientName: client.name,
+      clientIdNumber: client.idNumber,
+      clientEmail: client.email,
+      client,
+      issuer: issuerSnapshot(vendor, settings),
+      adjustments,
+      totals,
+      payment,
+      delivery,
+    },
+  };
+}
+
+// Qué firma lleva la factura. `signature.mode`: NONE, SAVED (la guardada), DRAWN (dibujada ahora), KEEP (la que ya tenía).
+// `rights`: { owner, useSaved }. Quien no puede usar la firma del dueño no la pone ni la conserva al cambiar la factura.
+export async function resolveSignature({ settings, signature, existing, rights }) {
+  const none = { signature: null, signerName: clean(signature?.signerName) ?? settings.signerName ?? null, signerRole: clean(signature?.signerRole) ?? settings.signerRole ?? null };
+  const mode = signature?.mode ?? "NONE";
+  if (mode === "NONE") return none;
+  if (mode === "DRAWN") {
+    if (!rights.owner) throw new AppError("Solo el dueño de la tienda puede firmar las facturas.", 403);
+    return { ...none, signature: await signatureFromDataUrl(signature.data) };
+  }
+  if (!rights.useSaved) throw new AppError("Solo el dueño de la tienda puede usar la firma guardada. Quítala o pídele que emita la factura.", 403);
+  if (mode === "KEEP") {
+    return existing?.signature ? { signature: Buffer.from(existing.signature), signerName: existing.signerName, signerRole: existing.signerRole } : none;
+  }
+  if (!settings.signature) throw new AppError("Todavía no hay una firma guardada.", 400);
+  return { ...none, signature: Buffer.from(settings.signature) };
+}
+
+async function nextNumber(tx, vendorId, issueDate) {
+  await tx.vendorInvoiceSettings.upsert({ where: { vendorId }, create: { vendorId }, update: {} });
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const row = await tx.vendorInvoiceSettings.update({ where: { vendorId }, data: { nextNumber: { increment: 1 } }, select: { nextNumber: true, prefix: true } });
+    const number = formatNumber(row.prefix, issueDate, row.nextNumber - 1);
+    // Si la tienda cambió el prefijo, puede coincidir con uno anterior: se salta.
+    if (!(await tx.invoice.findUnique({ where: { vendorId_number: { vendorId, number } }, select: { id: true } }))) return number;
+  }
+  throw new AppError("No se pudo asignar un número. Cambia el prefijo en Datos de facturación.", 409);
+}
+
+export const formatNumber = (prefix, issueDate, sequence) => `${prefix}-${issueDate.getUTCFullYear()}-${String(sequence).padStart(5, "0")}`;
+
+const assertOrderFree = async (tx, vendorId, orderId, exceptId) => {
+  const other = await tx.invoice.findFirst({ where: { vendorId, orderId, deletionRequestedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, number: true } });
+  if (other) throw new AppError(`Este pedido ya tiene la factura ${other.number}. Ábrela para cambiarla.`, 409, { invoiceId: other.id });
+};
+
+export async function createInvoice({ vendor, input, order, point, rights, userId }) {
+  const built = await buildInvoice({ vendor, input, order, point });
+  const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing: null, rights });
+  // Un pedido ya descontó sus unidades al confirmarse: su factura nunca vuelve a descontar.
+  const deduct = !order && !!input.deductStock;
+  const extraPoint = point && !point.isMain ? point : null;
+  return prisma.$transaction(
+    async (tx) => {
+      await lockVendor(tx, vendor.id);
+      if (order) await assertOrderFree(tx, vendor.id, order.id);
+      await assertSerialsFree(tx, vendor.id, built.items);
+      const number = await nextNumber(tx, vendor.id, built.data.issueDate);
+      const items = [];
+      for (const item of built.items) items.push({ ...item, stockTaken: deduct ? await takeStock(tx, vendor.id, extraPoint, item) : 0 });
+      const invoice = await tx.invoice.create({
+        data: { ...built.data, ...sign, vendorId: vendor.id, number, stockDeducted: deduct, createdByUserId: userId, items: { create: items } },
+        include: { items: { orderBy: { position: "asc" } } },
+      });
+      // "Guardar esta firma": queda para las próximas.
+      if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
+        await tx.vendorInvoiceSettings.update({ where: { vendorId: vendor.id }, data: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });
+      }
+      return invoice;
+    },
+    { timeout: 30000 }
+  );
+}
+
+const snapshotOf = (invoice) => ({
+  issueDate: invoice.issueDate,
+  client: invoice.client,
+  items: invoice.items.map(({ id: _id, invoiceId: _i, stockTaken: _s, ...item }) => ({ ...item, quantity: Number(item.quantity), price: Number(item.price) })),
+  adjustments: invoice.adjustments,
+  totals: invoice.totals,
+  payment: invoice.payment,
+  delivery: invoice.delivery,
+  signerName: invoice.signerName,
+  signed: !!invoice.signature,
+});
+
+export async function updateInvoice({ vendor, invoiceId, input, point, rights, actorName }) {
+  const existing = await prisma.invoice.findFirst({ where: { id: invoiceId, vendorId: vendor.id }, include: { items: { orderBy: { position: "asc" } } } });
+  if (!existing) throw new AppError("Factura no encontrada.", 404);
+  if (existing.deletionRequestedAt) throw new AppError("Esta factura está suspendida. Restáurala para poder cambiarla.", 409);
+  // Cambiada por otra persona mientras se editaba: no se pisa.
+  if (input.version !== undefined && input.version !== existing.version) throw new AppError("Alguien cambió esta factura mientras la editabas. Ábrela de nuevo.", 409);
+  const keepPoint = existing.pointId ? { id: existing.pointId, name: existing.pointName } : null;
+  const order = existing.orderId ? { id: existing.orderId, code: existing.orderCode } : null;
+  // El punto solo se puede cambiar en una factura sin pedido.
+  const usedPoint = order ? keepPoint : point ?? keepPoint;
+  const built = await buildInvoice({ vendor, input, order, point: usedPoint, existing });
+  const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing, rights });
+  const deduct = !order && !!input.deductStock;
+  const extraPoint = usedPoint && !usedPoint.isMain ? await prisma.salePoint.findFirst({ where: { id: usedPoint.id, vendorId: vendor.id, isMain: false }, select: { id: true, name: true } }) : null;
+
+  return prisma.$transaction(
+    async (tx) => {
+      await lockVendor(tx, vendor.id);
+      const claimed = await tx.invoice.updateMany({ where: { id: existing.id, version: existing.version, deletionRequestedAt: null }, data: { version: { increment: 1 } } });
+      if (!claimed.count) throw new AppError("Alguien cambió esta factura mientras la editabas. Ábrela de nuevo.", 409);
+      await assertSerialsFree(tx, vendor.id, built.items, existing.id);
+      await returnStock(tx, existing, existing.items);
+      await tx.invoiceRevision.create({ data: { invoiceId: existing.id, version: existing.version, actorName, snapshot: snapshotOf(existing) } });
+      await tx.invoiceItem.deleteMany({ where: { invoiceId: existing.id } });
+      const items = [];
+      for (const item of built.items) items.push({ ...item, stockTaken: deduct ? await takeStock(tx, vendor.id, extraPoint, item) : 0 });
+      const invoice = await tx.invoice.update({
+        where: { id: existing.id },
+        data: { ...built.data, ...sign, stockDeducted: deduct, items: { create: items } },
+        include: { items: { orderBy: { position: "asc" } } },
+      });
+      if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
+        await tx.vendorInvoiceSettings.upsert({ where: { vendorId: vendor.id }, create: { vendorId: vendor.id, signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole }, update: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });
+      }
+      return invoice;
+    },
+    { timeout: 30000 }
+  );
+}
+
+// Pide eliminar: queda suspendida (no se edita ni se envía, su enlace deja de abrir) y lo descontado vuelve al inventario.
+export async function requestDeletion(vendorId, invoiceId) {
+  return prisma.$transaction(async (tx) => {
+    await lockVendor(tx, vendorId);
+    const claimed = await tx.invoice.updateMany({ where: { id: invoiceId, vendorId, deletionRequestedAt: null }, data: { deletionRequestedAt: new Date() } });
+    if (!claimed.count) throw new AppError("Esa factura no existe o ya está pendiente de eliminarse.", 409);
+    const invoice = await tx.invoice.findUnique({ where: { id: invoiceId }, include: { items: true } });
+    await returnStock(tx, invoice, invoice.items);
+    await tx.invoiceItem.updateMany({ where: { invoiceId }, data: { stockTaken: 0 } });
+    return invoice;
+  });
+}
+
+export async function restoreInvoice(vendorId, invoiceId) {
+  return prisma.$transaction(async (tx) => {
+    await lockVendor(tx, vendorId);
+    const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, vendorId }, include: { items: { orderBy: { position: "asc" } } } });
+    if (!invoice?.deletionRequestedAt || purgeDate(invoice) <= new Date()) throw new AppError("Esa factura ya no se puede restaurar.", 409);
+    if (invoice.orderId) await assertOrderFree(tx, vendorId, invoice.orderId, invoice.id);
+    await assertSerialsFree(tx, vendorId, invoice.items, invoice.id);
+    if (invoice.stockDeducted) {
+      const point = await extraPointOf(tx, invoice.pointId);
+      for (const item of invoice.items) {
+        const taken = await takeStock(tx, vendorId, point, { ...item, quantity: Number(item.quantity) });
+        await tx.invoiceItem.update({ where: { id: item.id }, data: { stockTaken: taken } });
+      }
+    }
+    return tx.invoice.update({ where: { id: invoice.id }, data: { deletionRequestedAt: null }, include: { items: { orderBy: { position: "asc" } } } });
+  });
+}
+
+// Borrado definitivo de las que cumplieron el plazo. Las líneas y los cambios guardados se van con ellas.
+export async function purgeDueInvoices(now = new Date(), { onlyIds = null } = {}) {
+  const due = { deletionRequestedAt: { lte: new Date(now.getTime() - PURGE_DAYS * DAY_MS) }, ...(onlyIds ? { id: { in: onlyIds } } : {}) };
+  const result = await prisma.invoice.deleteMany({ where: due });
+  return result.count;
+}
+
+// Enlace privado de la factura para mandarlo por WhatsApp: imposible de adivinar y deja de abrir si se suspende.
+export async function shareTokenFor(invoice) {
+  if (invoice.shareToken) return invoice.shareToken;
+  const token = crypto.randomBytes(24).toString("base64url");
+  await prisma.invoice.updateMany({ where: { id: invoice.id, shareToken: null }, data: { shareToken: token } });
+  return (await prisma.invoice.findUnique({ where: { id: invoice.id }, select: { shareToken: true } })).shareToken;
+}
+
+export const publicInvoiceUrl = (token) => `${env.backendUrl.replace(/\/+$/, "")}/factura/${token}`;
+
+// "factura_Nombre de la tienda.pdf", sin los caracteres que un nombre de archivo no admite.
+export function invoiceFileName(storeName, number = null) {
+  const safe = String(storeName ?? "tienda").replace(/[\\/:*?"<>|\x00-\x1f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "tienda";
+  return `factura_${safe}${number ? `_${number}` : ""}.pdf`;
+}

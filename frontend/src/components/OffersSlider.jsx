@@ -70,6 +70,7 @@ function OfferCard({ offer }) {
   const external = to && isExternalUrl(to);
   const hasButton = !!(offer.buttonLabel && offer.buttonUrl);
   const hasActions = !!offer.couponCode || hasButton;
+  const source = offer.createdByAdmin ? "Oferta oficial" : offer.vendor?.companyName;
 
   if (offer.contentType === "HTML") {
     // El HTML del admin vive dentro de la misma tarjeta (12:5, esquinas redondeadas) que las demás ofertas.
@@ -85,71 +86,67 @@ function OfferCard({ offer }) {
         draggable={false}
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
-      {offer.discountLabel && (
-        <span className="absolute right-3 top-3 rounded-full bg-error px-2.5 py-1 text-[11px] font-bold text-white shadow">
-          {offer.discountLabel}
-        </span>
-      )}
-      {/* Bloque 248 (auditoría 004, hallazgo 3): el contador vivía fijo arriba a
-          la izquierda y el bloque de texto crecía desde abajo; con un título de
-          2 líneas el nombre de la tienda subía hasta chocar con él. Ahora el
-          contador va en la misma fila que el nombre de la tienda, y el texto
-          nunca puede subir por encima de la franja del descuento (max-h).
-          Auditoría de roles (2026-10-28): el Bloque 248 no contó el cupón ni el
-          botón. La tarjeta mide unos 144px de alto en el teléfono y el texto,
-          que crece hacia arriba con overflow-hidden, perdía por arriba la
-          tienda, el contador y el título. Ahora la base (tienda, título y una
-          fila con cupón y botón) cabe en la tarjeta más baja, y el eslogan y la
-          descripción solo aparecen cuando la tarjeta es lo bastante alta
-          (consultas de contenedor por alto, ver cardClass). Un navegador sin
-          consultas de contenedor ve la base, sin eslogan ni descripción. */}
-      <div className={`absolute inset-x-0 bottom-0 flex flex-col justify-end overflow-hidden p-3 [@container(min-height:170px)]:p-3.5 ${offer.discountLabel ? "max-h-[calc(100%-2.75rem)]" : "max-h-full"}`}>
-        <div className="mb-0.5 flex min-w-0 items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-white/80">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate">{offer.createdByAdmin ? "Oferta oficial" : offer.vendor?.companyName}</span>
-            {offer.vendor?.isVerified && <VerifiedBadge size="sm" />}
-          </span>
+      {/* Una columna sobre la foto: arriba, de quién es la oferta (esquina superior izquierda), su contador y el descuento;
+          si no caben en una línea pasan a otra. Abajo, el texto, que nunca sube hasta la parte de arriba. La tarjeta mide unos
+          130 a 145px de alto en el teléfono: la base (título y una fila con cupón y botón) cabe en la más baja, y el eslogan y
+          la descripción solo aparecen cuando es lo bastante alta (consultas de contenedor por alto, ver cardClass). Un
+          navegador sin consultas de contenedor ve la base. */}
+      <div className="absolute inset-0 flex flex-col gap-1 p-3 [@container(min-height:170px)]:p-3.5">
+        <div className="flex flex-wrap items-center gap-1">
+          {source && (
+            <span className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white">
+              <span className="truncate">{source}</span>
+              {offer.vendor?.isVerified && <VerifiedBadge size="sm" />}
+            </span>
+          )}
           {countdown && (
-            <span className="flex flex-shrink-0 items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] normal-case tracking-normal text-white">
+            <span className="flex flex-shrink-0 items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10.5px] font-bold leading-4 text-white">
               <Clock className="h-3 w-3" aria-hidden="true" /> {countdown}
             </span>
           )}
+          {offer.discountLabel && (
+            <span className="ml-auto max-w-full truncate rounded-full bg-error px-2.5 py-0.5 text-[11px] font-bold leading-4 text-white shadow">
+              {offer.discountLabel}
+            </span>
+          )}
         </div>
-        {/* Con cupón o botón el título se queda en una línea: dos líneas más la fila del cupón no caben en la tarjeta baja.
-            leading-tight se repite dentro de la consulta: text-lg trae su propia interlínea (28px) y pisaba la de fuera. */}
-        <div
-          className={`font-display text-base font-extrabold leading-tight text-white [@container(min-height:170px)]:text-lg [@container(min-height:170px)]:leading-tight ${
-            hasActions ? "line-clamp-1" : "line-clamp-2"
-          }`}
-        >
-          {offer.title}
-        </div>
-        {offer.tagline && <p className="hidden line-clamp-1 text-[12px] text-white/85 [@container(min-height:170px)]:[display:-webkit-box]">{offer.tagline}</p>}
-        {/* Bloque 192 (bug real reportado en vivo — "la descripción de las
-            ofertas que se crean en el panel de admin no se muestran en las
-            ofertas ya publicadas"): antes NUNCA se renderizaba en ningún
-            lado, ni para ofertas de admin ni de vendedor — la tarjeta solo
-            mostraba tagline. line-clamp-2 porque la tarjeta es chica (12:5),
-            un texto largo la desbordaría. */}
-        {offer.description && (
-          <p className="mt-0.5 hidden line-clamp-2 text-[11.5px] text-white/75 [@container(min-height:210px)]:[display:-webkit-box]">{offer.description}</p>
-        )}
-        {/* Cupón y botón en UNA fila (antes iban uno debajo del otro: unos 35px más). Si no caben a lo ancho, se recortan
-            con puntos suspensivos en vez de bajar a otra fila. */}
-        {hasActions && (
-          <div className="mt-1.5 flex min-w-0 items-center gap-2">
-            {offer.couponCode && (
-              <span className="inline-flex min-w-0 items-center rounded-md border border-dashed border-white/70 bg-black/40 px-2 py-0.5 font-mono text-[11px] font-bold tracking-wider text-white">
-                <span className="truncate">Código: {offer.couponCode}</span>
-              </span>
-            )}
-            {hasButton && (
-              <span className="inline-flex min-w-0 flex-shrink-0 items-center rounded-full bg-white px-3 py-1 text-[11.5px] font-bold text-on-surface shadow">
-                <span className="max-w-[160px] truncate">{offer.buttonLabel}</span>
-              </span>
-            )}
+        <div className="mt-auto flex min-h-0 flex-col justify-end overflow-hidden">
+          {/* Con cupón o botón el título se queda en una línea: dos líneas más la fila del cupón no caben en la tarjeta baja.
+              leading-tight se repite dentro de la consulta: text-lg trae su propia interlínea (28px) y pisaba la de fuera. */}
+          <div
+            className={`font-display text-base font-extrabold leading-tight text-white [@container(min-height:170px)]:text-lg [@container(min-height:170px)]:leading-tight ${
+              hasActions ? "line-clamp-1" : "line-clamp-2"
+            }`}
+          >
+            {offer.title}
           </div>
-        )}
+          {offer.tagline && <p className="hidden line-clamp-1 text-[12px] text-white/85 [@container(min-height:170px)]:[display:-webkit-box]">{offer.tagline}</p>}
+          {/* Bloque 192 (bug real reportado en vivo — "la descripción de las
+              ofertas que se crean en el panel de admin no se muestran en las
+              ofertas ya publicadas"): antes NUNCA se renderizaba en ningún
+              lado, ni para ofertas de admin ni de vendedor — la tarjeta solo
+              mostraba tagline. line-clamp-2 porque la tarjeta es chica (12:5),
+              un texto largo la desbordaría. */}
+          {offer.description && (
+            <p className="mt-0.5 hidden line-clamp-2 text-[11.5px] text-white/75 [@container(min-height:210px)]:[display:-webkit-box]">{offer.description}</p>
+          )}
+          {/* Cupón y botón en UNA fila (antes iban uno debajo del otro: unos 35px más). Si no caben a lo ancho, se recortan
+              con puntos suspensivos en vez de bajar a otra fila. */}
+          {hasActions && (
+            <div className="mt-1.5 flex min-w-0 items-center gap-2">
+              {offer.couponCode && (
+                <span className="inline-flex min-w-0 items-center rounded-md border border-dashed border-white/70 bg-black/40 px-2 py-0.5 font-mono text-[11px] font-bold tracking-wider text-white">
+                  <span className="truncate">Código: {offer.couponCode}</span>
+                </span>
+              )}
+              {hasButton && (
+                <span className="inline-flex min-w-0 flex-shrink-0 items-center rounded-full bg-white px-3 py-1 text-[11.5px] font-bold text-on-surface shadow">
+                  <span className="max-w-[160px] truncate">{offer.buttonLabel}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </>
   );

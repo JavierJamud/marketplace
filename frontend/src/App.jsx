@@ -49,6 +49,8 @@ const VendorProducts = lazyRetry(() => import("./pages/vendor/VendorProducts.jsx
 const VendorStoreOffers = lazyRetry(() => import("./pages/vendor/VendorStoreOffers.jsx"));
 const VendorOrders = lazyRetry(() => import("./pages/vendor/VendorOrders.jsx"));
 const VendorCustomers = lazyRetry(() => import("./pages/vendor/VendorCustomers.jsx"));
+const VendorInvoices = lazyRetry(() => import("./pages/vendor/VendorInvoices.jsx"));
+const VendorInvoiceEditor = lazyRetry(() => import("./pages/vendor/VendorInvoiceEditor.jsx"));
 const VendorLoyalty = lazyRetry(() => import("./pages/vendor/VendorLoyalty.jsx"));
 const VendorSetupGuide = lazyRetry(() => import("./pages/vendor/VendorSetupGuide.jsx"));
 const VendorPos = lazyRetry(() => import("./pages/vendor/VendorPos.jsx"));
@@ -314,6 +316,12 @@ export default function App() {
             de sistema sin ninguna de las 2 secciones. */}
         <Route path="ofertas-tienda" element={<VendorStoreOffers />} />
         <Route path="pedidos" element={<VendorOrders />} />
+        {/* Factura de un pedido: cuelga de Pedidos para que el personal de esa sección pueda abrirla. */}
+        <Route path="pedidos/factura/:orderId" element={<VendorInvoiceEditor />} />
+        <Route path="pedidos/factura/:orderId/editar" element={<VendorInvoiceEditor />} />
+        <Route path="facturas" element={<VendorInvoices />} />
+        <Route path="facturas/nueva" element={<VendorInvoiceEditor />} />
+        <Route path="facturas/:id/editar" element={<VendorInvoiceEditor />} />
         <Route path="clientes" element={<VendorCustomers />} />
         <Route path="puntos" element={<VendorLoyalty />} />
         <Route path="completar" element={<VendorSetupGuide />} />

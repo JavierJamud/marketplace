@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -25,6 +25,7 @@ import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
 import { EmailPreferencesCard } from "../../components/customer/EmailPreferencesCard.jsx";
 import { ManageVendorMunicipalitiesModal, zoneUnit } from "../../components/ZoneMunicipalitiesModal.jsx";
 import { ALL_POINTS, storeShareUrl } from "../../lib/storeLink.js";
+import { ABOVE_FLOATING_BUTTONS } from "../../lib/floatingButtons.js";
 
 // Vendor.orderDestination: todo pedido entra siempre a "Mis pedidos" (con aviso en vivo, push y correo). La tienda solo
 // elige si al cliente, después de enviarlo, se le ofrece además mandárselo por WhatsApp. "Solo WhatsApp" se quitó porque
@@ -754,7 +755,7 @@ export default function VendorSettings() {
           <Wallet className="h-5 w-5 text-tertiary-accent" /> Métodos de pago
         </div>
         <p className="mb-4 text-[12.5px] text-outline">
-          Puramente informativo: se muestra en tu tienda pública para que el cliente sepa qué coordinar contigo.
+          Puramente informativo: se muestra en tu tienda pública para que el cliente sepa qué coordinar contigo.{" "}
           {siteName} no procesa nada de esto.
         </p>
 
@@ -1255,7 +1256,9 @@ export default function VendorSettings() {
       {activeTab === "facturacion" && (
         <>
       {/* Baja de las campañas a tiendas: el enlace de baja de esos correos manda aquí (EmailUnsubscribe.jsx). */}
-      <EmailPreferencesCard audience="vendor" />
+      <div className="mb-5">
+        <EmailPreferencesCard audience="vendor" />
+      </div>
       {/* Bloque de auditoría (2026-08-06): estos 2 campos ya se mandaban en
           el payload de saveProfile pero nunca tuvieron un input visible en
           ningún panel — el vendedor no tenía forma de completarlos, y
@@ -1268,7 +1271,8 @@ export default function VendorSettings() {
         </div>
         <p className="mb-4 text-[12.5px] text-outline">
           Privados: nunca se muestran en tu tienda pública. Se usan para generar las facturas y certificados de garantía de
-          tus pedidos.
+          tus pedidos. La razón social, el NIT, el número de contrato y tu firma se ponen en{" "}
+          <Link to="/vendedor/facturas?vista=datos" className="font-semibold text-tertiary-accent underline">Facturas, datos y firma</Link>.
         </p>
         {/* Bloque 153 (pedido explícito — "todos los datos de la tienda no
             se pueden modificar después de estar verificadas sin aprobación
@@ -1403,10 +1407,9 @@ export default function VendorSettings() {
       )}
 
       {/* Modals */}
-      {/* Barra fija abajo: aparece en cuanto se cambia cualquier valor, para guardar sin volver arriba. Los botones van a la
-          izquierda para que el botón flotante del asistente (abajo a la derecha) no los tape; en celular la barra va encima de ese botón. */}
+      {/* Barra fija abajo: aparece en cuanto se cambia cualquier valor, para guardar sin volver arriba. */}
       {savableTab && isDirty && (
-        <div className="sticky bottom-[88px] z-30 mt-6 flex flex-wrap items-center gap-3 rounded-2xl sm:bottom-4 border border-secondary/40 bg-surface-container-lowest p-3 shadow-[0_20px_50px_-12px_rgba(14,26,40,0.35)] motion-safe:animate-fade-up" role="region" aria-label="Cambios sin guardar">
+        <div className={`${ABOVE_FLOATING_BUTTONS} z-30 mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-secondary/40 bg-surface-container-lowest p-3 shadow-[0_20px_50px_-12px_rgba(14,26,40,0.35)] motion-safe:animate-fade-up`} role="region" aria-label="Cambios sin guardar">
           <Button onClick={handleSaveAll} disabled={saving} className="rounded-xl font-bold">
             {saving ? "Guardando..." : "Guardar cambios"}
           </Button>

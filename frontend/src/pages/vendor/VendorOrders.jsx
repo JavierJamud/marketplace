@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { orderTotalLabel, orderPointText } from "../../lib/shipping.js";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock } from "lucide-react";
@@ -201,6 +201,20 @@ export default function VendorOrders() {
   const [cancelReason, setCancelReason] = useState("");
   const [reactivateTarget, setReactivateTarget] = useState(null);
   const [docTarget, setDocTarget] = useState(null);
+  const navigate = useNavigate();
+  // Factura del pedido: se emite, se guarda y se cambia en su propia pantalla. Quien solo puede ver Pedidos abre la que
+  // exista; si todavía no hay, conserva la descarga rápida de siempre.
+  const openInvoice = async (order) => {
+    if (!canManage) {
+      try {
+        await api.get(`/vendor-invoices/order/${order.id}`);
+      } catch {
+        setDocTarget({ kind: "invoice", order });
+        return;
+      }
+    }
+    navigate(`/vendedor/pedidos/factura/${order.id}`);
+  };
   const [stockRisk, setStockRisk] = useState(null);
   const [viewTarget, setViewTarget] = useState(null);
   // Bloque 164 (pedido explícito — "debe mostrar... qué tiempo lleva el
@@ -826,7 +840,7 @@ export default function VendorOrders() {
                   {isSold && (
                     <>
                       <button
-                        onClick={() => setDocTarget({ kind: "invoice", order: o.raw })}
+                        onClick={() => openInvoice(o.raw)}
                         className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
                       >
                         <FileText className="h-3.5 w-3.5" /> Factura

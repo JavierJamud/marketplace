@@ -12,6 +12,7 @@ import ToggleSwitch from "../admin/ToggleSwitch.jsx";
 import { ListSkeleton } from "../ui/Skeleton.jsx";
 import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { productMatches } from "../../lib/textMatch.js";
+import { ABOVE_FLOATING_BUTTONS } from "../../lib/floatingButtons.js";
 
 // Existencias de todos los puntos de venta en un solo lugar: cambiar varias a la vez y pasar mercancía de un punto a otro.
 export const POINT_STOCK_KEY = ["point-stock"];
@@ -279,7 +280,7 @@ export function PointStockPanel({ canWrite = true, onDirtyChange }) {
       )}
 
       {canWrite && changes.length > 0 && (
-        <div className="sticky bottom-20 z-10 mt-4 flex flex-wrap items-center justify-between gap-2 sm:bottom-3 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-3 shadow-lg">
+        <div className={`${ABOVE_FLOATING_BUTTONS} z-10 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-3 shadow-lg`}>
           <div aria-live="polite">
             <p className="text-[13.5px] font-bold text-on-surface">{changes.length === 1 ? "1 cambio sin guardar" : `${changes.length} cambios sin guardar`}</p>
             <p className="text-[12px] text-on-surface-variant">Guarda para poder pasar mercancía.</p>

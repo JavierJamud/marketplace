@@ -59,6 +59,8 @@ const SECTIONS = [
   { label: "Códigos de descuento", path: "/vendedor/ofertas-tienda", key: "codigos-descuento", planFlag: "allowDiscountCodes" },
   { label: "Ofertas de tienda", path: "/vendedor/ofertas-tienda", key: "ofertas-tienda", planFlag: "allowStoreOffers" },
   { label: "Pedidos", path: "/vendedor/pedidos" },
+  { label: "Facturas", path: "/vendedor/facturas", keywords: "emitir factura pdf numero de serie descuento cargo extra enviar al cliente" },
+  { label: "Facturas: datos y firma", path: "/vendedor/facturas?vista=datos", key: "facturas", keywords: "firma digital nit contrato razon social informacion bancaria" },
   { label: "Mesas / QR", path: "/vendedor/mesas", restaurantOnly: true, planFlag: "allowQrTables" },
   { label: "Suscripción", path: "/vendedor/verificacion" },
   { label: "Mensajes", path: "/vendedor/mensajes" },
@@ -98,6 +100,7 @@ const SECTIONS = [
 const SECTION_KEY_BY_PATH = {
   "/vendedor/productos": "productos",
   "/vendedor/caja": "caja",
+  "/vendedor/facturas": "facturas",
   "/vendedor/clientes": "clientes",
   "/vendedor/puntos": "puntos",
   "/vendedor/pedidos": "pedidos",
