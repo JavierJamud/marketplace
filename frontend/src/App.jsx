@@ -1,5 +1,6 @@
 import { useEffect, Suspense } from "react";
 import { lazyRetry } from "./lib/lazyRetry.js";
+import { adminAvailable } from "./lib/adminHost.js";
 import { PageLoader } from "./components/ui/PageLoader.jsx";
 import { Routes, Route, Navigate, Link, useLocation } from "react-router-dom";
 import { applySeo } from "./lib/seo.js";
@@ -195,7 +196,7 @@ export default function App() {
   const maintenance = useMaintenance();
   const { user } = useAuth();
   const isAdmin = user?.role === "ADMIN";
-  const inAdminArea = currentPath.startsWith("/admin");
+  const inAdminArea = adminAvailable && currentPath.startsWith("/admin");
   // Todo el sitio en mantenimiento: los visitantes ven solo el aviso. El panel del admin (y el admin con sesión) sigue funcionando.
   const fullyBlocked = maintenance.mode === "FULL" && !isAdmin && !inAdminArea;
   // Avisa al logo de carga (index.html) que la primera pantalla ya se pintó y puede retirarse; espera a saber si hay mantenimiento
@@ -273,7 +274,7 @@ export default function App() {
       {/* Pantallas de la caja (enlace secreto del panel): a pantalla completa, sin cabecera ni pie del sitio. */}
       <Route path="/caja/pantalla/:token" element={<PosDisplay />} />
       <Route path="/caja/tablero/:token" element={<PosBoard />} />
-      <Route path="/admin/ingresar" element={<Account mode="admin" />} />
+      {adminAvailable && <Route path="/admin/ingresar" element={<Account mode="admin" />} />}
       {/* Bloque 299: panel del socio de la API (rol PARTNER), con la misma estructura que los demás paneles. */}
       <Route path="/socio/ingresar" element={<Account mode="partner" />} />
       <Route
@@ -346,8 +347,8 @@ export default function App() {
         <Route path="perfil" element={<VendorProfileRoute />} />
       </Route>
 
-      {/* Panel de administración ZeuDin */}
-      <Route
+      {/* Panel de administración ZeuDin. Sin estas rutas (direcciones públicas) /admin cae en la página 404. */}
+      {adminAvailable && <Route
         path="/admin"
         element={
           <ProtectedRoute roles={["ADMIN"]} redirectTo="/admin/ingresar">
@@ -400,7 +401,7 @@ export default function App() {
         <Route path="seguridad" element={<Navigate to="/admin/configuracion?tab=seguridad" replace />} />
         <Route path="configuracion" element={<AdminSettings />} />
         <Route path="perfil" element={<AdminProfile />} />
-      </Route>
+      </Route>}
 
       {/* /index.html es la portada (Nginx ya redirige; esto cubre el servidor local y una página vieja guardada en caché). */}
       <Route path="/index.html" element={<Navigate to="/" replace />} />

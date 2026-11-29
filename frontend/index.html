@@ -38,7 +38,9 @@
     <script>
       (function () {
         var p = location.pathname;
-        var app = /^\/admin(\/|$)/.test(p) ? "admin" : /^\/vendedor(\/|$)/.test(p) ? "tienda" : "cliente";
+        // En las direcciones públicas /admin es una página que no existe (ver src/lib/adminHost.js).
+        var panel = !/^(www\.)?baznova\.(com|cu)\.?$/i.test(location.hostname);
+        var app = panel && /^\/admin(\/|$)/.test(p) ? "admin" : /^\/vendedor(\/|$)/.test(p) ? "tienda" : "cliente";
         if (app === "cliente") return;
         document.getElementById("app-manifest").href = "/manifest-" + app + ".webmanifest";
         document.getElementById("app-apple-title").content = app === "admin" ? "Baznova Admin" : "Baznova Tienda";

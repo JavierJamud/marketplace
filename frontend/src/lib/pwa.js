@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { adminAvailable } from "./adminHost.js";
 
 // PWA de Baznova: tres aplicaciones instalables sobre el mismo sitio.
 //  - Marketplace (clientes), Tienda (vendedores y su personal) y Admin.
@@ -12,7 +13,7 @@ export const APPS = {
 };
 
 export function appForPath(pathname) {
-  if (/^\/admin(\/|$)/.test(pathname)) return APPS.admin;
+  if (adminAvailable && /^\/admin(\/|$)/.test(pathname)) return APPS.admin;
   if (/^\/vendedor(\/|$)/.test(pathname)) return APPS.tienda;
   return APPS.cliente;
 }
