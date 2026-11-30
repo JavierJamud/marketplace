@@ -492,7 +492,7 @@ export async function autocompleteSearch(req, res) {
     isBlocked: false,
     status: "ACTIVE",
     isPrivate: false,
-    products: { some: { isActive: true, hiddenFromStore: false, overQuota: false } },
+    products: { some: { isActive: true, hiddenFromStore: false, overQuota: false, NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } } },
     ...(onlyVerified ? { verificationStatus: "VERIFIED" } : {}),
     // El desplegable de búsqueda también respeta el lugar de compra elegido.
     locations: vendorZoneWhere(req.query),

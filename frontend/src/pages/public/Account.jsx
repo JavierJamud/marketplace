@@ -1015,7 +1015,7 @@ export default function Account({ mode = "customer" }) {
       return;
     }
     if (next.note) toast.success("¡Tu tienda ya existe!", next.note);
-    else toast.success("¡Tu tienda ya existe!");
+    else toast.success("¡Tu tienda ya existe!", "Tus clientes la verán cuando publiques tu primer producto.");
     navigate(next.go);
   }
 
@@ -1711,6 +1711,9 @@ export default function Account({ mode = "customer" }) {
               {step === 3 && accountType === "vendor" && (
                 <div key="step-3" className="animate-step-in space-y-4">
                   <h2 className="text-title-lg font-bold text-on-surface">Tu tienda</h2>
+                  <p className="text-label-md text-on-surface-variant">
+                    Tu tienda se crea al terminar el registro. Tus clientes la verán cuando publiques tu primer producto.
+                  </p>
                   <Input
                     label="Nombre de la tienda (público)"
                     autoComplete="organization"

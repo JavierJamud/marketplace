@@ -22,7 +22,6 @@ import { isVendorOpenNow } from "../services/schedule.service.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { hashToken } from "../utils/hashToken.js";
 import { getPlanLimit, planAllows, swapProductQuota, placeProductInQuota, getDefaultPlanKey } from "../lib/planConfig.js";
-import { maybeAutoActivateTrial } from "../services/trialEligibility.service.js";
 import { bumpProductStat, bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { CONDITION_IDS } from "../constants/productCondition.js";
 import { emptyMainStock, pointOfferSchema, resolvePointOffers } from "../services/salePoints.service.js";
@@ -963,9 +962,8 @@ async function createProductWithPhotos(req, res, uploaded) {
     description: `Creó el producto "${product.name}"`,
     meta: { productId: product.id },
   });
-  // Mismo paso que al activar con la primera foto: el cupo del plan y la prueba gratis (si este era su primer producto).
+  // Mismo paso que al activar con la primera foto: el cupo del plan.
   product.overQuota = await placeProductInQuota(vendor.id, product.id);
-  await maybeAutoActivateTrial(vendor.id).catch(() => {});
   // Bloque 160: idea para compartir el producto recién publicado (como mucho una al día, ver lib/growthNotices.js).
   if (!product.overQuota) void nudgeShareProduct(vendor.id, product).catch((err) => console.error("[growth] compartir producto:", err?.message ?? err));
   res.status(201).json({ product });
@@ -1153,15 +1151,8 @@ export async function addProductImages(req, res) {
       ...(wasEmpty && !req.uploadProduct.suspendedAt ? { isActive: true, activatedAt: req.uploadProduct.activatedAt ?? new Date() } : {}),
     },
   });
-  // Bloque 235: si esta fue la foto que sacó al producto de la pausa
-  // forzada (wasEmpty), puede ser justo el último requisito del checklist
-  // del trial — createProduct/updateProduct NUNCA activan un producto por
-  // sí solos (siempre arrancan en pausa hasta tener 1 foto), así que acá,
-  // no ahí, es el punto real donde "publicó su primer producto" pasa.
-  // Al salir de la pausa pasa por el cupo del plan: si ya está lleno, queda "Fuera del cupo" en vez de publicarse. Va antes
-  // del trial: si la prueba se activa ahora, su recálculo del cupo ya ve este producto.
+  // Al salir de la pausa pasa por el cupo del plan: si ya está lleno, queda "Fuera del cupo" en vez de publicarse.
   if (product.isActive && !req.uploadProduct.isActive) product.overQuota = await placeProductInQuota(req.uploadProduct.vendorId, product.id);
-  if (wasEmpty) await maybeAutoActivateTrial(req.uploadProduct.vendorId).catch(() => {});
   res.status(201).json({ product });
 }
 
@@ -1248,11 +1239,8 @@ export async function addProductImageLink(req, res) {
       ...(wasEmpty && !existing.suspendedAt ? { isActive: true, activatedAt: existing.activatedAt ?? new Date() } : {}),
     },
   });
-  // Bloque 235: mismo criterio que addProductImages — este es el punto
-  // real donde el producto sale de la pausa, no createProduct/updateProduct.
   // Mismo paso por el cupo del plan que en addProductImages.
   if (product.isActive && !existing.isActive) product.overQuota = await placeProductInQuota(vendor.id, product.id);
-  if (wasEmpty) await maybeAutoActivateTrial(vendor.id).catch(() => {});
   res.status(201).json({
     product,
     warning: reachable ? null : "No pudimos confirmar que el link cargue una imagen. Se agregó igual, pero revisa que se vea bien en la tienda.",

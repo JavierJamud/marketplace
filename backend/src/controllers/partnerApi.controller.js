@@ -205,7 +205,7 @@ function storeWhere(partnerId, f = {}) {
   return {
     ...visibleVendorWhere(partnerId),
     // Una tienda sin productos publicados no se lista (igual que en el sitio).
-    products: { some: { isActive: true, hiddenFromStore: false, overQuota: false } },
+    products: { some: { isActive: true, hiddenFromStore: false, overQuota: false, NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } } },
     companyName: f.q ? { contains: f.q, mode: "insensitive" } : undefined,
     businessCategoryId: f.businessCategoryId,
     verificationStatus: f.onlyVerified ? "VERIFIED" : undefined,

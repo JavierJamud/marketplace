@@ -30,6 +30,7 @@ import { startTableReminderJob } from "./jobs/tableReminder.job.js";
 import { startAdminWeeklySummaryJob } from "./services/adminReports.service.js";
 import { reconcilePlanVerification } from "./services/vendorVerification.service.js";
 import { pauseVerifiedWithoutDocuments } from "./services/pendingActivation.service.js";
+import { activateStoresAlreadyComplete } from "./services/trialEligibility.service.js";
 import { checkFeatureCatalog } from "./lib/planFeatures.js";
 import { tidyVendorSlugs } from "./lib/vendorSlug.js";
 import { reconcileRatings } from "./lib/ratings.js";
@@ -164,6 +165,10 @@ reconcilePlanVerification().catch((err) => console.error("[planes] no se pudo re
 pauseVerifiedWithoutDocuments()
   .then((n) => n && console.log(`[planes] insignias pausadas por falta de documentos=${n}`))
   .catch((err) => console.error("[planes] no se pudieron revisar las insignias:", err));
+// Tiendas que ya cumplen los requisitos y seguían esperando su prueba o su plan.
+activateStoresAlreadyComplete()
+  .then((n) => n && console.log(`[planes] activadas por tener ya todos los requisitos=${n}`))
+  .catch((err) => console.error("[planes] no se pudieron activar las tiendas completas:", err));
 // Catálogo de funciones de los planes (tabla PlanFeature) contra FEATURE_REGISTRY: avisa por consola si falta una fila, si
 // sobra una clave que el código no conoce o si una columna no coincide. Solo avisa: nunca frena el arranque.
 void checkFeatureCatalog().catch(() => {});

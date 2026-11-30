@@ -413,7 +413,7 @@ export function fallbackWeeklyAdvice(companyName, stats) {
   if (stats.orders > 0) parts.push(`Esta semana recibiste ${stats.orders} ${stats.orders === 1 ? "pedido" : "pedidos"}: vas por buen camino.`);
   else if (views > 0) parts.push(`Tu tienda y tus productos se vieron ${views} ${views === 1 ? "vez" : "veces"} esta semana.`);
   else if (n > 0) parts.push(`Ya tienes ${n} ${n === 1 ? "producto publicado" : "productos publicados"} en ${companyName}.`);
-  else parts.push(`Tu tienda ${companyName} ya está lista para recibir clientes.`);
+  else parts.push(`Tu tienda ${companyName} está creada y tus clientes la verán cuando publiques tu primer producto.`);
   if (stats.platformVisits > 0) parts.push(`${stats.platformVisits} personas entraron a Baznova en los últimos 7 días buscando qué comprar.`);
   parts.push(
     stats.featured

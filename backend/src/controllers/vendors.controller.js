@@ -709,7 +709,12 @@ export async function getMyVendor(req, res) {
   const pendingPlan = pendingActivation?.planType
     ? { name: await planDisplayName(pendingActivation.planType), paused: pendingActivation.kind === "PAUSED" }
     : null;
-  res.json({ vendor: { ...withComputedVendorFields(stripOwnerPrivateFields(rest, req.user.role)), planFeatures, pendingPlan } });
+  // Cuántos productos tiene y cuántos ve un cliente en su tienda: con cero a la vista, la tienda no se muestra.
+  const [total, visible] = await Promise.all([
+    prisma.product.count({ where: { vendorId: vendor.id } }),
+    prisma.product.count({ where: storeProductsWhere(vendor) }),
+  ]);
+  res.json({ vendor: { ...withComputedVendorFields(stripOwnerPrivateFields(rest, req.user.role)), planFeatures, pendingPlan, catalog: { total, visible } } });
 }
 
 // Bloque 184 (auditoría de seguridad): /vendors/me es la única ruta del
@@ -1012,7 +1017,8 @@ export async function updateMyVendor(req, res) {
       logoUrl: data.logoUrl,
       isRestaurant: data.isRestaurant,
       tableCount: data.tableCount,
-      menuPublic: data.menuPublic,
+      // Sin mesas no hay "menú oculto": dejarlo apagado escondía esos productos de la tienda sin forma de cambiarlo.
+      menuPublic: (data.isRestaurant ?? vendor.isRestaurant) ? data.menuPublic : true,
       tables: seedTables ? { create: seedTables } : undefined,
       // planType no se escribe aquí: la bajada va por applyPlanDowngrade (más abajo).
       orderDestination,

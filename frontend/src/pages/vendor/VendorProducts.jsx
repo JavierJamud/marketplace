@@ -28,6 +28,7 @@ import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { ConditionPicker } from "../../components/customer/ListingFormFields.jsx";
 import { conditionLabel } from "../../lib/productCondition.js";
 import { SalePointsStock } from "../../components/vendor/SalePointsStock.jsx";
+import { HiddenTableProductSection, ProductTypeChooser, ProductTypeSection } from "../../components/vendor/ProductType.jsx";
 import { SALE_POINTS_KEY, lowPlacesText, pointDraftFrom, pointOffersPayload, productPlaces, productStockSummary } from "../../lib/salePoints.js";
 
 // Bloque 52: presets rápidos de tallas de ropa — un click para agregar/quitar,
@@ -170,7 +171,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // específicas" — solo hace falta pedirlas si es un restaurante (única
   // categoría con mesas), enabled evita el request de más para todos los
   // demás vendedores que ni siquiera van a ver este bloque del formulario.
-  const { data: myTables } = useQuery({
+  const { data: myTables, isError: tablesError } = useQuery({
     // Misma clave y misma respuesta que VendorTables.jsx; aquí solo interesa la lista.
     queryKey: ["my-tables"],
     queryFn: async () => (await api.get("/tables/me")).data,
@@ -257,8 +258,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           product.unlimitedStock ||
           (product.priceTiers ?? []).length ||
           (product.tags ?? []).length ||
-          (product.badge && product.badge !== "Nuevo") ||
-          product.availableForTableMenu
+          (product.badge && product.badge !== "Nuevo")
       )
   );
   // Bloque 196: snapshot del borrador con el que se abrió el modal — se
@@ -268,6 +268,17 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // parte de este borrador).
   const initialFormSnapshot = useRef(JSON.stringify({ form, sizesEnabled, priceTiersEnabled }));
   const isDirty = JSON.stringify({ form, sizesEnabled, priceTiersEnabled }) !== initialFormSnapshot.current || pendingPhotos.length > 0;
+  // Restaurante o cafetería: antes del formulario de un producto nuevo se elige si es de la tienda o del menú.
+  const [typeChosen, setTypeChosen] = useState(!!product || !isRestaurant);
+  const isMenu = !!isRestaurant && form.availableForTableMenu;
+  const tableOnly = isMenu && form.hiddenFromStore;
+  function chooseType(menu) {
+    const next = { ...form, availableForTableMenu: menu };
+    setForm(next);
+    // Elegir la clase no cuenta como cambio sin guardar.
+    initialFormSnapshot.current = JSON.stringify({ form: next, sizesEnabled, priceTiersEnabled });
+    setTypeChosen(true);
+  }
 
   function addTag() {
     const clean = tagInput.trim().toLowerCase();
@@ -366,6 +377,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
 
   const save = useMutation({
     mutationFn: async () => {
+      // Sin mesas en la tienda, una restricción a mesas que ya no existen impediría guardar y no habría dónde quitarla.
+      const tableRestricted =
+        form.availableForTableMenu && form.tableRestricted && (isRestaurant || form.restrictedTableIds.length > 0);
       const payload = {
         name: form.name,
         description: form.description || null,
@@ -378,7 +392,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         stock: Number(form.stock),
         unlimitedStock: form.unlimitedStock,
         badge: form.badge || null,
-        condition: form.condition,
+        // Un producto del menú no se vende "de uso" ni "caja abierta".
+        condition: isMenu ? "NEW" : form.condition,
         paymentMethods: form.paymentMethods,
         availableForTableMenu: form.availableForTableMenu,
         // Bloque 157: solo tienen efecto real con availableForTableMenu — se
@@ -386,8 +401,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         // desactivar "disponible para mesa" también limpie una restricción
         // vieja en vez de dejarla huérfana en el backend.
         hiddenFromStore: form.availableForTableMenu ? form.hiddenFromStore : false,
-        tableRestricted: form.availableForTableMenu ? form.tableRestricted : false,
-        restrictedTableIds: form.availableForTableMenu && form.tableRestricted ? form.restrictedTableIds : [],
+        tableRestricted,
+        restrictedTableIds: tableRestricted ? form.restrictedTableIds : [],
         tags: form.tags,
         barcode: form.barcode.trim() || null,
         sizes: sizesEnabled ? form.sizes : [],
@@ -403,8 +418,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         ...(hasPoints
           ? { soldAtMain: form.soldAtMain, pointOffers: pointOffersPayload(form.pointDrafts, points, { sizesEnabled, sizes: form.sizes, currency: form.currency }) }
           : {}),
-        // Con envío de tienda activo no se manda: el del producto queda suspendido tal como estaba.
-        ...(myVendor?.storeShippingMode
+        // Con envío de tienda activo no se manda: el del producto queda suspendido tal como estaba. Igual si solo se pide en
+        // la mesa: no tiene envío.
+        ...(myVendor?.storeShippingMode || tableOnly
           ? {}
           : {
               shippingMode: form.shippingMode,
@@ -431,6 +447,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       setSavedProduct(data.product);
       queryClient.invalidateQueries({ queryKey: ["vendor-trial"] });
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
+      queryClient.invalidateQueries({ queryKey: ["my-vendor"] });
       // Bloque 66 (bug real reportado en vivo): el modal se quedaba abierto
       // para siempre tras editar — nunca se cerraba solo. Ahora sí, apenas
       // el guardado fue exitoso Y el producto ya tiene al menos 1 foto (si
@@ -464,10 +481,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
     onSuccess: (data) => {
       setSavedProduct(data.product);
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
-      // Bloque 235: esta puede ser la foto que sacó al producto de la
-      // pausa forzada (ver addProductImages en el backend) — justo el
-      // último requisito del checklist del trial gratuito.
-      queryClient.invalidateQueries({ queryKey: ["vendor-trial"] });
+      // Con su primera foto el producto sale de la pausa y la tienda puede pasar a verse (aviso del panel).
+      queryClient.invalidateQueries({ queryKey: ["my-vendor"] });
       toast.success("Fotos subidas.");
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudieron subir las fotos."),
@@ -585,7 +600,16 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             <X className="h-4 w-4" />
           </button>
         </div>
+        {!typeChosen ? (
+          <ProductTypeChooser onChoose={chooseType} />
+        ) : (
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3.5">
+          {isRestaurant ? (
+            <ProductTypeSection form={form} setForm={setForm} tables={myTables} tablesError={tablesError} menuPublic={myVendor?.menuPublic} />
+          ) : (
+            product?.hiddenFromStore && <HiddenTableProductSection form={form} setForm={setForm} />
+          )}
+
           {/* La foto es obligatoria: va primero para que nadie llegue al final y descubra que falta. */}
           <div className={SECTION_BOX}>
             <span className="mb-3 block text-[13px] font-bold text-on-surface">
@@ -753,12 +777,14 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
 
           {/* Estado del producto, junto a lo esencial: el cliente lo ve en la tarjeta y lo filtra en el catálogo. Si no es nuevo,
               se quita la etiqueta "Nuevo" (diría que está sin estrenar); el servidor aplica la misma regla. */}
-          <ConditionPicker
-            label="Estado del producto"
-            required
-            value={form.condition}
-            onChange={(condition) => setForm((f) => ({ ...f, condition, badge: condition !== "NEW" && f.badge === "Nuevo" ? "" : f.badge }))}
-          />
+          {!isMenu && (
+            <ConditionPicker
+              label="Estado del producto"
+              required
+              value={form.condition}
+              onChange={(condition) => setForm((f) => ({ ...f, condition, badge: condition !== "NEW" && f.badge === "Nuevo" ? "" : f.badge }))}
+            />
+          )}
 
           <div className="grid grid-cols-[1fr_120px] gap-3">
             <Input label="Precio" type="number" min={1} required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
@@ -769,7 +795,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             </Select>
           </div>
 
-          <ProductShippingSection form={form} setForm={setForm} vendor={myVendor} currencies={currencyCodesFor(form.shippingCurrency)} />
+          {!tableOnly && <ProductShippingSection form={form} setForm={setForm} vendor={myVendor} currencies={currencyCodesFor(form.shippingCurrency)} />}
 
           {/* Bloque 230 (pedido explícito — "una mejor experiencia... más
               sencilla y se irán habilitando opciones si va configurando
@@ -797,10 +823,13 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               )}
             </div>
 
-            <label className="mt-3 flex items-center gap-2 border-t border-surface-container-high/70 pt-3 text-body-md font-semibold text-on-surface">
-              <input type="checkbox" checked={sizesEnabled} onChange={(e) => toggleHasSizes(e.target.checked)} />
-              Este producto tiene tallas (ropa, calzado, etc.)
-            </label>
+            {/* El pedido desde la mesa no elige tallas: en el menú solo sale si el producto ya las tenía. */}
+            {(!isMenu || sizesEnabled) && (
+              <label className="mt-3 flex items-center gap-2 border-t border-surface-container-high/70 pt-3 text-body-md font-semibold text-on-surface">
+                <input type="checkbox" checked={sizesEnabled} onChange={(e) => toggleHasSizes(e.target.checked)} />
+                Este producto tiene tallas (ropa, calzado, etc.)
+              </label>
+            )}
             {sizesEnabled && (
               <div className="mt-3">
                 <p className="mb-1.5 text-label-sm text-outline">Elige las tallas rápidas o escribe la tuya (números de calzado, "Talla única", etc.) y Enter.</p>
@@ -881,7 +910,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               <span className="min-w-0">
                 <span className="block text-[13.5px] font-bold text-on-surface">Más opciones</span>
                 <span className="block text-label-sm text-outline">
-                  Precio anterior, código de barras, precios por cantidad, etiqueta y tags{isRestaurant ? ", menú QR" : ""}
+                  Precio anterior, código de barras, precios por cantidad, etiqueta y tags
                 </span>
               </span>
               <ChevronDown className={`h-4 w-4 flex-shrink-0 text-outline transition-transform ${moreOpen ? "rotate-180" : ""}`} aria-hidden="true" />
@@ -1041,73 +1070,6 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             </div>
           </div>
 
-          {isRestaurant && (
-            <div className={SECTION_BOX}>
-              <span className="mb-3 block text-[13px] font-bold text-on-surface">Menú QR de mesa</span>
-              <div className="flex flex-col gap-2.5">
-                <label className="flex items-center gap-2 text-body-md text-on-surface">
-                  <input
-                    type="checkbox"
-                    checked={form.availableForTableMenu}
-                    onChange={(e) => setForm({ ...form, availableForTableMenu: e.target.checked })}
-                  />
-                  Disponible para pedir en mesa (menú QR)
-                </label>
-
-                {/* Bloque 157 (pedido explícito): solo tienen sentido con el
-                    menú QR activado — ocultas mientras no lo esté, en vez de
-                    dejarlas ahí sin efecto y confundir. */}
-                {form.availableForTableMenu && (
-                  <>
-                    <label className="ml-5 flex items-center gap-2 text-body-md text-on-surface">
-                      <input
-                        type="checkbox"
-                        checked={form.hiddenFromStore}
-                        onChange={(e) => setForm({ ...form, hiddenFromStore: e.target.checked })}
-                      />
-                      Ocultar de la tienda: solo se pide desde la mesa
-                    </label>
-
-                    <label className="ml-5 flex items-center gap-2 text-body-md text-on-surface">
-                      <input
-                        type="checkbox"
-                        checked={form.tableRestricted}
-                        onChange={(e) => setForm({ ...form, tableRestricted: e.target.checked })}
-                      />
-                      Restringir a mesas específicas
-                    </label>
-
-                    {form.tableRestricted && (
-                      <div className="ml-5 flex flex-col gap-1.5 rounded-md bg-surface-container p-3">
-                        {myTables?.length ? (
-                          myTables.map((t) => (
-                            <label key={t.id} className="flex items-center gap-2 text-label-md text-on-surface">
-                              <input
-                                type="checkbox"
-                                checked={form.restrictedTableIds.includes(t.id)}
-                                onChange={(e) =>
-                                  setForm((f) => ({
-                                    ...f,
-                                    restrictedTableIds: e.target.checked
-                                      ? [...f.restrictedTableIds, t.id]
-                                      : f.restrictedTableIds.filter((id) => id !== t.id),
-                                  }))
-                                }
-                              />
-                              {t.label || `Mesa ${t.tableNumber}`}
-                            </label>
-                          ))
-                        ) : (
-                          <p className="text-label-sm text-outline">Todavía no agregaste ninguna mesa en "Mesas y códigos QR".</p>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
               </div>
             )}
           </div>
@@ -1135,6 +1097,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             </Button>
           </div>
         </form>
+        )}
       </div>
 
       <ConfirmModal
@@ -1196,6 +1159,7 @@ export default function VendorProducts() {
       toast.success("Listo: tus clientes ya ven este producto.");
       setQuotaTarget(null);
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
+      queryClient.invalidateQueries({ queryKey: ["my-vendor"] });
     },
     onError: (err) => {
       toast.error(err.response?.data?.error ?? "No se pudo hacer visible. Intenta de nuevo.");
@@ -1209,6 +1173,7 @@ export default function VendorProducts() {
       toast.success("Producto eliminado");
       setDeleteTarget(null);
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
+      queryClient.invalidateQueries({ queryKey: ["my-vendor"] });
     },
     onError: (err) => {
       toast.error(err.response?.data?.error ?? "No se pudo eliminar.");
@@ -1246,6 +1211,7 @@ export default function VendorProducts() {
   function closeModal() {
     setModalState(null);
     queryClient.invalidateQueries({ queryKey: ["my-products"] });
+    queryClient.invalidateQueries({ queryKey: ["my-vendor"] });
   }
 
   // Nombre del punto principal, para decir dónde queda poco.
@@ -1470,6 +1436,11 @@ export default function VendorProducts() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5 break-words text-[13.5px] font-semibold text-on-surface">
                         {p.name}
+                        {(vendor?.isRestaurant ? p.availableForTableMenu : p.hiddenFromStore) && (
+                          <span className="whitespace-nowrap rounded-full bg-surface-container-high px-1.5 py-0.5 text-[10.5px] font-bold text-on-surface">
+                            {!vendor?.isRestaurant ? "Oculto en tu tienda" : p.hiddenFromStore ? "Solo mesa" : "Menú QR"}
+                          </span>
+                        )}
                         {p.sizes?.length > 0 && (
                           <span title={`Tallas: ${p.sizes.join(", ")}`} className="rounded-full bg-tertiary-accent/10 px-1.5 py-0.5 text-[9.5px] font-bold text-tertiary-accent">
                             {p.sizes.length} tallas

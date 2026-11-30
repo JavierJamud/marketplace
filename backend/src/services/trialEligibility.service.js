@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { transitionVendorVerification } from "./vendorVerification.service.js";
 import { recalcVendorProductQuota, getDefaultPlanKey, getTrialPlanKey, planDisplayName, getPlanConfig } from "../lib/planConfig.js";
@@ -13,7 +14,7 @@ import { getTrialDays } from "../controllers/settings.controller.js";
 // lugar permitido para decidir si el trial ya está listo".
 //
 // A propósito, el checklist mira los datos CRUDOS del vendedor (campos del
-// perfil + VerificationRequest + si tiene un producto publicado) y NUNCA
+// perfil + VerificationRequest) y NUNCA
 // `verificationStatus` — hoy, enviar los documentos KYC solo deja la
 // solicitud en PENDING_DOCS, a la espera de que un admin la revise a mano
 // (ver submitVerification, verification.controller.js). El trial tiene que
@@ -28,14 +29,13 @@ async function loadVendorForChecklist(vendorId) {
     include: {
       verification: true,
       locations: true,
-      _count: { select: { products: { where: { isActive: true, hiddenFromStore: false, overQuota: false } } } },
     },
   });
 }
 
 // `vendorOrId`: acepta un id (hace su propio fetch, con todo lo que hace
 // falta) o un vendor ya cargado con la MISMA forma que loadVendorForChecklist
-// (verification + locations + _count.products con ese filtro) — así
+// (verification + locations) — así
 // maybeAutoActivateTrial no pide los datos dos veces.
 export async function getTrialChecklist(vendorOrId) {
   const vendor = typeof vendorOrId === "string" ? await loadVendorForChecklist(vendorOrId) : vendorOrId;
@@ -63,7 +63,8 @@ export async function getTrialChecklist(vendorOrId) {
     // perfil, envío de KYC). Un vendedor que nunca toma el trial puede
     // seguir sin logo para siempre, igual que hoy.
     { key: "logoUrl", label: "Logo de la tienda", done: !!vendor.logoUrl },
-    { key: "hasPublishedProduct", label: "Al menos un producto publicado", done: (vendor._count?.products ?? 0) > 0 },
+    // Los productos no son un requisito (regla del dueño): la tienda se completa sin ellos. Solo se ve para los clientes
+    // mientras tenga al menos uno a la vista (storeProductsWhere en lib/storeSections.js).
   ];
 }
 
@@ -106,12 +107,9 @@ export async function isTrialChecklistComplete(vendorOrId) {
   return checklist.length > 0 && checklist.every((item) => item.done);
 }
 
-// Punto de disparo único — se llama (best-effort, nunca bloquea la
-// respuesta del endpoint que lo dispara) al final de cada escritura que
-// podría completar el checklist: guardar perfil/logo, enviar KYC, publicar
-// un producto. Nunca por un barrido de cron — mismo criterio que ya usa
-// recalcVendorProductQuota en este mismo código, llamado en línea después
-// de cada escritura relevante, nunca por cron.
+// Punto de disparo: se llama (best-effort, nunca bloquea la respuesta del endpoint que lo dispara) al final de cada
+// escritura que podría completar el checklist: guardar perfil o logo, zonas y enviar la verificación. Además, al arrancar
+// se repasa una vez (activateStoresAlreadyComplete).
 export async function maybeAutoActivateTrial(vendorId) {
   // Un plan que el equipo dejó pendiente hasta que la tienda complete su cuenta se aplica en estos mismos puntos.
   const { applyPendingActivationIfReady } = await import("./pendingActivation.service.js");
@@ -131,6 +129,26 @@ export async function maybeAutoActivateTrial(vendorId) {
   if (!complete) return false;
   await activateVendorTrial(vendor);
   return true;
+}
+
+// Al arrancar: activa lo que estaba esperando solo por un requisito que dejó de pedirse (por ejemplo, el primer producto).
+// Sin esto, una tienda ya completa seguiría esperando hasta que volviera a guardar algo. Repetirlo no cambia nada.
+export async function activateStoresAlreadyComplete() {
+  const candidates = await prisma.vendor.findMany({
+    where: {
+      deletedAt: null,
+      isBlocked: false,
+      status: "ACTIVE",
+      verificationStatus: { notIn: ["VERIFIED", "SUSPENDED"] },
+      OR: [{ pendingActivation: { not: Prisma.DbNull } }, { trialStartedAt: { not: null }, trialEndsAt: null }],
+    },
+    select: { id: true },
+  });
+  let activated = 0;
+  for (const { id } of candidates) {
+    if (await maybeAutoActivateTrial(id).catch(() => false)) activated++;
+  }
+  return activated;
 }
 
 // `vendorOrId`: igual que getTrialChecklist, acepta un vendor ya cargado

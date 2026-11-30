@@ -2,7 +2,7 @@ import { RegisterTrialCard } from "../../components/vendor/RegisterTrialCard.jsx
 import { useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ListChecks, MapPin, Package, ShieldCheck, Store as StoreIcon, ImagePlus } from "lucide-react";
+import { Check, ChevronDown, ListChecks, MapPin, ShieldCheck, Store as StoreIcon, ImagePlus } from "lucide-react";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
@@ -13,18 +13,17 @@ import { AiGenerateButton } from "../../components/AiGenerateButton.jsx";
 import { KycSubmitForm } from "../../components/vendor/KycSubmitForm.jsx";
 import { STAGE_META } from "../../lib/verificationMeta.js";
 import { StoreBrandingCard } from "./VendorProfile.jsx";
-import { ProductModal } from "./VendorProducts.jsx";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 
 // "Completa tu tienda": todo lo que hace falta para la insignia de verificada (y para que la prueba gratis se active sola) en
 // una sola pantalla, un paso a la vez y con el formulario de cada paso aquí mismo. El orden importa: los documentos van al
-// final porque el servidor no los acepta hasta que la tienda tenga datos, logo, zona y un producto publicado.
+// final porque el servidor no los acepta hasta que la tienda tenga datos, logo y zona. Los productos no son un paso: la tienda se
+// completa sin ellos (StoreVisibilityBanner explica que solo se muestra cuando tiene al menos uno).
 // Qué está hecho lo decide el servidor (GET /vendors/me/trial → checklist), igual que el banner del panel.
 const STEPS = [
   { id: "datos", title: "Datos de tu tienda", icon: StoreIcon, keys: ["companyName", "ownerName", "whatsapp", "email", "businessCategoryId", "description"] },
   { id: "logo", title: "Logo", icon: ImagePlus, keys: ["logoUrl"] },
   { id: "zona", title: "Dónde vendes", icon: MapPin, keys: ["locations"] },
-  { id: "producto", title: "Tu primer producto", icon: Package, keys: ["hasPublishedProduct"] },
   { id: "identidad", title: "Verificación de identidad", icon: ShieldCheck, keys: ["companyAddress", "registrationCountryId", "legalProvinceId", "idDocument", "selfie"] },
 ];
 
@@ -190,36 +189,6 @@ function ZoneStep({ vendor, onSaved }) {
   );
 }
 
-function ProductStep({ vendor, onSaved }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const { data: categories } = useQuery({ queryKey: ["categories"], queryFn: async () => (await api.get("/categories")).data.categories });
-  return (
-    <div className="grid gap-3">
-      <p className="text-[13px] text-on-surface-variant">Publica al menos un producto activo, con foto y precio. Es lo primero que ven tus clientes.</p>
-      <div>
-        <Button type="button" onClick={() => setOpen(true)}>
-          Crear producto
-        </Button>
-      </div>
-      {open && (
-        <ProductModal
-          product={null}
-          planType={vendor?.planType}
-          isRestaurant={vendor?.isRestaurant}
-          categories={categories}
-          vendorCurrency={vendor?.currency}
-          onClose={() => {
-            setOpen(false);
-            queryClient.invalidateQueries({ queryKey: ["my-products"] });
-            onSaved();
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
 function IdentityStep({ vendor, verificationStatus, blocked, onSaved }) {
   const queryClient = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ["site-settings"], queryFn: async () => (await api.get("/settings")).data.settings });
@@ -287,9 +256,9 @@ export default function VendorSetupGuide() {
           ? "Tu tienda ya está verificada. Puedes revisar aquí cualquier dato."
           : trialAccepted
             ? trial?.trialBilling === "CARD"
-              ? "Cuando termines los 5 pasos, registra tu tarjeta (hoy no se cobra nada) y tu prueba gratis empieza."
-              : "Cuando termines los 5 pasos, tu prueba gratis se activa sola y tu tienda recibe la insignia de verificada."
-            : "Estos 5 pasos son obligatorios para obtener la insignia de tienda verificada. Hazlos en orden: el último es enviar tus documentos."}
+              ? `Cuando termines los ${steps.length} pasos, registra tu tarjeta (hoy no se cobra nada) y tu prueba gratis empieza.`
+              : `Cuando termines los ${steps.length} pasos, tu prueba gratis se activa sola y tu tienda recibe la insignia de verificada.`
+            : `Estos ${steps.length} pasos son obligatorios para obtener la insignia de tienda verificada. Hazlos en orden: el último es enviar tus documentos.`}
       </p>
 
       <div className="mb-5 flex items-center gap-3">
@@ -309,7 +278,7 @@ export default function VendorSetupGuide() {
       <ol className="grid grid-cols-1 gap-3">
         {steps.map((s, i) => {
           const isOpen = active === s.id;
-          const blockedKyc = s.id === "identidad" && steps.slice(0, 4).some((x) => !x.done);
+          const blockedKyc = s.id === "identidad" && steps.some((x) => x.id !== "identidad" && !x.done);
           return (
             <li key={s.id} className={`min-w-0 rounded-2xl border bg-surface-container-lowest ${isOpen ? "border-tertiary-accent/50" : "border-surface-container-high"}`}>
               <button
@@ -346,7 +315,6 @@ export default function VendorSetupGuide() {
                     </div>
                   )}
                   {s.id === "zona" && <ZoneStep vendor={vendor} onSaved={refresh} />}
-                  {s.id === "producto" && <ProductStep vendor={vendor} onSaved={refresh} />}
                   {s.id === "identidad" && <IdentityStep vendor={vendor} verificationStatus={verificationStatus} blocked={blockedKyc} onSaved={refresh} />}
                 </div>
               )}

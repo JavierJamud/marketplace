@@ -412,8 +412,8 @@ export function vendorInactivityText({ companyName, daysInactive, pauseAfterDays
 // mismo texto, y una tienda no recibe el mismo texto dos semanas seguidas.
 function tuesdayLines(d, name) {
   if (!d.products) {
-    return [heading("📸", "Tu primer producto te espera"), `Hola, ${name}. Tu tienda ya está en Baznova, pero todavía no tiene productos.`,
-      "Sube el primero hoy: con una foto, el nombre y el precio ya te pueden encontrar.", "", `Subir un producto: ${link("/vendedor/productos")}`];
+    return [heading("📸", "Tu primer producto te espera"), `Hola, ${name}. Tu tienda ya está creada, pero tus clientes todavía no la ven porque no tiene productos.`,
+      "Sube el primero hoy: con una foto, el nombre y el precio ya se muestra y te pueden encontrar.", "", `Subir un producto: ${link("/vendedor/productos")}`];
   }
   if (d.pending) {
     return [heading("⏰", "Tienes pedidos esperando"), `Hola, ${name}. Tienes ${plural(d.pending, "pedido", "pedidos")} sin confirmar.`,
@@ -433,8 +433,8 @@ function tuesdayLines(d, name) {
 
 function thursdayLines(d, name) {
   if (!d.products) {
-    return [heading("🛍️", "¿Qué vas a vender esta semana?"), `Hola, ${name}. Tu tienda sigue sin productos.`,
-      "Empieza por lo que más vendes. Un solo producto bien presentado basta para abrir.", "", `Subir un producto: ${link("/vendedor/productos")}`];
+    return [heading("🛍️", "¿Qué vas a vender esta semana?"), `Hola, ${name}. Tu tienda sigue sin productos y por eso tus clientes no la ven.`,
+      "Empieza por lo que más vendes. Con un solo producto bien presentado ya se muestra.", "", `Subir un producto: ${link("/vendedor/productos")}`];
   }
   if (d.noPhoto) {
     return [heading("📷", "Productos sin foto"), `Hola, ${name}. Tienes ${plural(d.noPhoto, "producto", "productos")} sin foto.`,

@@ -658,6 +658,12 @@ export default function VendorSettings() {
           />
           Soy un restaurante / cafetería / bar
         </label>
+        {vendor?.isRestaurant && !form.isRestaurant && (
+          <p role="status" className="mt-3 rounded-xl bg-surface-container px-4 py-3 text-label-md text-on-surface">
+            Al guardar, los productos de tu menú se ven en tu tienda como los demás. Los que marcaste «Solo para la mesa» siguen
+            ocultos: puedes mostrarlos al editarlos en Productos.
+          </p>
+        )}
         {form.isRestaurant && (
           <div className="mt-3 max-w-xs">
             <Input

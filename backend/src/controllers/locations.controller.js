@@ -30,7 +30,7 @@ export async function getServedLocations() {
         isBlocked: false,
         status: "ACTIVE",
         isPrivate: false,
-        products: { some: { isActive: true, hiddenFromStore: false, overQuota: false } },
+        products: { some: { isActive: true, hiddenFromStore: false, overQuota: false, NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } } },
       },
     },
     select: {

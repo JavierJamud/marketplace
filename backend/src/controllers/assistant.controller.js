@@ -513,7 +513,7 @@ async function searchVendors({ terms, provinceId, municipalityId, verification, 
     isPrivate: false,
     // Bloque 64: regla de visibilidad, independiente de verificationStatus
     // de abajo — el bot no debe ofrecer una tienda sin catálogo.
-    products: { some: { isActive: true, overQuota: false } },
+    products: { some: { isActive: true, hiddenFromStore: false, overQuota: false, NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } } },
     verificationStatus: verification === "VERIFIED" ? "VERIFIED" : verification === "UNVERIFIED" ? { not: "VERIFIED" } : undefined,
     locations: locationFilter,
     ...(locationAnd ? { AND: locationAnd } : {}),

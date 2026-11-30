@@ -103,6 +103,7 @@ export function PlanComparisonModal({ onContinueRegular, planType, businessHref 
             {startPlan ? `Arrancas en el plan ${planName(startPlan)}${startPlan.isFree ? ", gratis" : ""}. ` : ""}
             {target ? `Puedes pasar a ${planName(target)} cuando quieras desde tu panel.` : "Puedes cambiar de plan cuando quieras desde tu panel."}
           </p>
+          <p className="mt-1.5 text-center text-[13px] font-semibold text-on-surface">Tus clientes verán tu tienda cuando publiques tu primer producto.</p>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-4 sm:px-8">

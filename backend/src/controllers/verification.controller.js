@@ -252,7 +252,7 @@ export async function submitVerification(req, res) {
     throw new AppError(`Ya tienes una solicitud en curso. Espera la resolución del equipo de ${siteName}.`, 409);
   }
 
-  // La insignia exige la tienda completa: datos, descripción, dónde opera, logo y un producto publicado van antes que los
+  // La insignia exige la tienda completa: datos, descripción, dónde opera y logo van antes que los
   // documentos (el asistente "Completa tu tienda" los pide en ese orden). Se revisa antes de mirar las fotos.
   const missing = await missingBeforeVerification(vendor.id);
   if (missing.length > 0) {

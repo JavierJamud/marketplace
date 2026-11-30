@@ -23,7 +23,6 @@ const STEPS = {
   idDocument: { to: "/vendedor/verificacion", action: "Subir el documento" },
   selfie: { to: "/vendedor/verificacion", action: "Tomarme la selfie" },
   logoUrl: { to: "/vendedor/perfil", action: "Subir el logo" },
-  hasPublishedProduct: { to: "/vendedor/productos?nuevo=1", action: "Publicar un producto" },
 };
 
 // Banner persistente (no modal): visible en cualquier sección del panel mientras la tienda no está verificada y le falta algún

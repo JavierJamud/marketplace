@@ -9,6 +9,7 @@ import { VerifiedBadge } from "../../components/ui/VerifiedBadge.jsx";
 import { VendorNotificationBell } from "../../components/vendor/VendorNotificationBell.jsx";
 import { TrialOfferPopup } from "../../components/vendor/TrialOfferPopup.jsx";
 import { TrialChecklistBanner } from "../../components/vendor/TrialChecklistBanner.jsx";
+import { StoreVisibilityBanner } from "../../components/vendor/StoreVisibilityBanner.jsx";
 import { TrialStatusBanner } from "../../components/vendor/TrialStatusBanner.jsx";
 import { TrialWelcomePopup } from "../../components/vendor/TrialWelcomePopup.jsx";
 import { NewOrderPopup } from "../../components/vendor/NewOrderPopup.jsx";
@@ -976,6 +977,7 @@ export default function VendorLayout() {
             Plan Premium): solo el dueño/admin decide sobre esto, nunca un
             usuario de sistema (mismo criterio que OffersAnnouncementPopup
             de abajo). */}
+        {!isStaff && <StoreVisibilityBanner vendor={vendor} />}
         {!isStaff && <TrialChecklistBanner vendor={vendor} />}
         {!isStaff && <TrialStatusBanner vendor={vendor} />}
         {!isStaff && <PlanBillingBanner vendor={vendor} />}

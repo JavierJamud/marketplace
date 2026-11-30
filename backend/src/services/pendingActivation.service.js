@@ -11,7 +11,7 @@ import { planDisplayName } from "../lib/planConfig.js";
 //  - no se verifica: sigue en el plan gratis, sin insignia ni funciones del plan;
 //  - la activación queda guardada en Vendor.pendingActivation y la tienda recibe un aviso con lo que le falta;
 //  - en cuanto completa lo que falta, la activación se aplica sola (applyPendingActivationIfReady, llamada en los mismos
-//    puntos que la prueba gratis: guardar perfil y logo, enviar documentos, publicar un producto).
+//    puntos que la prueba gratis: guardar perfil y logo, enviar documentos).
 // La duración de una activación a mano se cuenta desde que se aplica, no desde que el admin la pidió: la tienda no pierde
 // días mientras completa su cuenta.
 

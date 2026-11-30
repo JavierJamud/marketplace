@@ -1,3 +1,4 @@
+import { storeProductsWhere } from "../lib/storeSections.js";
 import { checkoutLabel } from "../lib/catalog.js";
 import { isSessionIdle } from "../lib/sessionPolicy.js";
 import { prisma } from "../lib/prisma.js";
@@ -134,6 +135,9 @@ export async function getVendorManage(req, res) {
   if (!(vendor.checkoutPaymentOptions?.length)) missing.push("Formas de pago en el checkout");
   if (!vendor.acceptedPaymentMethods?.length) missing.push("Formas de cobro a sus clientes");
   if (vendor.isRestaurant && liveTables === 0) missing.push("Mesas con QR (es restaurante)");
+  // No es un requisito de la prueba ni de la insignia, pero sin productos a la vista la tienda no se muestra.
+  const visibleProducts = await prisma.product.count({ where: storeProductsWhere(vendor) });
+  if (visibleProducts === 0) missing.push("Productos a la vista (sin ellos la tienda no se muestra)");
 
   // Cada requisito de la prueba gratis (getTrialChecklist) con el dato real con el que la tienda lo completó (o vacío si le
   // falta). Las fotos de identidad nunca se mandan aquí: solo si se subieron y cuándo (se ven en Verificaciones).
@@ -154,7 +158,6 @@ export async function getVendorManage(req, res) {
     idDocument: ver?.idPhotoFrontUrl ? "Foto subida" : null,
     selfie: ver?.selfieUrl ? "Selfie subida" : null,
     logoUrl: vendor.logoUrl ? "Logo cargado" : null,
-    hasPublishedProduct: vendor._count.products ? `${vendor._count.products} ${vendor._count.products === 1 ? "producto" : "productos"}` : null,
   };
   const sentAt = ver?.createdAt ?? null;
   const requirements = checklist.map((c) => ({
@@ -167,6 +170,7 @@ export async function getVendorManage(req, res) {
   }));
   // Lo que ayuda a vender aunque no lo exija el plan.
   const extras = [
+    { key: "products", label: "Productos a la vista en la tienda", done: visibleProducts > 0, value: visibleProducts ? `${visibleProducts} ${visibleProducts === 1 ? "producto" : "productos"}` : null },
     { key: "schedules", label: "Horario de atención", done: vendor.schedules.length > 0, value: scheduleSummary(vendor.schedules) },
     { key: "checkout", label: "Formas de pago en el checkout", done: !!vendor.checkoutPaymentOptions?.length, value: (vendor.checkoutPaymentOptions ?? []).map(checkoutLabel).join(", ") || null },
     // Cómo cobra la tienda a SUS clientes (Transfermóvil, Zelle, efectivo...), elegido en su Configuración. No es el pago de
