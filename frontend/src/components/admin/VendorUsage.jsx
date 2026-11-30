@@ -74,7 +74,35 @@ function SectionBars({ sections, showStores }) {
   );
 }
 
-function InsightCard({ insight, onRun, running, error, scopeLabel }) {
+// Lo que es cierto hoy, tomado de la base y no de la IA: plan y requisitos de la verificación, con sus nombres.
+function StoreStateToday({ state }) {
+  const { missing, total, verified, plan } = state;
+  return (
+    <div className="mb-3 rounded-xl border border-surface-container-high bg-surface-container-lowest px-3 py-2.5 text-[12.5px] text-on-surface">
+      <p>
+        <strong>Hoy:</strong> {plan}
+      </p>
+      {verified ? (
+        <p className="mt-1">Tienda verificada.</p>
+      ) : missing.length === 0 ? (
+        <p className="mt-1">Tiene los {total} requisitos de la verificación completos, todavía sin la insignia.</p>
+      ) : (
+        <>
+          <p className="mt-1">
+            {missing.length === 1 ? "Le falta 1" : `Le faltan ${missing.length}`} de {total} requisitos de la verificación:
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {missing.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function InsightCard({ insight, state, onRun, running, error, scopeLabel }) {
   return (
     <div className="rounded-2xl border border-tertiary-accent/25 bg-tertiary-accent/[0.05] p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -91,6 +119,7 @@ function InsightCard({ insight, onRun, running, error, scopeLabel }) {
           {running ? "Analizando..." : insight ? "Volver a analizar" : "Analizar"}
         </button>
       </div>
+      {state && <StoreStateToday state={state} />}
       {error && <p className="mb-2 text-[12.5px] font-semibold text-error">{error}</p>}
       {!insight ? (
         <p className="text-[13px] text-on-surface-variant">
@@ -247,7 +276,7 @@ export function VendorUsageSection({ vendorId }) {
                 </div>
               </div>
             )}
-            <InsightCard insight={data.insight} onRun={() => run.mutate()} running={run.isPending} error={error} scopeLabel="de esta tienda" />
+            <InsightCard insight={data.insight} state={data.state} onRun={() => run.mutate()} running={run.isPending} error={error} scopeLabel="de esta tienda" />
             <WeeklySummaryCard vendorId={vendorId} />
           </div>
 
