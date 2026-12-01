@@ -9,6 +9,7 @@ import { PRIORITY_BULK, PRIORITY_CODE, PRIORITY_NOTICE, SESSION_ID, enqueueDirec
 import { normalizePhone, phoneVariants } from "./phone.js";
 import { handleVerificationMessage } from "../services/whatsappVerify.service.js";
 import { OPT_OUT_REPLY } from "./templates.js";
+import { handleSupportReply } from "../services/supportWhatsapp.service.js";
 
 // Proceso de WhatsApp. Corre aparte de la API (npm run whatsapp): mantiene la sesión abierta y envía la cola.
 // La API y el panel del admin le hablan a través de la base de datos: la fila de WhatsappSession dice qué se
@@ -102,6 +103,11 @@ const onText = guard(async ({ phone: raw, lid = null, text }) => {
   const handled = await handleVerificationMessage({ text, phone, lid, isContact: driver?.isContact });
   if (handled) {
     log("mensaje con código de verificación");
+    return;
+  }
+  // Respuesta (CONFIRMAR o RECHAZAR) a una solicitud de soporte: la tienda decide desde su WhatsApp.
+  if (await handleSupportReply({ text, phone, lid, isContact: driver?.isContact })) {
+    log("respuesta a una solicitud de soporte");
     return;
   }
   if (!phone || !/^(baja|stop)[\s.!]*$/i.test(text.trim())) return;

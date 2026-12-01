@@ -3,8 +3,8 @@ import { useId } from "react";
 // Nova, el agente de IA de Baznova: la burbuja azul del logo (redonda, con la esquina inferior derecha recta), dos ojos
 // blancos (el derecho más abajo) y la sonrisa con el borde de arriba inclinado. Medidas tomadas del logo original en un
 // lienzo de 100 x 100. Es el ícono de todos los chats con IA (web pública, panel de vendedor y admin), así el bot se
-// reconoce igual en todas partes. Los colores son las variables --nova-* de index.css (un azul más profundo que el
-// del logo, para que combine con la paleta de la plataforma).
+// reconoce igual en todas partes. Los colores son las variables --nova-* de index.css (el navy de la marca, igual que el botón del
+// chat de la web pública).
 // `happy`: ojos felices (^ ^), para cuando el chat está abierto o el cursor pasa encima. Los ojos abiertos parpadean
 // con CSS (.nova-face en index.css), que se apaga con "reducir movimiento".
 // `lookDown`: ojos y boca bajan dentro de la burbuja, como si mirara la conversación. Se usa con el chat abierto; cerrado
@@ -22,7 +22,8 @@ export function NovaFace({ happy = false, lookDown = false, className = "" }) {
           <stop offset="100%" style={{ stopColor: "var(--nova-deep)" }} />
         </linearGradient>
       </defs>
-      <path d={BUBBLE} fill={`url(#nova-g${id})`} />
+      {/* Mismo navy con filo claro del botón del chat de la web (.chat-face-btn): el filo lo separa de los fondos oscuros del panel. */}
+      <path d={BUBBLE} fill={`url(#nova-g${id})`} stroke="rgba(255,255,255,0.5)" strokeWidth="3" />
       <g className="nova-face-features">
       <g className="nova-face-eyes" fill="#fff">
         <ellipse cx="32.5" cy="36" rx="6.9" ry="6.9" />

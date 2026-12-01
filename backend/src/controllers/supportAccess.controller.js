@@ -6,8 +6,8 @@ import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/AppError.js";
 import { runWithContext } from "../lib/requestContext.js";
-import { notifyAdmins } from "../lib/notify.js";
 import { sendAdminDirectEmail } from "../lib/email.js";
+import { approvePending, approvedBody, grantExpiry, havana, rejectPending, tellAdmins } from "../lib/supportDecision.js";
 import { logActivity } from "../lib/activityLog.js";
 import { siteLink } from "../lib/siteUrl.js";
 import { esc } from "../templates/_shared.js";
@@ -15,9 +15,6 @@ import { SUPPORT_GRANT_HOURS, supportOverview, supportStatus } from "../lib/supp
 import { dropScreen, pushScreen, readScreen } from "../lib/supportScreen.js";
 
 const gunzip = promisify(zlib.gunzip);
-const havana = (date) => new Date(date).toLocaleString("es-CU", { timeZone: "America/Havana", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-
-const grantExpiry = () => new Date(Date.now() + SUPPORT_GRANT_HOURS * 3_600_000);
 
 async function findVendor(id) {
   const vendor = await prisma.vendor.findUnique({ where: { id }, select: { id: true, companyName: true, email: true, deletedAt: true, userId: true, user: { select: { email: true } } } });
@@ -47,22 +44,6 @@ async function myAccess(req) {
   return { vendor, row };
 }
 
-// Aviso al admin por la campana, el teléfono y WhatsApp. Con `email`, también por correo (cuando la tienda da el permiso).
-function tellAdmins(vendor, title, body, { email = false } = {}) {
-  const url = `/admin/tiendas/${vendor.id}?tab=soporte`;
-  void notifyAdmins({ category: "approvals", title, body, url, tag: `support-${vendor.id}` }).catch(() => {});
-  if (!email) return;
-  void (async () => {
-    const admins = await prisma.user.findMany({ where: { role: "ADMIN", deletedAt: null }, select: { email: true } });
-    for (const admin of admins) {
-      if (!admin.email) continue;
-      await sendAdminDirectEmail({ to: admin.email, recipientName: "Administrador", subject: title, message: esc(body), cta: { label: "Abrir el soporte de la tienda", url: siteLink(url) } }).catch(() => {});
-    }
-  })().catch((err) => console.error("[soporte] correo al admin:", err?.message ?? err));
-}
-
-const approvedBody = (vendor, expiresAt) => `${vendor.companyName} permitió el soporte. Puedes entrar a su panel y ver su pantalla hasta el ${havana(expiresAt)} (hora de Cuba).`;
-
 const logStore = (req, vendor, action, description) => logActivity({ actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action, description });
 
 export async function getMySupportAccess(req, res) {
@@ -75,7 +56,7 @@ export async function grantMySupportAccess(req, res) {
   const vendor = await myVendor(req);
   const open = await openAccess(vendor.id);
   if (open && supportStatus(open) === "ACTIVE") throw new AppError("Soporte ya tiene acceso a tu panel.", 409);
-  const data = { status: "ACTIVE", grantedById: req.user.id, grantedAt: new Date(), expiresAt: grantExpiry() };
+  const data = { status: "ACTIVE", grantedById: req.user.id, grantedAt: new Date(), expiresAt: grantExpiry(), grantedVia: "PANEL" };
   if (open) await prisma.supportAccess.update({ where: { id: open.id }, data });
   else await prisma.supportAccess.create({ data: { vendorId: vendor.id, ...data } });
   await logStore(req, vendor, "support_access_granted", `Dio acceso de soporte por ${SUPPORT_GRANT_HOURS} horas`);
@@ -86,15 +67,8 @@ export async function grantMySupportAccess(req, res) {
 export async function approveMySupportAccess(req, res) {
   const { vendor, row } = await myAccess(req);
   if (supportStatus(row) !== "PENDING") throw new AppError("Esa solicitud ya no está pendiente.", 409);
-  // La condición sobre el estado evita aprobar algo que se respondió en otra pestaña entre medias.
-  const { count } = await prisma.supportAccess.updateMany({
-    where: { id: row.id, status: "PENDING" },
-    data: { status: "ACTIVE", grantedById: req.user.id, grantedAt: new Date(), expiresAt: grantExpiry() },
-  });
-  if (!count) throw new AppError("Esa solicitud ya no está pendiente.", 409);
-  const fresh = await prisma.supportAccess.findUnique({ where: { id: row.id }, select: { expiresAt: true } });
-  await logStore(req, vendor, "support_access_granted", `Aprobó el acceso de soporte por ${SUPPORT_GRANT_HOURS} horas`);
-  tellAdmins(vendor, "Soporte aprobado por la tienda", approvedBody(vendor, fresh.expiresAt), { email: true });
+  const done = await approvePending({ vendor, row, actorId: req.user.id, via: "PANEL" });
+  if (!done.ok) throw new AppError("Esa solicitud ya no está pendiente.", 409);
   res.json(await supportOverview(vendor.id));
 }
 
@@ -103,12 +77,15 @@ export async function endMySupportAccess(req, res) {
   const { vendor, row } = await myAccess(req);
   const status = supportStatus(row);
   if (status !== "PENDING" && status !== "ACTIVE") throw new AppError("Ese acceso ya terminó.", 409);
-  const next = status === "PENDING" ? "REJECTED" : "REVOKED";
-  await prisma.supportAccess.update({ where: { id: row.id }, data: { status: next, endedAt: new Date() } });
-  dropScreen(row.id);
-  const what = next === "REJECTED" ? "Rechazó la solicitud de acceso de soporte" : "Quitó el acceso de soporte";
-  await logStore(req, vendor, next === "REJECTED" ? "support_access_rejected" : "support_access_revoked", what);
-  tellAdmins(vendor, next === "REJECTED" ? "Acceso de soporte rechazado" : "Acceso de soporte retirado", `${vendor.companyName}: ${what.toLowerCase()}.`);
+  if (status === "PENDING") {
+    const done = await rejectPending({ vendor, row, actorId: req.user.id, via: "PANEL" });
+    if (!done.ok) throw new AppError("Esa solicitud ya no está pendiente.", 409);
+  } else {
+    await prisma.supportAccess.update({ where: { id: row.id }, data: { status: "REVOKED", endedAt: new Date(), endedVia: "PANEL" } });
+    dropScreen(row.id);
+    await logStore(req, vendor, "support_access_revoked", "Quitó el acceso de soporte");
+    tellAdmins(vendor, "Acceso de soporte retirado", `${vendor.companyName}: quitó el acceso de soporte.`);
+  }
   res.json(await supportOverview(vendor.id));
 }
 

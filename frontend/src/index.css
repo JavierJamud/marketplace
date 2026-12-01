@@ -194,9 +194,9 @@
    profundo. Los ojos y la boca blancos contrastan al menos 4,7:1 con la parte
    más clara. */
 :root {
-  --nova-light: #2f6fe0;
-  --nova-mid: #2459c4;
-  --nova-deep: #1a46a3;
+  --nova-light: #3a4d66;
+  --nova-mid: #232f3e;
+  --nova-deep: #0e1a28;
 }
 
 /* Botón flotante del chatbot (web pública y tiendas), Bloque 48: 3 divs

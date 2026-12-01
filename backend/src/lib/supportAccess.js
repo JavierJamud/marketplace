@@ -140,6 +140,7 @@ export function presentSupportAccess(row) {
     requestedByStore: !row.requestedById,
     requestedAt: row.requestedAt,
     grantedAt: row.grantedAt,
+    grantedVia: row.grantedVia ?? null,
     expiresAt: row.expiresAt,
     endedAt: row.endedAt,
     actions: (row.actions ?? []).map((a) => ({ id: a.id, label: a.label, ok: a.status < 400, createdAt: a.createdAt })),

@@ -153,7 +153,7 @@ export function SupportHistory({ history, statusText = STATUS_TEXT }) {
       {history.map((a) => (
         <li key={a.id} className="py-3">
           <p className="text-[13px] font-bold text-on-surface">
-            {statusText[a.status]} <span className="font-normal text-on-surface-variant">· {exactDateTime(a.grantedAt ?? a.requestedAt)}</span>
+            {statusText[a.status]} <span className="font-normal text-on-surface-variant">· {exactDateTime(a.grantedAt ?? a.requestedAt)}{a.grantedVia === "WHATSAPP" ? " · por WhatsApp" : ""}</span>
           </p>
           {a.reason && <p className="break-words text-[12.5px] text-on-surface-variant">Motivo: {a.reason}</p>}
           {a.actions.length > 0 && (

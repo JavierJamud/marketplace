@@ -3361,6 +3361,9 @@ model SupportAccess {
   grantedAt     DateTime?
   expiresAt     DateTime?
   endedAt       DateTime?
+  // Desde dónde se decidió: "PANEL" o "WHATSAPP" (la tienda responde CONFIRMAR o RECHAZAR al mensaje).
+  grantedVia    String?
+  endedVia      String?
 
   vendor  Vendor                @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   actions SupportAccessAction[]

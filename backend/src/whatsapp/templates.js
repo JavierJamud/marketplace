@@ -119,7 +119,28 @@ function isOrderDetail(payload) {
 }
 
 // Aviso para la tienda. `payload` es el mismo que recibe notifyVendor (lib/notify.js).
+// Solicitud de soporte (lib/supportAccess.js): la tienda la decide aquí mismo respondiendo CONFIRMAR o RECHAZAR; la respuesta la
+// atiende services/supportWhatsapp.service.js.
+function supportRequestText(payload, ref) {
+  const reason = String(payload.body ?? "").match(/«([^»]+)»/)?.[1];
+  return withFooter(
+    tidy([
+      heading("🛟", "Soporte de Baznova pide entrar a tu panel"),
+      reason ? `Motivo: ${clean(reason, 220)}` : null,
+      "Si lo permites, soporte podrá ver tu panel y su pantalla y corregir tus productos y ajustes. Nunca ve tu contraseña, tus documentos, tus clientes ni tus mensajes, ni cambia tu plan, tus pagos o tus datos de contacto. Dura 24 horas.",
+      "",
+      "*Responde con una palabra:*",
+      "✅ *CONFIRMAR* para dar el acceso",
+      "❌ *RECHAZAR* para no darlo",
+      "",
+      `También puedes decidirlo en tu panel: ${link("/vendedor")}`,
+    ]),
+    ref
+  );
+}
+
 export function vendorNoticeText(payload, ref) {
+  if (payload.type === "SUPPORT_ACCESS") return supportRequestText(payload, ref);
   const lines = payload.type === "NEW_ORDER" && isOrderDetail(payload)
     ? storeNewOrder(payload)
     : generic(
@@ -588,6 +609,46 @@ export function verifiedReplyText({ target, storeName }) {
     ? `Desde ahora te llegan aquí los avisos de las mesas${storeName ? ` de ${clean(storeName, 60)}` : ""}.`
     : "Desde ahora tus avisos pueden llegarte aquí.";
   return [heading("✅", "WhatsApp verificado"), what, "Vuelve a Baznova para continuar. Guarda este número en tus contactos.", "", "_Responde BAJA cuando quieras para dejar de recibir avisos._"].join("\n");
+}
+
+// Respuestas a quien contesta CONFIRMAR o RECHAZAR a una solicitud de soporte (services/supportWhatsapp.service.js).
+const havana = (date) => new Date(date).toLocaleString("es-CU", { timeZone: "America/Havana", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+export function supportApprovedText({ expiresAt }) {
+  return [
+    heading("✅", "Listo: diste el acceso"),
+    `Soporte puede entrar a tu panel y ver tu pantalla hasta el ${havana(expiresAt)} (hora de Cuba).`,
+    "Puedes quitarlo cuando quieras con «Quitar acceso» en tu panel, o dejar de mostrar tu pantalla con el ojo de arriba.",
+  ].join("\n");
+}
+
+export function supportRejectedText() {
+  return [heading("👍", "Entendido: no se dio acceso"), "Soporte no entrará a tu panel. Si más adelante lo necesitas, el equipo te lo vuelve a pedir."].join("\n");
+}
+
+export function supportUnclearText() {
+  return [
+    heading("🤔", "No entendí tu respuesta"),
+    "Para dar el acceso a soporte escribe *CONFIRMAR*.",
+    "Para no darlo escribe *RECHAZAR*.",
+  ].join("\n");
+}
+
+// La solicitud ya no estaba pendiente cuando la tienda contestó: se le dice cómo quedó.
+export function supportAccessAlreadyText({ row, now = new Date() }) {
+  const status = row?.status === "ACTIVE" && (!row.expiresAt || new Date(row.expiresAt).getTime() <= now.getTime()) ? "EXPIRED" : row?.status;
+  if (status === "ACTIVE") {
+    const where = row.grantedVia === "WHATSAPP" ? "por WhatsApp" : "desde tu panel";
+    return [
+      heading("ℹ️", "Ya habías dado el acceso"),
+      `Lo diste ${where}. Soporte puede entrar hasta el ${havana(row.expiresAt)} (hora de Cuba).`,
+      "Si quieres quitarlo, toca «Quitar acceso» en tu panel.",
+    ].join("\n");
+  }
+  if (status === "REJECTED") return [heading("ℹ️", "Ya habías rechazado la solicitud"), "Soporte no tiene acceso a tu panel."].join("\n");
+  if (status === "REVOKED") return [heading("ℹ️", "Ya habías quitado el acceso"), "Soporte no tiene acceso a tu panel."].join("\n");
+  if (status === "CLOSED") return [heading("ℹ️", "Ese acceso ya terminó"), "El equipo de soporte ya lo dio por cerrado."].join("\n");
+  return [heading("ℹ️", "Esa solicitud ya venció"), "Si hace falta, soporte la vuelve a pedir."].join("\n");
 }
 
 export function wrongNumberReplyText(lastDigits) {
