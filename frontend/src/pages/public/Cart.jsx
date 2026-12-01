@@ -10,6 +10,8 @@ import { Minus, Plus, Trash2, ShoppingBag, Tag, X, ImageOff } from "lucide-react
 import { api } from "../../lib/api.js";
 import { formatPrice } from "../../lib/format.js";
 import { useCart } from "../../context/CartContext.jsx";
+import { CartOfferList } from "../../components/CartOffers.jsx";
+import { validateDiscount } from "../../lib/discounts.js";
 import { resolveUnitPrice, calcSavings } from "../../lib/pricing.js";
 import { VerifiedBadge } from "../../components/ui/VerifiedBadge.jsx";
 import { ConfirmDeleteModal } from "../../components/ConfirmDeleteModal.jsx";
@@ -44,12 +46,13 @@ export default function Cart() {
   const quote = shippingQuote.data;
   const lineFor = (productId) => (quote?.source === "PRODUCT" ? quote.lines.find((l) => l.productId === productId) : null);
   const unitPriceOf = (i) => resolveUnitPrice(i.price, i.priceTiers, i.quantity);
-  const productTotals = discount && subtotal != null ? { [discount.currency]: Math.max(0, subtotal - discount.amount) } : itemsTotalsByCurrency(items, unitPriceOf);
+  // El código solo descuenta los productos de su moneda (como en el servidor).
+  const productTotals = itemsTotalsByCurrency(items, unitPriceOf);
+  if (discount && productTotals[discount.currency] != null) productTotals[discount.currency] = Math.max(0, productTotals[discount.currency] - discount.amount);
 
   const applyDiscount = useMutation({
-    mutationFn: async () =>
-      (await api.post("/discount-codes/validate", { vendorId, code: codeInput.trim(), items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })) })).data,
-    onSuccess: ({ discount: applied }) => {
+    mutationFn: () => validateDiscount({ vendorId, code: codeInput.trim(), items, pointId: point?.pointId }),
+    onSuccess: (applied) => {
       setDiscount(applied);
       setCodeInput("");
       toast.success(`Código "${applied.code}" aplicado: descuento de ${formatPrice(applied.amount, applied.currency)}.`);
@@ -135,6 +138,8 @@ export default function Cart() {
             </div>
             {isVerified && <VerifiedBadge size="sm" />}
           </div>
+
+          <CartOfferList className="mb-3.5" />
 
           <div className="overflow-hidden rounded-md border border-surface-container-high bg-surface-container-lowest">
             {items.map((it) => {

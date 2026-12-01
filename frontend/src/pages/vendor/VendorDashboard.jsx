@@ -32,6 +32,7 @@ import {
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList } from "recharts";
 import { api } from "../../lib/api.js";
 import { CARD, CARD_SHADOW, IconCircle, ArrowLink, CardHeader } from "../../components/dashboard/DashboardCard.jsx";
+import { CartDemandCard } from "../../components/vendor/CartDemandCard.jsx";
 import { TodayTodo, InsightsTiles, InsightsGrid, useVendorInsights } from "../../components/vendor/DashboardInsights.jsx";
 import { channelLabel } from "../../lib/catalog.js";
 
@@ -411,7 +412,7 @@ const DASH_TABS = [
 ];
 
 export default function VendorDashboard() {
-  const { vendor } = useOutletContext();
+  const { vendor, isStaff, mySections } = useOutletContext();
   const [bestSellerTab, setBestSellerTab] = useState("thisWeek");
   const [openInventoryStat, setOpenInventoryStat] = useState(null);
   const [dashTab, setDashTab] = useState("hoy");
@@ -479,6 +480,7 @@ export default function VendorDashboard() {
       {dashTab === "hoy" && (
         <>
         <TodayTodo insights={insights} />
+        <CartDemandCard compact offersPath={!isStaff || mySections?.includes("ofertas-tienda") ? "/vendedor/ofertas-tienda" : null} />
         </>
       )}
 

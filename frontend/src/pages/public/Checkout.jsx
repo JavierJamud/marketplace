@@ -13,6 +13,8 @@ import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { waLink } from "../../lib/whatsapp.js";
 import { resolveUnitPrice } from "../../lib/pricing.js";
 import { useCart } from "../../context/CartContext.jsx";
+import { CartOfferList } from "../../components/CartOffers.jsx";
+import { validateDiscount } from "../../lib/discounts.js";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { accountKindLabel } from "../../lib/accountPanel.js";
 import { checkoutChoices, useCatalog } from "../../lib/catalog.js";
@@ -259,9 +261,8 @@ export default function Checkout() {
 
   const discountSubtotal = singleCurrencySubtotal(items);
   const applyDiscount = useMutation({
-    mutationFn: async () =>
-      (await api.post("/discount-codes/validate", { vendorId, code: codeInput.trim(), items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })) })).data,
-    onSuccess: ({ discount: applied }) => {
+    mutationFn: () => validateDiscount({ vendorId, code: codeInput.trim(), items, pointId: point?.pointId }),
+    onSuccess: (applied) => {
       setDiscount(applied);
       setCodeInput("");
       toast.success(`Código "${applied.code}" aplicado: descuento de ${formatPrice(applied.amount, applied.currency)}.`);
@@ -269,34 +270,6 @@ export default function Checkout() {
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo aplicar el código."),
   });
 
-  // El monto del código se calcula al aplicarlo; si después cambian los productos o las cantidades (aquí o en el carrito), se
-  // vuelve a pedir al servidor para que el resumen muestre el descuento real. Si el código ya no aplica, se quita con un aviso.
-  const itemsKey = items.map((i) => `${i.productId}:${i.size ?? ""}:${i.quantity}`).join("|");
-  const discountCode = discount?.code;
-  useEffect(() => {
-    if (!discountCode || !vendorId || !itemsKey) return undefined;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const { data } = await api.post("/discount-codes/validate", { vendorId, code: discountCode, items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })) });
-        const fresh = data.discount;
-        // Mismo monto: se deja el objeto anterior para no volver a guardar ni sincronizar el carrito por nada.
-        if (!cancelled) setDiscount((prev) => (!prev || prev.code !== fresh.code ? prev : prev.amount === fresh.amount && prev.currency === fresh.currency ? prev : fresh));
-      } catch (err) {
-        // Solo un rechazo del código lo quita; un corte de red, un error del servidor o el límite de peticiones (429) lo dejan
-        // como estaba (el pedido lo revalida igual al confirmarse).
-        if (cancelled || !err.response || err.response.status >= 500 || err.response.status === 429) return;
-        clearDiscount();
-        toast.error(`Quitamos el código ${discountCode}: ${err.response.data?.error ?? "ya no aplica a tu pedido."}`);
-      }
-    }, 400);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // items se lee dentro, pero itemsKey ya cambia con cada producto o cantidad.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemsKey, discountCode, vendorId]);
 
   // Si la tienda entrega solo en algunos municipios de esa provincia, el cliente solo ve esos.
   const deliverableMunicipalities = useMemo(() => {
@@ -1005,7 +978,8 @@ export default function Checkout() {
             {/* Bloque 232: mismo input que Cart.jsx, reusado acá para que un
                 cliente que llega directo a /checkout también pueda aplicar
                 un código sin tener que volver a la página del carrito. */}
-            {discountSubtotal != null &&
+            <CartOfferList className="mb-3" />
+            {(discount || discountSubtotal != null) &&
               (discount ? (
                 <div className="mb-3 flex items-center justify-between rounded-md bg-verified/10 px-3 py-2 text-[12.5px] font-semibold text-verified-dark">
                   <span className="flex items-center gap-1.5">

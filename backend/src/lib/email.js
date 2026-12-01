@@ -1,7 +1,7 @@
 import { Resend } from "resend";
 import { storeSetupReminderEmail } from "../templates/storeSetupReminder.js";
 import { moderationNoticeEmail } from "../templates/moderationNotice.js";
-import { restockEmail, priceDropEmail } from "../templates/customerInterest.js";
+import { restockEmail, priceDropEmail, cartOfferEmail } from "../templates/customerInterest.js";
 import { randomUUID } from "node:crypto";
 import { prisma } from "./prisma.js";
 import { env } from "../config/env.js";
@@ -752,6 +752,15 @@ export async function sendPriceDropEmail({ customer, vendor, product, url, unsub
   const { subject, html } = await priceDropEmail({ customer, vendor, product, url, unsubscribeUrl });
   const result = await sendViaResend({ to: customer.email, subject, html, fromName: vendor.companyName });
   await logEmail({ vendorId: vendor.id, orderId: null, type: "STORE_REMINDER", to: customer.email, subject, result });
+  return result;
+}
+
+export async function sendCartOfferEmail({ customer, vendor, product, percent, code, expiresAt, unsubscribeUrl }) {
+  if (!customer.email) return { ok: false, error: "Cliente sin correo" };
+  if (!(await storeEmailsAllowed(vendor.id))) return PLAN_SKIPPED;
+  const { subject, html } = await cartOfferEmail({ customer, vendor, product, percent, code, expiresAt, unsubscribeUrl });
+  const result = await sendViaResend({ to: customer.email, subject, html, fromName: vendor.companyName });
+  await logEmail({ vendorId: vendor.id, orderId: null, type: "CART_REMINDER", to: customer.email, subject, result });
   return result;
 }
 

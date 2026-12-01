@@ -2,7 +2,7 @@ import cron from "node-cron";
 import { prisma } from "../lib/prisma.js";
 import { currencyLabel } from "../lib/catalog.js";
 import { notifyUsers } from "../lib/notify.js";
-import { sendPriceDropEmail } from "../lib/email.js";
+import { sendPriceDropEmail, sendCartOfferEmail } from "../lib/email.js";
 import { unsubscribeUrl, canSendMarketingEmail, markMarketingEmailSent } from "../lib/marketingEmail.js";
 import { customerPromoPhone, enqueueCustomerPromo } from "../whatsapp/outbox.js";
 
@@ -44,6 +44,25 @@ async function reach(user, { push, email, whatsapp }, waNow) {
     }
   }
   return used;
+}
+
+// Una tienda lanzó una oferta de un producto que estos clientes tienen en su carrito (lib/cartOffers.js).
+export async function sendCartOfferNotices({ userIds, vendorId, product, percent, code, expiresAt, waNow = new Set() }) {
+  const [vendor, users] = await Promise.all([
+    prisma.vendor.findUnique({ where: { id: vendorId }, select: { id: true, slug: true, companyName: true, logoUrl: true, color: true } }),
+    prisma.user.findMany({ where: { id: { in: userIds } }, select: USER_FIELDS }),
+  ]);
+  const discountLabel = `${percent} % de descuento`;
+  let notified = 0;
+  for (const user of users) {
+    const used = await reach(user, {
+      push: { category: "favorites", title: `${discountLabel} en ${product.name.slice(0, 60)}`, body: `${vendor.companyName} te lo ofrece porque lo tienes en tu carrito. Termina tu pedido.`, url: "/carrito", tag: `cart-offer-${product.id}` },
+      email: () => sendCartOfferEmail({ customer: user, vendor, product, percent, code, expiresAt, unsubscribeUrl: unsubscribeUrl(user.id) }),
+      whatsapp: { kind: "cart_offer", vendor, product: { name: product.name }, offer: { discountLabel, code, expiresAt } },
+    }, waNow);
+    if (used) notified++;
+  }
+  return { users: users.length, notified };
 }
 
 export async function sendPriceDropNotices({ waNow = new Set() } = {}) {

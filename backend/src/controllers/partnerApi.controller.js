@@ -302,6 +302,8 @@ export async function listStoreOffers(req, res) {
       description: o.description,
       startsAt: o.startsAt,
       expiresAt: o.expiresAt,
+      // Si la oferta es de un solo producto, cuál (null = toda la tienda).
+      product: o.product ? { name: o.product.name, slug: o.product.slug } : null,
       // El código exclusivo solo se entrega dentro de Baznova.
       discount: o.discountCodeExclusive
         ? null

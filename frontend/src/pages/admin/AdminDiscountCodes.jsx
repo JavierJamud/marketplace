@@ -120,7 +120,10 @@ export default function AdminDiscountCodes() {
             <tbody>
               {discountCodes.map((c) => (
                 <tr key={c.id} className="border-b border-surface-container last:border-b-0">
-                  <td className="px-4 py-3 font-mono font-bold text-on-surface">{c.code}</td>
+                  <td className="px-4 py-3 font-mono font-bold text-on-surface">
+                    {c.code}
+                    {c.productId && <span className="mt-0.5 block max-w-[200px] font-sans text-[11.5px] font-normal text-on-surface-variant">{c.productName ? `Solo en ${c.productName}` : "Su producto ya no existe"}</span>}
+                  </td>
                   <td className="px-4 py-3 text-on-surface-variant">{c.vendor?.companyName}</td>
                   <td className="px-4 py-3 text-on-surface-variant">{valueLabel(c)}</td>
                   <td className="px-4 py-3 text-on-surface-variant">{validityLabel(c)}</td>

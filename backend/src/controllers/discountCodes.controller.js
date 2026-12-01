@@ -8,6 +8,9 @@ import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { assertPlanAllows, getPlanLimit, planAllows } from "../lib/planConfig.js";
 import { resolveUnitPrice } from "../lib/pricing.js";
 import { adminNoticeToVendor } from "../lib/notify.js";
+import { productsById } from "../lib/storeOfferVisibility.js";
+import { pointsOfVendors } from "../lib/salePointPublic.js";
+import { productsAtPoint } from "../lib/salePointOrder.js";
 
 // Solo las monedas que el admin tiene activas (las mismas que se ofrecen al cargar un producto).
 const assertCurrencyAvailable = (currency) => assertActiveCurrency(currency);
@@ -23,7 +26,7 @@ function generateCode() {
   return crypto.randomBytes(4).toString("hex").toUpperCase();
 }
 
-async function uniqueCodeForVendor(vendorId, requested) {
+export async function uniqueCodeForVendor(vendorId, requested) {
   if (requested) {
     const code = requested.trim().toUpperCase();
     const existing = await prisma.discountCode.findUnique({ where: { vendorId_code: { vendorId, code } } });
@@ -45,6 +48,7 @@ export const discountCodeSummarySelect = {
   type: true,
   value: true,
   currency: true,
+  productId: true,
   minPurchase: true,
   maxPurchase: true,
   maxUses: true,
@@ -79,7 +83,7 @@ function codeLimitMessage(max) {
 
 // Lanza si encender (o volver a contar) un código pasaría el tope del plan.
 // `exceptId`: el propio código al editarlo, para no contarse a sí mismo.
-async function assertCodeSlotAvailable(vendor, exceptId = null) {
+export async function assertCodeSlotAvailable(vendor, exceptId = null) {
   await assertPlanAllows(vendor, "allowDiscountCodes", "Tu plan actual no incluye códigos de descuento.");
   const max = await getPlanLimit(vendor, "maxDiscountCodes");
   if (max === null) return;
@@ -106,7 +110,13 @@ export async function listMyDiscountCodes(req, res) {
   // número: si no, la pestaña mostraba "0/5" y el servidor rechazaba crear
   // (mismo criterio que limits.maxDiscountCodes en planConfig.js).
   const maxActive = allowed ? planMax : 0;
-  res.json({ discountCodes: codes, limit: { maxActive, activeCount } });
+  res.json({ discountCodes: await withProductNames(codes), limit: { maxActive, activeCount } });
+}
+
+// Los códigos de un solo producto dicen de cuál (null si el producto ya no existe).
+async function withProductNames(codes) {
+  const byId = await productsById(codes.map((c) => c.productId));
+  return codes.map((c) => (c.productId ? { ...c, productName: byId.get(c.productId)?.name ?? null } : c));
 }
 
 // Multipart no hace falta acá (sin imagen) — JSON plano.
@@ -318,9 +328,18 @@ export async function resolveDiscountForOrder(client, { vendorId, code, items })
   }
 
   const cur = discountCode.currency;
-  const matching = (items ?? []).filter((i) => (i.currency ?? "CUP") === cur);
+  // Código de un solo producto (oferta de carrito): descuenta ese producto y nada más.
+  let scope = items ?? [];
+  if (discountCode.productId) {
+    scope = scope.filter((i) => i.productId === discountCode.productId);
+    if (scope.length === 0) {
+      const product = await client.product.findUnique({ where: { id: discountCode.productId }, select: { name: true } });
+      throw new AppError(product ? `Este código es solo para "${product.name}", que no está en tu carrito.` : "El producto de este código ya no está a la venta.", 409);
+    }
+  }
+  const matching = scope.filter((i) => (i.currency ?? "CUP") === cur);
   if (matching.length === 0) {
-    const others = [...new Set((items ?? []).map((i) => i.currency ?? "CUP"))].join(" y ");
+    const others = [...new Set(scope.map((i) => i.currency ?? "CUP"))].join(" y ");
     throw new AppError(`Este código es para productos en ${cur} y tu carrito tiene productos en ${others || "otra moneda"}. Solo se puede usar con productos en ${cur}.`, 409);
   }
   const subtotal = matching.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);
@@ -343,6 +362,8 @@ const validateDiscountCodeSchema = z.object({
   vendorId: z.string(),
   code: z.string().trim().min(1),
   items: z.array(z.object({ productId: z.string(), quantity: z.number().int().positive() })).min(1).max(100),
+  // Punto de venta del carrito: ahí el precio y la moneda pueden ser otros.
+  pointId: z.string().max(40).nullable().optional(),
 });
 
 // Público — preview desde el carrito, ANTES de confirmar el pedido. Nunca
@@ -353,14 +374,20 @@ export async function validateDiscountCode(req, res) {
   const data = validateDiscountCodeSchema.parse(req.body);
   const products = await prisma.product.findMany({
     where: { id: { in: data.items.map((i) => i.productId) }, vendorId: data.vendorId },
-    select: { id: true, price: true, priceTiers: true, currency: true },
+    include: { priceTiers: true },
   });
-  const byId = new Map(products.map((p) => [p.id, p]));
+  let byId = new Map(products.map((p) => [p.id, p]));
+  const point = data.pointId ? (await pointsOfVendors([data.vendorId])).get(data.vendorId)?.find((p) => p.pointId === data.pointId) : null;
+  if (point) {
+    const rows = await prisma.productPoint.findMany({ where: { productId: { in: products.map((p) => p.id) } } });
+    const atPoint = productsAtPoint(point, products, rows);
+    byId = new Map(products.map((p) => [p.id, atPoint[p.id] ?? p]));
+  }
   const items = data.items
     .filter((i) => byId.has(i.productId))
     .map((i) => {
       const p = byId.get(i.productId);
-      return { price: resolveUnitPrice(p.price, p.priceTiers, i.quantity), quantity: i.quantity, currency: p.currency };
+      return { productId: p.id, price: resolveUnitPrice(p.price, p.priceTiers, i.quantity), quantity: i.quantity, currency: p.currency };
     });
   if (items.length === 0) throw new AppError("Los productos del carrito no son de esta tienda.", 400);
   const { discountCode, discountAmount } = await resolveDiscountForOrder(prisma, { vendorId: data.vendorId, code: data.code, items });
@@ -370,6 +397,7 @@ export async function validateDiscountCode(req, res) {
       type: discountCode.type,
       value: Number(discountCode.value),
       currency: discountCode.currency,
+      productId: discountCode.productId,
       amount: discountAmount,
     },
   });
@@ -387,7 +415,7 @@ export async function listAllDiscountCodesAdmin(_req, res) {
     orderBy: { createdAt: "desc" },
     select: { ...discountCodeSummarySelect, vendor: { select: { id: true, companyName: true, slug: true } } },
   });
-  res.json({ discountCodes: codes });
+  res.json({ discountCodes: await withProductNames(codes) });
 }
 
 // active:false suspende (con un motivo opcional que ve la tienda); active:true

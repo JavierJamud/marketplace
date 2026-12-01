@@ -44,6 +44,16 @@ export const cartStockRateLimit = rateLimit({
   message: { error: "Demasiadas consultas de stock. Prueba de nuevo en un momento." },
 });
 
+// Registro de los productos del carrito y consulta de sus ofertas (POST /cart/presence, GET /cart/offers). Cupo aparte del de
+// existencias para no quitarle margen, y holgado porque en Cuba muchas personas comparten la misma dirección.
+export const cartInterestRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 240,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Demasiadas consultas del carrito. Prueba de nuevo en un momento." },
+});
+
 // Rastreo público de pedidos (correo + número): alcanza para equivocarse varias veces, no para probar números a ciegas.
 export const trackOrderRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,

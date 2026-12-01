@@ -1,4 +1,5 @@
 import { prisma } from "./prisma.js";
+import { purgeOldCartRows } from "./cartDemand.js";
 
 // Contador diario de visitas a la tienda y vistas de sus productos (VendorDailyStat), en el día de Cuba. Nunca rompe lo que
 // lo llama: si falla, la página del cliente sigue igual. Lo lee el resumen semanal (controllers/usage.controller.js).
@@ -154,4 +155,5 @@ export async function pruneTrafficStats() {
   const cutoff = havanaDay(new Date(Date.now() - 8 * 7 * 24 * 60 * 60 * 1000));
   await prisma.vendorHourlyStat.deleteMany({ where: { day: { lt: cutoff } } }).catch(() => {});
   await prisma.productDailyStat.deleteMany({ where: { day: { lt: cutoff } } }).catch(() => {});
+  await purgeOldCartRows();
 }

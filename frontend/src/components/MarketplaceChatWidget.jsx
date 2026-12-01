@@ -694,7 +694,7 @@ export function MarketplaceChatWidget() {
   return (
     <>
       {!open && reply.preview && (
-        <div role="status" className="fixed bottom-[84px] right-5 z-[60] flex max-w-[280px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:bottom-[100px] sm:right-6">
+        <div role="status" className="chat-teaser fixed bottom-[84px] right-5 z-[60] flex max-w-[280px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:bottom-[100px] sm:right-6">
           <PlatformAvatar className="h-8 w-8 text-[13px]" />
           <button
             type="button"
@@ -714,7 +714,7 @@ export function MarketplaceChatWidget() {
       )}
 
       {!open && showBubble && !reply.preview && (
-        <div className="fixed bottom-[84px] right-5 z-[60] flex max-w-[260px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:bottom-[100px] sm:right-6">
+        <div className="chat-teaser fixed bottom-[84px] right-5 z-[60] flex max-w-[260px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:bottom-[100px] sm:right-6">
           <PlatformAvatar className="h-8 w-8 text-[13px]" />
           <p className="flex-1 text-[12.5px] leading-[17px] text-on-surface-variant">
             ¡Hola! Soy <span className="font-bold text-on-surface">Nova</span>. ¿En qué puedo ayudarte hoy? Escríbeme o mándame un audio.

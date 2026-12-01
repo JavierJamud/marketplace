@@ -310,6 +310,14 @@ const seconds = (n) => {
   return r ? `${m} min ${r} s` : `${m} min`;
 };
 
+// "agregado 5 veces, ahora en 3 carritos": solo lo que es mayor que cero.
+function cartLine({ times, carts }) {
+  return [
+    times ? `agregado ${plural(times, "vez", "veces")}` : null,
+    carts ? `${times ? "ahora " : ""}en ${plural(carts, "carrito", "carritos")}` : null,
+  ].filter(Boolean).join(", ");
+}
+
 export function weeklySummaryText({ vendor, stats, pending, insight }, ref) {
   const end = new Date();
   const start = new Date(end.getTime() - 6 * 24 * 60 * 60 * 1000);
@@ -348,6 +356,13 @@ export function weeklySummaryText({ vendor, stats, pending, insight }, ref) {
     if (stats.autoCancelled) lines.push(`• Se cerraron solos por no responder: ${count(stats.autoCancelled)}`);
   }
 
+  // Productos en carritos: solo si alguien agregó alguno (stats.cartProducts viene vacío si no).
+  const inCarts = (stats.cartProducts ?? []).slice(0, 5);
+  if (inCarts.length) {
+    lines.push("", "*🛒 En los carritos de tus clientes*");
+    for (const p of inCarts) lines.push(`• ${clean(p.name, 50)}: ${cartLine(p)}`);
+    if (stats.canOfferCarts) lines.push(`Lánzales una oferta: ${link("/vendedor/ofertas-tienda")}`);
+  }
   const top = (stats.topProducts ?? []).slice(0, 3);
   if (top.length) {
     lines.push("", "*Lo más visto*");
@@ -511,6 +526,15 @@ export function customerPromoText({ kind, customerName, vendor, items, points, o
     ]), ref);
   }
   const store = clean(vendor.companyName, 60);
+  // Una tienda lanzó una oferta de algo que la persona tiene en su carrito (lib/cartOffers.js).
+  if (kind === "cart_offer") {
+    return withFooter(tidy([
+      heading("🏷️", "Oferta para tu carrito"),
+      `${hi} ${store} te ofrece ${clean(offer.discountLabel, 40)} en ${clean(product.name, 60)}, que tienes en tu carrito.`,
+      `Código: *${clean(offer.code, 30)}*`,
+      "", link("/carrito"), "", "Puedes apagar estos mensajes en tu perfil.",
+    ]), ref);
+  }
   const lines = kind === "cart"
     ? [heading("🛒", "Tu carrito te espera"), `${hi} Dejaste ${plural(items.length, "producto", "productos")} de ${store} en tu carrito:`,
         ...items.slice(0, 3).map((i) => `• ${clean(i.name, 50)}`)]

@@ -62,7 +62,7 @@ async function activeOffer(vendorId, now) {
   return {
     title: offer.title,
     code: dc.code,
-    discountLabel: dc.type === "PERCENTAGE" ? `${Number(dc.value)} % de descuento` : `${Number(dc.value).toLocaleString("es-CU")} ${currencyLabel(dc.currency)} de descuento`,
+    discountLabel: `${dc.type === "PERCENTAGE" ? `${Number(dc.value)} %` : `${Number(dc.value).toLocaleString("es-CU")} ${currencyLabel(dc.currency)}`} de descuento${offer.product ? ` en ${offer.product.name}` : ""}`,
     expiresAt: offer.isLimitedTime ? offer.expiresAt : null,
   };
 }

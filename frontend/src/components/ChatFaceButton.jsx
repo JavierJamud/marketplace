@@ -7,8 +7,7 @@
 // animate-fade-up (pedido explícito): misma animación de entrada que ya usa
 // la burbuja de notificación de al lado (ver MarketplaceChatWidget.jsx/
 // StoreChatWidget.jsx), para que los dos elementos combinen al aparecer.
-// Lleva los colores de Nova (degradado azul, ver .chat-face-btn en index.css); la animación de los 3 puntos se
-// mantiene por pedido explícito.
+// Los colores van en .chat-face-btn (index.css); la animación de los 3 puntos se mantiene por pedido explícito.
 // `unread`: mensajes del bot que llegaron con el chat cerrado (ver lib/useChatUnread.js); se muestran en un círculo rojo.
 export function ChatFaceButton({ isOpen, onClick, ariaLabel, className = "", unread = 0 }) {
   const label = unread > 0 ? `${ariaLabel} (${unread} ${unread === 1 ? "mensaje sin leer" : "mensajes sin leer"})` : ariaLabel;

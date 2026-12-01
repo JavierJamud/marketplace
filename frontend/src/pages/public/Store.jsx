@@ -140,6 +140,7 @@ function StoreOfferDetailModal({ offer, onClose, onCopyCode }) {
         </div>
         <div className="p-5">
           <div className="font-display text-xl font-extrabold leading-tight text-on-surface">{offer.title}</div>
+          {offer.product && <p className="mt-1.5 text-[13px] font-semibold text-on-surface">Descuento solo en {offer.product.name}.</p>}
           {offer.isLimitedTime && countdown && (
             <div className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-bold text-error">
               <Clock className="h-3.5 w-3.5" /> {countdown}
@@ -220,6 +221,7 @@ function StoreOfferCard({ offer, vendorName }) {
                 <Zap className="h-3 w-3 fill-secondary text-secondary" /> Oferta de {vendorName}
               </div>
               <div className="mt-0.5 font-display text-[15px] font-extrabold leading-tight text-white sm:text-lg">{offer.title}</div>
+              {offer.product && !offer.title.includes(offer.product.name) && <div className="mt-0.5 text-[11.5px] font-bold text-white/90">Solo en {offer.product.name}</div>}
               {offer.description && <p className="mt-0.5 line-clamp-1 text-[11.5px] text-white/75 sm:line-clamp-2">{offer.description}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-white px-3 py-1 text-[11px] font-bold text-primary">Ver oferta</span>

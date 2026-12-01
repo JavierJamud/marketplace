@@ -466,6 +466,7 @@ model BusinessCategory {
 
 model Product {
   id          String   @id @default(cuid())
+  cartAdds ProductCartAdd[]
   vendorId    String
   categoryId  String?
   name        String
@@ -801,6 +802,7 @@ model User {
   // Bloque 299: si es una cuenta PARTNER, el socio al que pertenece.
   partnerAccount Partner? @relation("PartnerPortalUser")
   id           String   @id @default(cuid())
+  cartAdds ProductCartAdd[]
   // Cliente y vendedor son cuentas separadas (lib/accountRealm.js): el correo es único dentro de cada lado (clientes por un
   // lado; vendedor, personal, socio y admin por otro) con índices parciales que viven solo en la migración
   // 20261201000000_separate_customer_and_business_accounts. Nunca se busca con findUnique por correo.
@@ -1259,6 +1261,7 @@ model VendorPlanChange {
 
 model Vendor {
   id          String   @id @default(cuid())
+  cartAdds ProductCartAdd[]
   userId      String   @unique
   // Socio de la API por cuyo enlace (baznova.com/vender?socio=CODIGO) se registró la
   // tienda. null = registro directo en Baznova. Se fija al crear la tienda y no cambia.
@@ -3961,6 +3964,9 @@ model DiscountCode {
   // Porcentaje (0-100) si type es PERCENTAGE, monto en CUP si FIXED_AMOUNT —
   // nunca ambos a la vez, mismo criterio que un radio button en el form.
   value    Decimal      @db.Decimal(12, 2)
+  // "Oferta de carrito": si tiene producto, el código solo descuenta ese producto. Sin relación a propósito: si el producto
+  // se borra, el código queda sin nada que descontar (nunca pasa a valer para toda la tienda).
+  productId String?
   // Moneda del código: solo descuenta los productos del carrito en esta moneda (un monto en CUP no se resta de un
   // precio en USD). El monto fijo y el mínimo/máximo de compra se leen en esta moneda.
   currency String @default("CUP")
@@ -4059,6 +4065,33 @@ model CartSnapshot {
   remindedAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Cada vez que un producto entra a un carrito (de visitante o de cliente), una fila por carrito, producto y día de Cuba
+// (lib/cartDemand.js). De aquí salen "cuántas veces se agregó" y "en cuántos carritos está" para el resumen semanal y las
+// ofertas de carrito. Los carritos de visitantes se identifican con un resumen irreversible del navegador.
+model ProductCartAdd {
+  id              String    @id @default(cuid())
+  productId       String
+  vendorId        String
+  cartKey         String
+  userId          String?
+  day             DateTime  @db.Date
+  createdAt       DateTime  @default(now())
+  lastSeenAt      DateTime  @default(now())
+  // null = sigue en ese carrito.
+  removedAt       DateTime?
+  // Cuándo se le avisó a este cliente de una oferta de la tienda por tenerlo en su carrito.
+  offerNotifiedAt DateTime?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  vendor  Vendor  @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, cartKey, day])
+  @@index([vendorId, createdAt])
+  @@index([cartKey, removedAt])
+  @@index([userId, vendorId])
 }
 
 model SharedCart {

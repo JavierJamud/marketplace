@@ -600,7 +600,7 @@ export function StoreChatWidget({ vendor }) {
           intacto (donde sí hay margen real) y en mobile solo queda visible
           el botón redondo de abrir el chat, sin la tarjeta de saludo. */}
       {!open && reply.preview && (
-        <div role="status" className="fixed bottom-[84px] right-5 z-[60] flex max-w-[280px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:bottom-[100px] sm:right-6">
+        <div role="status" className="chat-teaser fixed bottom-[84px] right-5 z-[60] flex max-w-[280px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:bottom-[100px] sm:right-6">
           <VendorAvatar vendor={vendor} className="h-8 w-8 text-[13px]" />
           <button
             type="button"
@@ -620,7 +620,7 @@ export function StoreChatWidget({ vendor }) {
       )}
 
       {!open && showBubble && !reply.preview && (
-        <div className="fixed bottom-[84px] right-5 z-[60] hidden max-w-[260px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:flex sm:bottom-[100px] sm:right-6">
+        <div className="chat-teaser fixed bottom-[84px] right-5 z-[60] hidden max-w-[260px] items-start gap-2 rounded-2xl rounded-br-md bg-surface-container-lowest p-3.5 shadow-2xl animate-fade-up sm:flex sm:bottom-[100px] sm:right-6">
           <VendorAvatar vendor={vendor} className="h-8 w-8 text-[13px]" />
           <p className="flex-1 text-[12.5px] leading-[17px] text-on-surface-variant">
             ¡Hola! Soy el asistente de <span className="font-bold text-on-surface">{vendor.companyName}</span>, te ayudo a encontrar el producto ideal.

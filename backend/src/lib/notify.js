@@ -20,7 +20,7 @@ export const PUSH_CATEGORIES = {
   reviews: { audience: "VENDOR", label: "Reseñas", hint: "Reseñas nuevas de tus productos y de tu tienda." },
   account: { audience: "VENDOR", label: "Avisos de la plataforma", hint: "Verificación, suscripción, autorizaciones y respuestas del equipo." },
   growth: { audience: "VENDOR", label: "Ideas para vender más", hint: "Compartir un producto nuevo, tu primera venta y productos que conviene actualizar." },
-  favorites: { audience: "CLIENT", label: "Lo que te interesa", hint: "Cuando vuelve a haber un producto que pediste o baja de precio uno de tus favoritos." },
+  favorites: { audience: "CLIENT", label: "Lo que te interesa", hint: "Cuando vuelve a haber un producto que pediste, baja de precio un favorito o hay una oferta de algo que tienes en el carrito." },
   vendors: { audience: "ADMIN", label: "Tiendas y verificaciones", hint: "Tiendas nuevas, verificaciones y pagos por revisar." },
   approvals: { audience: "ADMIN", label: "Solicitudes y reportes", hint: "Solicitudes, sugerencias, casos de soporte y reportes." },
   errors: { audience: "ADMIN", label: "Errores", hint: "Errores de la plataforma y de la inteligencia artificial." },

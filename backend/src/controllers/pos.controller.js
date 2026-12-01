@@ -632,7 +632,7 @@ async function showcaseFor(vendorId, vendor, pointId = null) {
         title: o.title,
         description: shortText(o.description, 170),
         code: o.discountCode.code,
-        discount: o.discountCode.type === "PERCENTAGE" ? `${Number(o.discountCode.value)} %` : `${Number(o.discountCode.value).toLocaleString("es-CU")} ${currencyLabel(o.discountCode.currency)}`,
+        discount: `${o.discountCode.type === "PERCENTAGE" ? `${Number(o.discountCode.value)} %` : `${Number(o.discountCode.value).toLocaleString("es-CU")} ${currencyLabel(o.discountCode.currency)}`}${o.product ? ` en ${shortText(o.product.name, 40)}` : ""}`,
         expiresAt: o.expiresAt,
       })),
   };

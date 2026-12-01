@@ -6,6 +6,8 @@ import { recordUsage, vendorIdForUser, USAGE_SECTIONS, USAGE_SECTION_KEYS, usage
 import { generateRawText } from "../lib/ai.js";
 import { isPremiumActive, getPlanConfig } from "../lib/planConfig.js";
 import { storeStateToday, dropOutdatedClaims, OUTDATED_ACTIONS } from "../lib/storeStateToday.js";
+import { cartDemand } from "../lib/cartDemand.js";
+import { assertCanPublishStoreOffers } from "../lib/storeOfferVisibility.js";
 
 // Uso del panel de las tiendas: lo registra el panel (record) y lo lee el admin (por tienda y de todas), con un análisis de
 // IA que dice qué usa más cada tienda, en qué conviene capacitarla y qué herramientas de la plataforma ofrecerle.
@@ -357,6 +359,10 @@ async function weeklyNumbers(vendorId, since) {
   for (const e of events) if (RESPONSE_TYPES.includes(e.type) && !firstResponse.has(e.orderId)) firstResponse.set(e.orderId, e.createdAt);
   const waits = orders.filter((o) => firstResponse.has(o.id)).map((o) => (firstResponse.get(o.id) - o.createdAt) / 60000);
   const kept = orders.filter((o) => o.status !== "CANCELLED");
+  // Productos en carritos (vacío = no sale en el resumen) y si la tienda puede lanzarles una oferta.
+  const cartProducts = (await cartDemand(vendorId, since, { take: 8 }).catch(() => [])).map((p) => ({ name: p.name, times: p.times, carts: p.carts }));
+  const offerVendor = cartProducts.length ? await prisma.vendor.findUnique({ where: { id: vendorId }, select: { planType: true, verificationStatus: true } }) : null;
+  const canOfferCarts = offerVendor ? await assertCanPublishStoreOffers(offerVendor).then(() => true, () => false) : false;
   const missingSteps = store?.verificationStatus === "VERIFIED" ? [] : checklist.filter((c) => !c.done);
   const oldestPending = pendingOrders[0]?.createdAt ?? null;
 
@@ -376,6 +382,8 @@ async function weeklyNumbers(vendorId, since) {
       viewedNoOrders: noOrders,
       prevWeekViews: prevViews,
       peak,
+      cartProducts,
+      canOfferCarts,
       orders: kept.length,
       cancelled: orders.length - kept.length,
       autoCancelled: events.filter((e) => e.type === "AUTO_CANCELLED").length,
@@ -427,6 +435,8 @@ export function fallbackWeeklyAdvice(companyName, stats) {
   else if (views > 0) parts.push(`Tu tienda y tus productos se vieron ${views} ${views === 1 ? "vez" : "veces"} esta semana.`);
   else if (n > 0) parts.push(`Ya tienes ${n} ${n === 1 ? "producto publicado" : "productos publicados"} en ${companyName}.`);
   else parts.push(`Tu tienda ${companyName} está creada y tus clientes la verán cuando publiques tu primer producto.`);
+  const inCart = stats.cartProducts?.[0];
+  if (inCart) parts.push(`${inCart.name} ${inCart.carts ? "está en carritos de personas que pueden terminar su compra" : "entró a carritos esta semana"}${stats.canOfferCarts ? ": lánzales una oferta" : ""}.`);
   if (stats.platformVisits > 0) parts.push(`${stats.platformVisits} personas entraron a Baznova en los últimos 7 días buscando qué comprar.`);
   parts.push(
     stats.featured
@@ -453,7 +463,7 @@ Ventas y rapidez de la semana: ${JSON.stringify({ pedidos: stats.orders, cancela
 Producto destacado para compartir: ${JSON.stringify(stats.featured ? { nombre: stats.featured.name, esElMasVisto: stats.featured.mostViewed } : null)}
 Personas que entraron a toda la plataforma esta semana: ${stats.platformVisits}
 Pendiente ahora: ${JSON.stringify(pending.map((p) => p.label))}
-Uso de su panel por sección (visitas, minutos activos, acciones): ${JSON.stringify(d.sections.map((s) => ({ seccion: s.section, visitas: s.views, minutos: s.minutes, acciones: s.actions })))}
+${stats.cartProducts.length ? `Productos que la gente agregó al carrito (veces en la semana y carritos que lo tienen ahora; es lo más importante: menciónalo${stats.canOfferCarts ? " y anímalo a lanzarles una oferta desde Ofertas de tienda" : ""}): ${JSON.stringify(stats.cartProducts.map((p) => ({ producto: p.name, vecesAgregado: p.times, enCarritosAhora: p.carts })))}\n` : ""}Uso de su panel por sección (visitas, minutos activos, acciones): ${JSON.stringify(d.sections.map((s) => ({ seccion: s.section, visitas: s.views, minutos: s.minutes, acciones: s.actions })))}
 Secciones que no usó y le servirían: ${JSON.stringify(d.unused.map((u) => u.section))}
 ${WEEK_FORMAT}`;
   let insight = null;

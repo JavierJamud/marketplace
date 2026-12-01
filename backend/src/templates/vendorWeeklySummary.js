@@ -36,6 +36,19 @@ function linkList(title, items, render) {
 
 const link = (path, label) => `<a href="${env.frontendUrl}${path}" style="color:#1a5f60;font-weight:700;text-decoration:underline;">${label}</a>`;
 
+// Productos en carritos (lib/cartDemand.js). Sin ninguno no hay sección.
+function cartSection(stats, panelPath) {
+  const items = stats.cartProducts ?? [];
+  if (!items.length) return "";
+  const times = (n) => `${fmt(n)} ${n === 1 ? "vez" : "veces"}`;
+  const carts = (n) => `${fmt(n)} ${n === 1 ? "carrito" : "carritos"}`;
+  const line = (p) => [p.times ? `agregado ${times(p.times)}` : "", p.carts ? `${p.times ? "ahora " : ""}en ${carts(p.carts)}` : ""].filter(Boolean).join(", ");
+  const action = stats.canOfferCarts
+    ? `Son personas que ya eligieron tu producto. ${link(panelPath("ofertas-tienda"), "Lánzales una oferta")} y la verán en su carrito.`
+    : `Son personas que ya eligieron tu producto. Con un plan que incluya ofertas puedes lanzarles un descuento: ${link(panelPath("suscripcion"), "ver planes")}.`;
+  return `${linkList("En los carritos de tus clientes", items, (p) => `${esc(p.name)}: ${line(p)}`)}${paragraph(action)}`;
+}
+
 export async function vendorWeeklySummaryEmail({ vendor, stats, pending = [], insight, panelPath }) {
   const { siteName } = await getBrandSettings();
   const subject =
@@ -70,6 +83,7 @@ export async function vendorWeeklySummaryEmail({ vendor, stats, pending = [], in
         ["Cerrados sin respuesta", fmt(stats.autoCancelled), stats.autoCancelled],
       ])}
       ${stats.featured?.slug && stats.featured.vendorSlug ? paragraph(`<strong style="color:#1b1c1d;">${stats.featured.mostViewed ? "Tu producto más visto" : "Tu producto destacado de la semana"}</strong><br>${esc(stats.featured.name)}. Compártelo en tu estado y en tus grupos de WhatsApp: ${link(`/producto/${stats.featured.vendorSlug}/${stats.featured.slug}`, "ver el producto")}`) : ""}
+      ${cartSection(stats, panelPath)}
       ${linkList("Lo más visto", stats.topProducts, (p) => `${esc(p.name)}: ${fmt(p.clicks)} ${p.clicks === 1 ? "clic" : "clics"}`)}
       ${linkList("Pendiente de atender", pending, (p) => link(p.path, esc(p.label)))}
       ${paragraph(esc(insight.resumen))}

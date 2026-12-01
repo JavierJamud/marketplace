@@ -90,6 +90,7 @@ export default function AdminStoreOffers() {
                   </div>
                   <div className="mb-0.5 truncate text-[11.5px] font-bold text-tertiary-accent">{o.vendor?.companyName}</div>
                   <div className="mb-2 truncate text-[13.5px] font-semibold text-on-surface">{o.title}</div>
+                  {o.productOnly && <p className="mb-2 text-[11.5px] text-on-surface-variant">{o.product ? `Solo en ${o.product.name}` : "Su producto ya no existe"}</p>}
                   {suspended && o.suspendedReason && (
                     <p className="mb-2 flex items-start gap-1.5 text-[11.5px] text-error">
                       <ShieldAlert className="mt-0.5 h-3 w-3 flex-shrink-0" />

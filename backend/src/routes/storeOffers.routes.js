@@ -8,6 +8,9 @@ const router = Router();
 // Panel de vendedor.
 router.get("/me/list", authenticate, requireVendorAccess("ofertas-tienda"), storeOffersController.listMyStoreOffers);
 router.post("/", authenticate, requireVendorWrite("ofertas-tienda"), storeOffersController.createStoreOffer);
+// Productos en carritos y la oferta para ellos (crea también el código: el equipo necesita las dos secciones con escritura).
+router.get("/me/cart-demand", authenticate, requireVendorAccess("resumen", "ofertas-tienda", "productos"), storeOffersController.getMyCartDemand);
+router.post("/cart", authenticate, requireVendorWrite("ofertas-tienda"), requireVendorWrite("codigos-descuento"), storeOffersController.createCartOffer);
 router.patch("/:id", authenticate, requireVendorWrite("ofertas-tienda"), storeOffersController.updateStoreOffer);
 
 export default router;

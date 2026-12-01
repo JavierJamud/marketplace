@@ -16,6 +16,7 @@ import { useDirtyModal } from "../../lib/useDirtyModal.js";
 import { DiscountCodeFormModal } from "../../components/vendor/DiscountCodeFormModal.jsx";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { canWriteSection } from "../../lib/vendorSections.js";
+import { CartDemandCard } from "../../components/vendor/CartDemandCard.jsx";
 
 // Una sola forma para la caché ["my-discount-codes"], que comparten las dos pestañas (y el formulario de oferta): la lista y
 // el cupo del plan (`limit: { maxActive, activeCount }`, maxActive null = sin tope) de GET /discount-codes/me/list.
@@ -463,6 +464,11 @@ function StoreOffersTab({ vendor, isStaff, canWrite, canCreateCodes }) {
                     </span>
                   </div>
                   <div className="mb-1 truncate text-[13.5px] font-semibold text-on-surface">{o.title}</div>
+                  {o.productOnly && (
+                    <p className="mb-1 text-[11.5px] text-on-surface-variant">
+                      {o.product ? `Solo en ${o.product.name}${o.product.available ? "" : " (no está a la venta: la oferta no se muestra)"}` : "Su producto ya no existe: la oferta no se muestra."}
+                    </p>
+                  )}
                   {suspended && (
                     <p className="mb-2 flex items-start gap-1.5 text-[11.5px] text-error">
                       <ShieldAlert className="mt-0.5 h-3 w-3 flex-shrink-0" />
@@ -650,7 +656,10 @@ function DiscountCodesTab({ canWrite }) {
             <tbody>
               {discountCodes.map((c) => (
                 <tr key={c.id} className="border-b border-surface-container last:border-b-0">
-                  <td className="px-4 py-3 font-mono font-bold text-on-surface">{c.code}</td>
+                  <td className="px-4 py-3 font-mono font-bold text-on-surface">
+                    {c.code}
+                    {c.productId && <span className="mt-0.5 block max-w-[200px] font-sans text-[11.5px] font-normal text-on-surface-variant">{c.productName ? `Solo en ${c.productName}` : "Su producto ya no existe"}</span>}
+                  </td>
                   <td className="px-4 py-3 text-on-surface-variant">{valueLabel(c)}</td>
                   <td className="px-4 py-3 text-on-surface-variant">{vigenciaLabel(c)}</td>
                   <td className="px-4 py-3 text-on-surface-variant">
@@ -780,7 +789,13 @@ export default function VendorStoreOffers() {
       {visibleTabs.length > 1 && <Tabs tabs={visibleTabs} value={activeTab} onChange={setTab} className="mb-5 mt-4" />}
       {visibleTabs.length <= 1 && <div className="mt-4" />}
 
-      {activeTab === "ofertas-tienda" && <StoreOffersTab vendor={vendor} isStaff={isStaff} canWrite={canWriteOfertas} canCreateCodes={canCreateCodes} />}
+      {activeTab === "ofertas-tienda" && (
+        <>
+          {/* Una oferta de carrito crea también su código: pide las dos secciones con escritura. */}
+          <CartDemandCard showEmpty canWrite={canWriteOfertas && canCreateCodes} />
+          <StoreOffersTab vendor={vendor} isStaff={isStaff} canWrite={canWriteOfertas} canCreateCodes={canCreateCodes} />
+        </>
+      )}
       {activeTab === "codigos-descuento" && <DiscountCodesTab canWrite={canWriteCodigos} />}
     </div>
   );

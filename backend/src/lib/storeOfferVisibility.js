@@ -57,8 +57,29 @@ export async function filterVisibleStoreOffers(vendor, offers) {
   // Sin insignia en el plan no se muestran (no se apagan: si vuelve a un plan con insignia, reaparecen).
   if (!config?.grantsBadge) return [];
   const max = maxActiveFor(config);
-  const newestFirst = [...offers].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  // La oferta de un producto que ya no está a la venta no se muestra.
+  const usable = (await attachOfferProducts(offers)).filter((o) => !o.productOnly || o.product?.available);
+  const newestFirst = usable.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   return max === null ? newestFirst : newestFirst.slice(0, max);
+}
+
+// A cada oferta cuyo código es de un solo producto le pone `productOnly` y `product` (nombre, enlace y si sigue a la venta).
+export async function attachOfferProducts(offers) {
+  if (!offers?.length) return [];
+  const rows = await prisma.storeOffer.findMany({ where: { id: { in: offers.map((o) => o.id) } }, select: { id: true, discountCode: { select: { productId: true } } } });
+  const productOf = new Map(rows.map((r) => [r.id, r.discountCode?.productId ?? null]));
+  const byId = await productsById([...productOf.values()]);
+  return offers.map((o) => {
+    const id = productOf.get(o.id);
+    return id ? { ...o, productOnly: true, product: byId.get(id) ?? null } : { ...o, productOnly: false, product: null };
+  });
+}
+
+export async function productsById(ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (!wanted.length) return new Map();
+  const products = await prisma.product.findMany({ where: { id: { in: wanted } }, select: { id: true, name: true, slug: true, isActive: true, suspendedAt: true, overQuota: true } });
+  return new Map(products.map((p) => [p.id, { id: p.id, name: p.name, slug: p.slug, available: p.isActive && !p.suspendedAt && !p.overQuota }]));
 }
 
 // Apaga las ofertas encendidas que el plan actual ya no permite: todas si el plan no incluye ofertas, o las más viejas que

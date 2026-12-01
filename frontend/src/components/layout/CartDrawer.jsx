@@ -8,6 +8,7 @@ import { X, Minus, Plus, Trash2, ShoppingBag, Tag, ImageOff, Truck } from "lucid
 import { api } from "../../lib/api.js";
 import { formatPrice } from "../../lib/format.js";
 import { useCart } from "../../context/CartContext.jsx";
+import { CartOfferList } from "../CartOffers.jsx";
 import { resolveUnitPrice, calcSavings } from "../../lib/pricing.js";
 import { VerifiedBadge } from "../ui/VerifiedBadge.jsx";
 import { ShareCartButton } from "../ShareCartButton.jsx";
@@ -67,13 +68,12 @@ export function CartDrawer() {
 
   const isVerified = vendor?.isVerified ?? vendorVerified;
   const count = items.reduce((a, i) => a + i.quantity, 0);
-  const subtotal = items.reduce((sum, i) => sum + resolveUnitPrice(i.price, i.priceTiers, i.quantity) * i.quantity, 0);
   // Envío (servidor), solo con el carrito abierto. Sin provincia, un fijo queda "según tu provincia".
   const shippingQuote = useShippingQuote({ vendorId: isDrawerOpen ? cartVendorId : null, items, pointId: point?.pointId ?? null });
   const shippingText = shippingQuote.data ? shippingRowText(shippingQuote.data) : null;
-  const productTotals = discount
-    ? { [discount.currency]: Math.max(0, subtotal - discount.amount) }
-    : itemsTotalsByCurrency(items, (i) => resolveUnitPrice(i.price, i.priceTiers, i.quantity));
+  // El código solo descuenta los productos de su moneda (como en el servidor).
+  const productTotals = itemsTotalsByCurrency(items, (i) => resolveUnitPrice(i.price, i.priceTiers, i.quantity));
+  if (discount && productTotals[discount.currency] != null) productTotals[discount.currency] = Math.max(0, productTotals[discount.currency] - discount.amount);
 
   return (
     <>
@@ -309,6 +309,7 @@ export function CartDrawer() {
 
             {/* Resumen + CTA */}
             <div className="bg-surface-container/60 px-5 py-4">
+              <CartOfferList className="mb-3 max-h-[30dvh] overflow-y-auto" />
               {discount && (
                 <div className="mb-2 flex items-center justify-between text-[12.5px] font-semibold text-verified-dark">
                   <span className="flex items-center gap-1">

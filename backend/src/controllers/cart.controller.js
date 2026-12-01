@@ -1,11 +1,32 @@
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
+import { syncCartPresence } from "../lib/cartDemand.js";
+import { offersForProducts } from "../lib/cartOffers.js";
+import { isBotRequest } from "../lib/vendorDailyStats.js";
 
 // Bloque 54: carrito persistente por cuenta — una sola fila por usuario
 // (upsert), pisada en cada cambio (ver PUT). Solo tiene sentido para
 // clientes logueados; el carrito de un invitado sigue siendo 100%
 // localStorage (CartContext.jsx), nunca toca este endpoint.
+
+const presenceSchema = z.object({ browserId: z.string().trim().min(8).max(100), productIds: z.array(z.string().max(40)).max(100) });
+
+// POST /cart/presence (público) — qué productos tiene ahora el carrito de este navegador o cuenta, para decirle a cada tienda
+// cuáles de los suyos están en carritos. Una sesión que no sea de cliente (tienda, equipo, admin) no cuenta.
+export async function saveCartPresence(req, res) {
+  const parsed = presenceSchema.safeParse(req.body);
+  if (parsed.success && !isBotRequest(req) && (!req.user || req.user.role === "CUSTOMER")) {
+    await syncCartPresence({ ...parsed.data, userId: req.user?.id ?? null });
+  }
+  res.status(204).end();
+}
+
+// GET /cart/offers?ids=a,b (público) — ofertas vigentes de los productos que están en el carrito.
+export async function getCartOffers(req, res) {
+  const ids = String(req.query.ids ?? "").split(",").map((s) => s.trim()).filter((s) => s && s.length <= 40).slice(0, 100);
+  res.json({ offers: await offersForProducts(ids) });
+}
 
 // GET — al iniciar sesión (en cualquier dispositivo), CartContext.jsx pide
 // esto para restaurar lo que había en la cuenta. null = nunca se guardó nada

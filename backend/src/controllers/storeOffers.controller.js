@@ -5,7 +5,10 @@ import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { getStoreOfferPolicy } from "./settings.controller.js";
 import { adminNoticeToVendor } from "../lib/notify.js";
-import { assertCanPublishStoreOffers, recalcVendorStoreOffers } from "../lib/storeOfferVisibility.js";
+import { assertCanPublishStoreOffers, attachOfferProducts, recalcVendorStoreOffers } from "../lib/storeOfferVisibility.js";
+import { assertCodeSlotAvailable, uniqueCodeForVendor } from "./discountCodes.controller.js";
+import { cartDemand } from "../lib/cartDemand.js";
+import { notifyCartHolders } from "../lib/cartOffers.js";
 
 // Bloque 232 (bug real encontrado de paso, probando el límite nuevo con un
 // scratch script — "active" nunca se desactivaba de verdad): FormData manda
@@ -108,7 +111,77 @@ export async function listMyStoreOffers(req, res) {
     orderBy: { createdAt: "desc" },
     select: storeOfferPanelSelect,
   });
-  res.json({ storeOffers });
+  res.json({ storeOffers: await attachOfferProducts(storeOffers) });
+}
+
+// Qué productos de la tienda están en carritos: veces que se agregaron en 7 días y carritos que los tienen ahora.
+export async function getMyCartDemand(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  await expireStaleStoreOffers();
+  const [products, running] = await Promise.all([
+    cartDemand(vendor.id),
+    prisma.storeOffer.findMany({ where: { vendorId: vendor.id, active: true }, select: { discountCode: { select: { productId: true, type: true, value: true, active: true } } } }),
+  ]);
+  const offerOf = new Map(running.filter((o) => o.discountCode.productId && o.discountCode.active).map((o) => [o.discountCode.productId, o.discountCode]));
+  // Por qué no puede lanzar ofertas (null = sí puede).
+  const blocked = await assertCanPublishStoreOffers(vendor).then(() => null, (err) => err.message);
+  res.json({
+    products: products.map((p) => {
+      const code = offerOf.get(p.productId);
+      return { ...p, offer: code ? { type: code.type, value: Number(code.value) } : null };
+    }),
+    offerBlocked: blocked,
+    // Puede, pero ya llegó al tope de ofertas o de códigos activos de su plan (null = le cabe otra).
+    offerLimit: blocked ? null : await assertActiveOfferLimit(vendor).then(() => assertCodeSlotAvailable(vendor)).then(() => null, (err) => err.message),
+  });
+}
+
+const cartOfferSchema = z.object({
+  productId: z.string().min(1),
+  percent: z.number().int("Usa un porcentaje sin decimales.").min(1, "El descuento mínimo es 1 %.").max(90, "El descuento máximo es 90 %."),
+  days: z.number().int().min(1).max(30),
+});
+
+// "Lanzar oferta" desde un producto que está en carritos: crea en un paso el código de ese producto y la oferta que lo anuncia
+// (las dos se apagan solas al vencer) y avisa a los clientes con cuenta que lo tienen en su carrito.
+export async function createCartOffer(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const data = cartOfferSchema.parse(req.body);
+  await assertCanPublishStoreOffers(vendor);
+  await expireStaleStoreOffers();
+  await assertActiveOfferLimit(vendor);
+  await assertCodeSlotAvailable(vendor);
+  const product = await prisma.product.findFirst({
+    where: { id: data.productId, vendorId: vendor.id, isActive: true, suspendedAt: null, overQuota: false },
+    select: { id: true, name: true, slug: true, currency: true },
+  });
+  if (!product) throw new AppError("Ese producto no está a la venta en tu tienda.", 404);
+  const already = await prisma.storeOffer.findFirst({ where: { vendorId: vendor.id, active: true, discountCode: { productId: product.id } }, select: { id: true } });
+  if (already) throw new AppError("Ese producto ya tiene una oferta activa. Apágala antes de lanzar otra.", 409);
+
+  const code = await uniqueCodeForVendor(vendor.id);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + data.days * 24 * 60 * 60 * 1000);
+  const title = `${data.percent} % de descuento en ${product.name}`.slice(0, 120);
+  const storeOffer = await prisma.$transaction(async (tx) => {
+    const discountCode = await tx.discountCode.create({
+      data: { vendorId: vendor.id, code, type: "PERCENTAGE", value: data.percent, currency: product.currency, productId: product.id, startsAt: now, expiresAt, active: true },
+    });
+    return tx.storeOffer.create({
+      data: { vendorId: vendor.id, title, discountCodeId: discountCode.id, isLimitedTime: true, expiresAt, discountCodeExclusive: true, active: true },
+      select: storeOfferPanelSelect,
+    });
+  });
+  logActivity({
+    actorId: req.user.id,
+    actorRole: actorRoleForVendorAction(req),
+    vendorId: vendor.id,
+    action: "store_offer_created",
+    description: `Lanzó una oferta de carrito: "${title}"`,
+    meta: { storeOfferId: storeOffer.id, productId: product.id },
+  });
+  const holders = await notifyCartHolders({ vendorId: vendor.id, product, percent: data.percent, code, expiresAt });
+  res.status(201).json({ storeOffer, holders });
 }
 
 const createStoreOfferSchema = z.object({
@@ -262,7 +335,7 @@ export async function listAllStoreOffersAdmin(_req, res) {
     orderBy: { createdAt: "desc" },
     select: { ...storeOfferPanelSelect, vendor: { select: { id: true, companyName: true, slug: true } } },
   });
-  res.json({ storeOffers });
+  res.json({ storeOffers: await attachOfferProducts(storeOffers) });
 }
 
 // active:false suspende (con un motivo opcional que ve la tienda); active:true

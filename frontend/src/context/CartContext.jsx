@@ -5,6 +5,8 @@ import { api } from "../lib/api.js";
 import { useAuth } from "./AuthContext.jsx";
 import { resolveUnitPrice } from "../lib/pricing.js";
 import { atPoint, canMoveAll, pickPoint, pointMeta, slimOptions } from "../lib/cartPoints.js";
+import { reportCartPresence } from "../lib/cartPresence.js";
+import { validateDiscount } from "../lib/discounts.js";
 
 // Regla de negocio clave: el carrito pertenece a UN SOLO vendedor a la vez.
 // Si el cliente agrega un producto de otra tienda, se muestra un conflicto
@@ -305,6 +307,48 @@ export function CartProvider({ children }) {
     return () => clearTimeout(saveTimerRef.current);
   }, [sessionUserId, syncedUserId, vendor, items, discount]);
 
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  // Qué productos hay en el carrito, para el resumen y las ofertas de cada tienda (lib/cartPresence.js). Con sesión de
+  // tienda o admin no se cuenta; con cuenta de cliente, solo cuando ya se conoce su carrito guardado.
+  const presenceOwner = authLoading ? null : user ? (syncedUserId === user.id && serverCartUnknownRef.current !== user.id ? `u:${user.id}` : null) : sessionUser ? null : "guest";
+  const presenceReady = !!presenceOwner && ownerId === (user?.id ?? null);
+  const productIdsKey = [...new Set(items.map((i) => i.productId))].sort().join(",");
+  useEffect(() => {
+    if (!presenceReady) return undefined;
+    const timer = setTimeout(() => reportCartPresence(presenceOwner, productIdsKey ? productIdsKey.split(",") : []), 1500);
+    return () => clearTimeout(timer);
+  }, [presenceReady, presenceOwner, productIdsKey]);
+
+  // El monto del código se calcula al aplicarlo; si después cambian los productos o las cantidades, se vuelve a pedir al
+  // servidor para que todas las pantallas (carrito, panel lateral y pago) muestren el descuento real. Si el código ya no
+  // aplica, se quita con un aviso.
+  const itemsKey = items.map((i) => `${i.productId}:${i.size ?? ""}:${i.quantity}`).join("|");
+  const discountCode = discount?.code;
+  const discountVendorId = vendor.vendorId ?? null;
+  const pointId = vendor.point?.pointId ?? null;
+  useEffect(() => {
+    if (!discountCode || !discountVendorId || !itemsKey) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const fresh = await validateDiscount({ vendorId: discountVendorId, code: discountCode, items: itemsRef.current, pointId });
+        // Mismo monto: se deja el objeto anterior para no volver a guardar ni sincronizar el carrito por nada.
+        if (!cancelled) setDiscount((prev) => (!prev || prev.code !== fresh.code ? prev : prev.amount === fresh.amount && prev.currency === fresh.currency ? prev : fresh));
+      } catch (err) {
+        // Solo un rechazo del código lo quita; un corte de red, un error del servidor o el límite de peticiones (429) lo
+        // dejan como estaba (el pedido lo revalida igual al confirmarse).
+        if (cancelled || !err.response || err.response.status >= 500 || err.response.status === 429) return;
+        setDiscount(null);
+        toast.error(`Quitamos el código ${discountCode}: ${err.response.data?.error ?? "ya no aplica a tu pedido."}`);
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [itemsKey, discountCode, discountVendorId, pointId]);
+
   // Bloque 52: con tallas, un mismo producto puede tener varias líneas en el
   // carrito (una por talla) — la identidad de un ítem pasa a ser
   // productId+size (size null para productos sin tallas, que siguen
@@ -481,8 +525,6 @@ export function CartProvider({ children }) {
   // baja el inventario, ese número queda viejo y el cliente podía subir la cantidad hasta él y recién enterarse al confirmar.
   // Por eso se vuelve a pedir al servidor al cargar la página, al abrir el carrito, al volver a la pestaña y cada 30 s
   // mientras el carrito o el pago están a la vista. Las líneas que ya no alcanzan se ajustan y se avisa de cada cambio.
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
   const pointRef = useRef(null);
   pointRef.current = vendor.point?.pointId ?? null;
   const syncingRef = useRef(false);
