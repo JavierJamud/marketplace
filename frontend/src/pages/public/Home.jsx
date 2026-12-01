@@ -3,8 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { MapPinned, PlusCircle, ShieldCheck, ShoppingBag, Store, Tag } from "lucide-react";
 import { api } from "../../lib/api.js";
+import { useStoreAccess } from "../../lib/useStoreAccess.js";
 import { useZone } from "../../context/LocationContext.jsx";
-import { ProductCard, ProductGridSkeleton, PRODUCT_GRID_CLASS } from "../../components/ProductCard.jsx";
+import { ProductGridSkeleton } from "../../components/ProductCard.jsx";
+import { ProductShowcase } from "../../components/ProductShowcase.jsx";
+import { SectionHead } from "../../components/SectionHead.jsx";
 import { Skeleton, SkeletonGroup } from "../../components/ui/Skeleton.jsx";
 import { VerifiedStoresSlider } from "../../components/VerifiedStoresSlider.jsx";
 import { StoreCardSkeleton } from "../../components/StoreCard.jsx";
@@ -29,7 +32,7 @@ import { VISIT_SEED } from "../../lib/visitSeed.js";
 //   1. Hero compacto (en celular sin el slider de imágenes y con un solo botón).
 //   2. Categorías: fila que se desliza con el dedo, ya visible en la primera pantalla.
 //   3. Ofertas de la semana, UNA sola vez (antes estaban repetidas).
-//   4. Destacados: 8 en celular y más en pantallas grandes, con enlace al catálogo.
+//   4. Destacados: tarjetas con los de más interés en horizontal entre ellas y "Ver más productos" (ProductShowcase).
 //   5. Abre tu tienda: tarjeta compacta, con restaurantes y comercios.
 //   6. Tiendas verificadas (Bloque 251: debajo de "Abre tu tienda", a pedido del dueño).
 
@@ -124,25 +127,6 @@ function CategoryMarquee({ categories }) {
   );
 }
 
-// Bloque 248 (hallazgos 2, 11 y 17): título más chico en celular para que no
-// se parta en dos líneas, enlace con área táctil de 44px, y la flecha solo en
-// "Ver todo" (ir a otra página con sentido), no en cada botón.
-function SectionHead({ title, subtitle, to, cta = "Ver todo →" }) {
-  return (
-    <div className="mb-4 flex items-center justify-between gap-3 md:mb-6">
-      <div className="min-w-0">
-        <h2 className="font-display text-[20px] font-bold leading-7 text-on-surface md:text-headline-lg">{title}</h2>
-        {subtitle && <p className="mt-0.5 text-label-sm text-on-surface-variant">{subtitle}</p>}
-      </div>
-      {to && (
-        <Link to={to} className="flex min-h-11 flex-shrink-0 items-center text-label-md font-semibold text-tertiary-accent hover:underline">
-          {cta}
-        </Link>
-      )}
-    </div>
-  );
-}
-
 // Una sección que no pudo cargar. Antes un fallo de la API caía en el vacío ("Todavía no hay...") y la portada decía que no había
 // productos ni tiendas cuando sí los había. El botón vuelve a pedir solo esa sección y queda ocupado mientras lo hace.
 function SectionLoadError({ icon, what, onRetry, retrying }) {
@@ -170,7 +154,7 @@ function BelowHeroSkeleton() {
   return (
     <section className="container-app pt-8 md:pt-11">
       <SectionHeadSkeleton />
-      <ProductGridSkeleton count={20} itemClassName={featuredVisibility} />
+      <ProductGridSkeleton count={18} itemClassName={featuredVisibility} />
     </section>
   );
 }
@@ -210,19 +194,18 @@ function VerifiedStoresSkeleton() {
   );
 }
 
-// Cuántos destacados se ven según el ancho (la grilla pasa de 2 a 5 columnas):
-// 8 en celular (4 filas completas), 9 desde sm (3 columnas), 12 desde md (4
-// columnas) y 20 desde lg (5 columnas), siempre filas completas.
+// Tarjetas de carga según el ancho (la grilla pasa de 2 a 5 columnas): filas completas, las mismas que se ven al llegar los
+// productos.
 function featuredVisibility(index) {
-  if (index < 8) return "contents";
-  if (index < 9) return "hidden sm:contents";
-  if (index < 12) return "hidden md:contents";
+  if (index < 12) return "contents";
+  if (index < 16) return "hidden md:contents";
   return "hidden lg:contents";
 }
 
 export default function Home() {
   const { zoneParams, zoneKey, zoneName, provinceName, hasZoneFilter, waiting: zoneLoading } = useZone();
   const [zoneDialogOpen, setZoneDialogOpen] = useState(false);
+  const storeAccess = useStoreAccess();
   // Bloque 252: el slider de imágenes del hero va a la derecha en escritorio y,
   // en celular, debajo del párrafo. Se monta uno solo según el ancho (no dos
   // con uno oculto: duplicarían el autoplay y la carga de imágenes).
@@ -259,8 +242,16 @@ export default function Home() {
   const { data: featured, isPending: featuredPending, isError: featuredError, isFetching: featuredFetching, refetch: refetchFeatured } = useQuery({
     // La semilla va en la clave: lo guardado de la visita anterior no se pinta primero para después saltar al orden nuevo.
     queryKey: ["home-featured", zoneKey, VISIT_SEED],
-    queryFn: async () => (await api.get("/search", { params: { ...zoneParams, seed: VISIT_SEED } })).data.products,
+    queryFn: async () => (await api.get("/search", { params: { ...zoneParams, seed: VISIT_SEED, page: 1, highlights: 1 } })).data,
     enabled: !zoneLoading,
+  });
+
+  // Para "Recién publicados". Sin ellos (o si falla) la portada se ve igual, sin ese bloque.
+  const { data: newest } = useQuery({
+    queryKey: ["home-newest", zoneKey],
+    queryFn: async () => (await api.get("/search", { params: { ...zoneParams, sort: "newest", page: 1 } })).data.products,
+    enabled: !zoneLoading,
+    staleTime: 60 * 1000,
   });
 
   const { data: verifiedVendors, isPending: verifiedPending, isError: verifiedError, isFetching: verifiedFetching, refetch: refetchVerified } = useQuery({
@@ -362,6 +353,14 @@ export default function Home() {
                   Ver tiendas
                 </Link>
               </div>
+              {/* Acceso directo para quien ya vende: muchas tiendas no volvían porque no encontraban por dónde entrar. */}
+              <Link to={storeAccess.to} className="mt-3 flex min-h-11 w-fit items-center gap-1.5 text-[13.5px] text-white/80 hover:text-white">
+                <Store className="h-4 w-4 flex-shrink-0 text-secondary-container" aria-hidden="true" />
+                <span>
+                  {storeAccess.hasStore ? "" : "¿Ya tienes tienda? "}
+                  <span className="font-bold text-secondary-container underline">{storeAccess.label}</span>
+                </span>
+              </Link>
             </div>
 
             {isLargeScreen && showHeroSlot && (settingsLoading ? <div className="h-[368px] lg:h-[388px]" aria-hidden="true" /> : <HeroImageSlider images={heroImages} alt={settings?.siteName || "Baznova"} />)}
@@ -399,35 +398,11 @@ export default function Home() {
             subtitle={hasZoneFilter ? "Productos de tiendas cerca de ti" : "Productos de tiendas de todo el país"}
           />
           {featuredPending ? (
-            <ProductGridSkeleton count={20} itemClassName={featuredVisibility} />
+            <ProductGridSkeleton count={18} itemClassName={featuredVisibility} />
           ) : featuredError ? (
             <SectionLoadError icon={ShoppingBag} what="los productos destacados" onRetry={refetchFeatured} retrying={featuredFetching} />
-          ) : featured?.length ? (
-            <>
-              {/* Bloque 248 (hallazgo 15): 20 destacados en celular eran 3333px de
-                  grilla, casi 4 pantallas antes de llegar a las tiendas o a la
-                  invitación para negocios. Nunca se rellena con nada inventado
-                  si hay menos disponibles. */}
-              <div className={PRODUCT_GRID_CLASS}>
-                {featured.slice(0, 20).map((p, i) => (
-                  <div key={p.id} className={featuredVisibility(i)}>
-                    <ProductCard product={p} trackSource="home" />
-                  </div>
-                ))}
-              </div>
-              {/* Bloque 251 (pedido explícito): el botón con contenedor, fondo y
-                  borde se veía mal en celular. Ahora es una frase que explica a
-                  dónde lleva y un enlace de texto, centrados, que se adaptan a
-                  cualquier ancho. */}
-              <div className="mt-6 flex flex-col items-center gap-0.5 px-2 text-center">
-                <p className="max-w-[460px] text-body-md text-on-surface-variant">
-                  Esto es una selección. En el catálogo hay más productos de tiendas {hasZoneFilter ? `en ${zoneName}` : "de toda Cuba"}.
-                </p>
-                <Link to="/catalogo" className="flex min-h-11 items-center text-label-md font-semibold text-tertiary-accent hover:underline">
-                  Ver todo el catálogo →
-                </Link>
-              </div>
-            </>
+          ) : featured?.products.length ? (
+            <ProductShowcase key={zoneKey} stateKey={`${zoneKey}|${VISIT_SEED}`} products={featured.products} newest={newest} total={featured.total} />
           ) : (
             <EmptyState
               title="Todavía no hay productos en tu zona"
@@ -523,10 +498,10 @@ export default function Home() {
                 <PlusCircle className="h-4 w-4" aria-hidden="true" /> {signupIsFree ? "Crear mi tienda gratis" : "Crear mi tienda"}
               </Link>
               <Link
-                to="/tiendas"
+                to={storeAccess.to}
                 className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border-[1.5px] border-white/30 px-5 py-3 text-label-md text-white hover:bg-white/10"
               >
-                <Store className="h-4 w-4" aria-hidden="true" /> Ver tiendas en {settings?.siteName || "Baznova"}
+                <Store className="h-4 w-4" aria-hidden="true" /> {storeAccess.label}
               </Link>
             </div>
             {/* Bloque 254 (pedido explícito): en celular la tarjeta vuelve a

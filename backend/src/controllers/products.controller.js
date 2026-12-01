@@ -25,6 +25,8 @@ import { getPlanLimit, planAllows, swapProductQuota, placeProductInQuota, getDef
 import { bumpProductStat, bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { CONDITION_IDS } from "../constants/productCondition.js";
 import { emptyMainStock, pointOfferSchema, resolvePointOffers } from "../services/salePoints.service.js";
+import { toPublicProduct } from "../lib/publicProduct.js";
+import { vendorHomeHighlights } from "../services/homeHighlights.service.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // A diferencia de uploads/kyc (privado), las fotos de producto son públicas
@@ -408,6 +410,11 @@ export async function attachBestSellerFlag(products) {
   return products.map((p) => ({ ...p, isBestSeller: bestSellerIds.has(p.id) }));
 }
 
+export async function getMyHomeHighlights(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  res.json({ products: await vendorHomeHighlights(vendor.id) });
+}
+
 const RELATED_LIMIT = 4;
 
 // Bloque 230 (Fase 3, pedido explícito — "'también te puede interesar' —
@@ -631,14 +638,14 @@ export async function getProductBySlug(req, res) {
 
   res.json({
     product: {
-      ...shown,
+      ...toPublicProduct(shown),
       vendor: withComputedVendorFields({ ...product.vendor, aiAvailable, reviewPhotosAllowed }),
       rating: ratingAgg._avg.rating ? Math.round(ratingAgg._avg.rating * 10) / 10 : null,
       reviewCount: ratingAgg._count.rating,
       alreadyRequested,
       storeInfo,
     },
-    related: related.map((p) => ({ ...p, vendor: withComputedVendorFields(p.vendor) })),
+    related: related.map((p) => ({ ...toPublicProduct(p), vendor: withComputedVendorFields(p.vendor) })),
   });
 }
 

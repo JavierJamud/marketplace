@@ -98,7 +98,8 @@ export function DigitalMenuProductCard({
           <div className="flex h-full w-full items-center justify-center text-[10px] text-outline">Sin foto</div>
         )}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col py-0.5">
+      {/* Ocupa todo el alto de la tarjeta para que el botón quede abajo a la derecha. */}
+      <div className="flex min-w-0 flex-1 flex-col self-stretch py-0.5">
         <div className="mb-0.5 flex items-start justify-between gap-2">
           <span className="line-clamp-2 text-[13.5px] font-bold leading-[18px] text-on-surface">{name}</span>
           {badge}
@@ -110,7 +111,7 @@ export function DigitalMenuProductCard({
             <span className="text-[15px] font-bold text-on-surface">{price}</span>
             {oldPrice && <span className="text-[10.5px] leading-tight text-outline line-through">{oldPrice}</span>}
           </div>
-          {action}
+          <div className="ml-auto self-end empty:hidden">{action}</div>
         </div>
       </div>
     </>

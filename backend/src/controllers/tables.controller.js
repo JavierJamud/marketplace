@@ -14,6 +14,7 @@ import { announceTableAccount, staffIdsAllowedByPlan } from "../services/tableNo
 import { VENDOR_NOTICE_SELECT, canSendNow, getSession, kindEnabled, vendorNoticePhone } from "../whatsapp/outbox.js";
 import { samePhone } from "../whatsapp/phone.js";
 import { assertVendorAcceptsOrders, isBillingOverdue } from "../services/planBilling.service.js";
+import { toPublicProduct } from "../lib/publicProduct.js";
 
 // Bloque 185 (pedido explícito — "se podrán identificar tanto para el
 // restaurante como para el cliente cuáles de los pedidos se realizaron
@@ -1371,7 +1372,7 @@ export async function getTableByToken(req, res) {
   res.json({
     table: {
       ...table,
-      vendor: publicVendor,
+      vendor: { ...publicVendor, products: publicVendor.products.map(toPublicProduct) },
       acceptsOrders,
       activeOrder: hideStaffNamesFromCustomer(activeOrder),
       lastCancelledOrder: hideStaffNamesFromCustomer(lastCancelledOrder),

@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma.js";
 import { digitsOf, normalizePhone, samePhone } from "./phone.js";
 import {
   adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, customerPromoText, motivationText,
-  peakHourText, tableAccountText, tableReminderText, vendorInactivityText, vendorNoticeText, weeklySummaryText,
+  peakHourText, tableAccountText, tableReminderText, vendorInactivityText, vendorAccessText, vendorNoticeText, weeklySummaryText,
 } from "./templates.js";
 
 // Cola de mensajes de WhatsApp. La API solo deja filas aquí; el proceso de WhatsApp (worker.js) las envía.
@@ -43,7 +43,7 @@ export const WHATSAPP_KINDS = [
   { key: "VENDOR:subscription", label: "Tiendas: suscripción y pagos", hint: "Prueba gratis, plan, cobros, pagos recibidos o fallidos y renovación." },
   { key: "VENDOR:account", label: "Tiendas: alertas de la cuenta", hint: "Tienda pausada o suspendida, reportes, avisos del equipo y otros avisos de la plataforma." },
   { key: "VENDOR:weekly", label: "Tiendas: resumen semanal", hint: "Los números de su semana, lo pendiente y el consejo, el mismo día que el correo." },
-  { key: "VENDOR:inactivity", label: "Tiendas: días sin entrar al panel", hint: "Un saludo cuando la tienda lleva 7 días sin entrar a su panel. Se repite cada 7 días, junto con el correo." },
+  { key: "VENDOR:inactivity", label: "Tiendas: días sin entrar al panel", hint: "Cómo entrar, al día 1 y al día 4 si nadie volvió a una tienda nueva, y un saludo cuando lleva 7 días sin entrar (se repite cada 7 días). Junto con el correo." },
   { key: "VENDOR:motivation", label: "Tiendas: motivación entre semana", hint: "Martes y jueves a las 10:00 de Cuba, un mensaje para cada tienda escrito por la IA con sus propios números (si la IA falla, sale una plantilla). Sale despacio y solo de día." },
   { key: "VENDOR:growth", label: "Tiendas: ideas para vender más", hint: "Compartir un producto recién publicado (como mucho uno al día), su primera venta entregada y productos que llevan mucho tiempo sin actualizar (como mucho uno al mes)." },
   { key: "VENDOR:peak", label: "Tiendas: aviso antes de su mejor hora", hint: "Una vez por semana, una hora antes del día y la hora en que más gente visita la tienda, para que comparta su tienda o su producto más visto." },
@@ -209,6 +209,18 @@ export async function enqueueVendorInactivity(vendor, { daysInactive, pauseAfter
   return enqueueNotice({
     phone, kind: "VENDOR:inactivity", audience: "VENDOR", vendorId: vendor.id,
     render: (ref) => vendorInactivityText({ companyName: vendor.companyName, daysInactive, pauseAfterDays }, ref),
+    ttlMs: 24 * 60 * 60 * 1000,
+  });
+}
+
+// Cómo entrar a la tienda (jobs/vendorAccessGuide.job.js). Va con el mismo tipo que los avisos de días sin entrar, para
+// que el admin los apague juntos. No es urgente: puede esperar un día. Devuelve la llave o null.
+export async function enqueueVendorAccessGuide(vendor, { hasProducts }) {
+  const phone = vendorNoticePhone(vendor);
+  if (!phone) return null;
+  return enqueueNotice({
+    phone, kind: "VENDOR:inactivity", audience: "VENDOR", vendorId: vendor.id,
+    render: (ref) => vendorAccessText({ companyName: vendor.companyName, hasProducts }, ref),
     ttlMs: 24 * 60 * 60 * 1000,
   });
 }

@@ -47,6 +47,8 @@ const MAX_TAGS = 5;
 // Bloque 23: mismo umbral que LOW_STOCK_THRESHOLD en
 // vendors.controller.js (getDashboard) — si cambia uno, cambiar el otro.
 const LOW_STOCK_THRESHOLD = 3;
+// Un precio anterior que no es mayor que el actual no se muestra a los clientes (backend/src/lib/offerPrice.js).
+const oldPriceIgnored = (price, oldPrice) => Number(price) > 0 && Number(oldPrice) > 0 && Number(oldPrice) <= Number(price);
 
 // Bloque 230 (pedido explícito, con captura — "quiero que todo el contenido
 // dentro de esta ventana y secciones tenga la misma estructura, ni pueden
@@ -443,6 +445,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       // tenga al menos 1 foto (ver createProduct en el backend) — el toast
       // deja claro por qué, así el vendedor no piensa que algo falló.
       toast.success(savedProduct ? "Producto actualizado." : data.product.overQuota ? "Producto creado. Tu plan está lleno: queda fuera del cupo hasta que liberes un lugar." : "Producto creado y publicado.");
+      if (oldPriceIgnored(data.product.price, data.product.oldPrice)) toast.warning("El precio anterior no es mayor que el actual, así que tus clientes no lo ven como oferta.");
       if (!savedProduct) setPendingPhotos([]);
       setSavedProduct(data.product);
       queryClient.invalidateQueries({ queryKey: ["vendor-trial"] });
@@ -919,7 +922,13 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               <div className="space-y-3.5 border-t border-surface-container-high p-3">
                 <div className={SECTION_BOX}>
                   <Input label="Precio anterior (opcional)" type="number" min={1} value={form.oldPrice} onChange={(e) => setForm({ ...form, oldPrice: e.target.value })} />
-                  <p className="mt-1 text-label-sm text-outline">Si lo pones, el precio de antes sale tachado junto al actual, como oferta.</p>
+                  {oldPriceIgnored(form.price, form.oldPrice) ? (
+                    <p role="status" className="mt-1.5 rounded-lg bg-secondary-container/20 px-3 py-2 text-[12.5px] font-semibold text-on-surface">
+                      No saldrá como oferta: el precio anterior tiene que ser mayor que el actual ({formatPrice(form.price, form.currency)}). Pon lo que costaba antes o deja la casilla vacía.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-label-sm text-outline">Si lo pones, el precio de antes sale tachado junto al actual, como oferta.</p>
+                  )}
                 </div>
                 {/* Con tallas, el código de barras y el stock van por talla: estas dos opciones no aplican. */}
                 {!sizesEnabled && (

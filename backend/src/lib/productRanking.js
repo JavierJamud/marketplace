@@ -142,7 +142,7 @@ const ROTATION_TEMPERATURE = 0.15;
 
 // Número 0..1 estable para (semilla, producto): FNV-1a de 32 bits más el mezclado final de MurmurHash3. Sin ese mezclado, los
 // id de producto, que solo cambian en los últimos caracteres, daban números muy parecidos y el sorteo dejaba de ser parejo.
-function seededUnit(seed, id) {
+export function seededUnit(seed, id) {
   let h = 0x811c9dc5;
   const str = `${seed}:${id}`;
   for (let i = 0; i < str.length; i++) {
@@ -164,6 +164,13 @@ export function rotationSeed(visitSeed) {
   return `${visit}h${Math.floor(Date.now() / 3_600_000)}`;
 }
 
+// Para pedir las páginas siguientes de una lista: se reenvía la semilla completa (con la hora) de la primera página, así el
+// orden no cambia entre una página y otra aunque cambie la hora.
+const RANK_SEED_REGEX = /^[a-z0-9]{0,16}h\d{1,10}$/i;
+export function pageRankSeed({ rankSeed, seed } = {}) {
+  return typeof rankSeed === "string" && RANK_SEED_REGEX.test(rankSeed) ? rankSeed : rotationSeed(seed);
+}
+
 // Sorteo ponderado sin reemplazo (Efraimidis-Spirakis): clave = -ln(u) / peso, la más chica va primero.
 function rotate(scored, seed) {
   const draw = (group, weighted) =>
@@ -182,6 +189,13 @@ function rotate(scored, seed) {
 // options.seed: si viene, el orden rota (ver rotate arriba); sin semilla es el orden puro por puntaje.
 // options.isPlanFeatured: (vendor) => boolean, ver planFeaturedChecker. Sin ella no se aplica el empujón del plan (la página
 // de una tienda, donde todos los productos son de la misma tienda y el empujón no cambiaría nada).
+// El mismo piso de calidad para cualquier lugar donde se destaque un producto (ranking y tarjetas de la portada).
+export function passesQualityFloor(product, stats) {
+  const reviewCount = stats?.reviewCount ?? 0;
+  const minCompleteness = product.vendor?.verificationStatus === "VERIFIED" ? MIN_COMPLETENESS_VERIFIED : MIN_COMPLETENESS_UNVERIFIED;
+  return completenessScore(product) >= minCompleteness && !(reviewCount > 0 && stats.avgRating < MIN_RATING_IF_REVIEWED);
+}
+
 export function rankFeaturedProducts(products, reviewStatsByProductId, engagement = new Map(), options = {}) {
   if (products.length === 0) return [];
   const signal = (p, k) => engagement.get(p.id)?.[k] ?? 0;
@@ -209,11 +223,8 @@ export function rankFeaturedProducts(products, reviewStatsByProductId, engagemen
     const avgRating = stats?.avgRating ?? null;
     const reviewCount = stats?.reviewCount ?? 0;
     const completeness = completenessScore(product);
-    const isVerified = product.vendor?.verificationStatus === "VERIFIED";
-    const minCompleteness = isVerified ? MIN_COMPLETENESS_VERIFIED : MIN_COMPLETENESS_UNVERIFIED;
-    const failsQualityFloor = completeness < minCompleteness || (reviewCount > 0 && avgRating < MIN_RATING_IF_REVIEWED);
 
-    if (failsQualityFloor) {
+    if (!passesQualityFloor(product, stats)) {
       // Nunca se excluye del catálogo — solo nunca se "empuja" como
       // destacado. Score fijo bajo; el orden entre estos se resuelve por el
       // orderBy de la consulta original (createdAt desc), que Array.sort

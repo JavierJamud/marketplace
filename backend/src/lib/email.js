@@ -30,6 +30,8 @@ import { adminDirectEmail } from "../templates/adminDirectEmail.js";
 import { supportTicketAdminEmail, supportTicketReceiptEmail, supportTicketUpdateEmail } from "../templates/supportTicket.js";
 import { contactMessageEmail } from "../templates/contactMessage.js";
 import { vendorInactivityReminderEmail } from "../templates/vendorInactivityReminder.js";
+import { vendorAccessGuideEmail, storeAccessUrl } from "../templates/vendorAccess.js";
+import { esc } from "../templates/_shared.js";
 import { vendorWeeklySummaryEmail } from "../templates/vendorWeeklySummary.js";
 import { vendorSuspendedEmail } from "../templates/vendorSuspended.js";
 import { vendorReactivatedEmail } from "../templates/vendorReactivated.js";
@@ -567,7 +569,8 @@ export async function sendVendorWeeklySummaryEmail({ vendor, to, stats, pending,
 // Bloque 160: último aviso antes de pausar la tienda por inactividad (jobs/vendorLifecycle.job.js). `paragraphs` ya escapados.
 export async function sendVendorFinalInactivityEmail(vendor, { subject, title, paragraphs, ctaUrl }) {
   if (!vendor.user?.email) return { ok: false, error: "Sin correo de cuenta" };
-  const { html } = await moderationNoticeEmail({ fullName: vendor.user.fullName, subject, title, badge: { label: "Último aviso", color: "#8a5a00" }, paragraphs, cta: { label: "Entrar a mi panel", href: ctaUrl } });
+  const access = `Para entrar: abre <a href="${storeAccessUrl()}">${esc(storeAccessUrl())}</a> con tu correo <strong>${esc(vendor.user.email)}</strong> y tu contraseña. Si no la recuerdas, la cambias en esa misma pantalla.`;
+  const { html } = await moderationNoticeEmail({ fullName: vendor.user.fullName, subject, title, badge: { label: "Último aviso", color: "#8a5a00" }, paragraphs: [...paragraphs, access], cta: { label: "Entrar a mi panel", href: ctaUrl } });
   const result = await sendViaResend({ to: vendor.user.email, subject, html });
   await logEmail({ vendorId: vendor.id, orderId: null, type: "VENDOR_INACTIVITY_REMINDER", to: vendor.user.email, subject, result });
   return result;
@@ -578,6 +581,15 @@ export async function sendVendorInactivityReminderEmail(vendor, daysInactive) {
   const { subject, html } = await vendorInactivityReminderEmail({ vendor, daysInactive });
   const result = await sendViaResend({ to: vendor.user.email, subject, html });
   await logEmail({ vendorId: vendor.id, orderId: null, type: "VENDOR_INACTIVITY_REMINDER", to: vendor.user.email, subject, result });
+  return result;
+}
+
+// Cómo entrar a la tienda: al crearla (`welcome`) y a quien no ha vuelto (jobs/vendorAccessGuide.job.js).
+export async function sendVendorAccessGuideEmail({ vendor, email, welcome = false, hasProducts = true }) {
+  if (!email) return { ok: false, error: "Sin correo de cuenta" };
+  const { subject, html } = await vendorAccessGuideEmail({ vendor, email, welcome, hasProducts });
+  const result = await sendViaResend({ to: email, subject, html });
+  await logEmail({ vendorId: vendor.id, orderId: null, type: "VENDOR_ACCESS_GUIDE", to: email, subject, result });
   return result;
 }
 

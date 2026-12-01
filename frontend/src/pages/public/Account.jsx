@@ -26,6 +26,7 @@ import { UsernameField } from "../../components/UsernameField.jsx";
 import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
 import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { accountKindLabel, panelForRole } from "../../lib/accountPanel.js";
+import { AccountKindBadge, AccountKindSwitch } from "../../components/AccountKind.jsx";
 import { ShoppingBag, Store, ChevronRight } from "lucide-react";
 
 // "¿Cómo quieres crear tu cuenta?": lo primero que ve quien toca "Crear cuenta". Muchos dueños de negocio entraban por
@@ -272,7 +273,8 @@ function ActiveSessionNotice({ user, mode, onLogout }) {
   );
 }
 
-function AccountShell({ mode = "customer", children }) {
+// `badge`: recuerda arriba si es la cuenta de cliente o la de vendedor (la pantalla principal pone la suya).
+function AccountShell({ mode = "customer", badge = true, children }) {
   const { siteName, logoUrl } = usePlatformSettings();
   // Cifras reales (backend getPublicStats): países activos en el admin y categorías para abrir tiendas y comprar.
   const { data: stats } = useQuery({ queryKey: ["public-stats"], queryFn: async () => (await api.get("/settings/stats")).data, staleTime: 5 * 60 * 1000 });
@@ -326,6 +328,7 @@ function AccountShell({ mode = "customer", children }) {
           Input/Select/PhoneInput que se usan en el resto del sitio. */}
       <div className="flex flex-col justify-center px-4 py-8 sm:px-8 lg:px-14">
         <div className="mx-auto w-full max-w-md rounded-[28px] border border-surface-container-high bg-surface-container-lowest p-7 shadow-[0_8px_40px_-12px_rgba(20,20,30,0.12)] [&_input]:rounded-xl [&_select]:rounded-xl sm:p-9">
+          {badge && <AccountKindBadge mode={mode} />}
           {children}
         </div>
       </div>
@@ -1216,7 +1219,7 @@ export default function Account({ mode = "customer" }) {
   // inició esta pantalla, el efecto de arriba ya va a su panel; si es de otro tipo de cuenta, se avisa (ActiveSessionNotice).
   if (authLoading || (sessionUser && !ownSessionRef.current && roleAllowedForMode(sessionUser.role))) {
     return (
-      <AccountShell mode={mode}>
+      <AccountShell mode={mode} badge={false}>
         <div className="flex justify-center py-16" role="status" aria-label="Cargando tu sesión">
           <Spinner />
         </div>
@@ -1225,7 +1228,7 @@ export default function Account({ mode = "customer" }) {
   }
   if (sessionUser && !ownSessionRef.current) {
     return (
-      <AccountShell mode={mode}>
+      <AccountShell mode={mode} badge={false}>
         <ActiveSessionNotice user={sessionUser} mode={mode} onLogout={() => logout()} />
       </AccountShell>
     );
@@ -1469,7 +1472,9 @@ export default function Account({ mode = "customer" }) {
   }
 
   return (
-    <AccountShell mode={mode}>
+    <AccountShell mode={mode} badge={false}>
+      {isLogin && (mode === "customer" || mode === "vendor") && <AccountKindSwitch mode={mode} />}
+      {!isLogin && (typeChosen || completingStore) && <AccountKindBadge mode={mode} />}
       {/* /admin/ingresar es la única que nunca ofrece registro (ver
           comentario arriba del componente) — ahí no tiene sentido mostrar
           este toggle. */}
@@ -1530,7 +1535,7 @@ export default function Account({ mode = "customer" }) {
         {isLogin ? (
           <>
             <h1 className="mb-1 text-headline-md text-on-surface">
-              {mode === "admin" ? "Acceso de administrador" : mode === "partner" ? "Acceso de socios" : mode === "vendor" ? "Ingresa a tu panel" : "Bienvenido de nuevo"}
+              {mode === "admin" ? "Acceso de administrador" : mode === "partner" ? "Acceso de socios" : mode === "vendor" ? "Entrar a mi tienda" : "Entrar como cliente"}
             </h1>
             <p className="mb-6 text-body-md text-on-surface-variant">
               {mode === "admin"
@@ -1538,8 +1543,8 @@ export default function Account({ mode = "customer" }) {
                 : mode === "partner"
                 ? "Ingresa con tu cuenta de socio para ver el uso de tu API."
                 : mode === "vendor"
-                ? "Ingresa con tu cuenta de vendedor para gestionar tu tienda."
-                : "Ingresa con tu cuenta para comprar, guardar favoritos y seguir tus pedidos."}
+                ? "Usa el correo y la contraseña con los que creaste tu tienda."
+                : "Para comprar, guardar favoritos y seguir tus pedidos."}
             </p>
             <form onSubmit={handleLogin} aria-busy={loading}>
               {/* Mientras se revisa la cuenta y se abre el panel no se puede escribir ni volver a enviar. */}
@@ -1567,21 +1572,10 @@ export default function Account({ mode = "customer" }) {
                 ¿Olvidaste tu contraseña?
               </button>
               <Button type="submit" size="md" className={`w-full rounded-xl ${LG_FIT}`} disabled={loading}>
-                {loading ? (<><Spinner className="text-white" /> {entering ? "Abriendo tu panel..." : "Verificando..."}</>) : "Entrar"}
+                {loading ? (<><Spinner className="text-white" /> {entering ? "Abriendo tu panel..." : "Verificando..."}</>) : mode === "vendor" ? "Entrar a mi tienda" : mode === "customer" ? "Entrar como cliente" : "Entrar"}
               </Button>
-              {/* Cliente y vendedor son cuentas separadas con su propia pantalla de ingreso (pedido del dueño): aquí se
-                  cambia a la pantalla del otro tipo de cuenta. Es la misma pantalla con otro modo: el correo escrito se
-                  conserva, y cada pantalla solo entra a su tipo de cuenta. */}
               {(mode === "customer" || mode === "vendor") && (
-                <div className="border-t border-surface-container pt-4">
-                  <Link
-                    to={mode === "customer" ? "/vendedor/ingresar" : "/cuenta"}
-                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-outline-variant px-4 py-2.5 text-label-md font-semibold text-on-surface transition-colors hover:bg-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary-accent"
-                  >
-                    {mode === "customer" ? <Store className="h-4 w-4 text-tertiary-accent" aria-hidden="true" /> : <ShoppingBag className="h-4 w-4 text-tertiary-accent" aria-hidden="true" />}
-                    {mode === "customer" ? "Iniciar sesión como vendedor" : "Iniciar sesión como cliente"}
-                  </Link>
-                </div>
+                <p className="text-center text-label-sm text-on-surface-variant">Tu cuenta de cliente y tu cuenta de vendedor son distintas, aunque uses el mismo correo.</p>
               )}
               {mode === "partner" && (
                 <p className="text-center text-label-sm text-outline">

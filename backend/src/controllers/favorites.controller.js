@@ -3,6 +3,7 @@ import { toPublicVendor } from "../lib/publicVendor.js";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
+import { toPublicProduct } from "../lib/publicProduct.js";
 
 // Las mismas condiciones con las que getVendorBySlug y getProductBySlug (products.controller.js) responden 404.
 const vendorIsPublic = (v) => !!v && !v.isBlocked && v.status === "ACTIVE" && !v.deletedAt;
@@ -50,7 +51,7 @@ export async function listMyFavorites(req, res) {
   const safe = visible.map((fav) => ({
     ...fav,
     vendor: toPublicVendor(fav.vendor),
-    product: fav.product ? { ...shown.get(fav.product.id), vendor: toPublicVendor(fav.product.vendor) } : fav.product,
+    product: fav.product ? { ...toPublicProduct(shown.get(fav.product.id)), vendor: toPublicVendor(fav.product.vendor) } : fav.product,
   }));
   res.json({ favorites: safe });
 }

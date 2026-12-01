@@ -7,6 +7,7 @@ import { generateRawText } from "../lib/ai.js";
 import { isPremiumActive, getPlanConfig } from "../lib/planConfig.js";
 import { storeStateToday, dropOutdatedClaims, OUTDATED_ACTIONS } from "../lib/storeStateToday.js";
 import { cartDemand } from "../lib/cartDemand.js";
+import { vendorHomeHighlights } from "../services/homeHighlights.service.js";
 import { assertCanPublishStoreOffers } from "../lib/storeOfferVisibility.js";
 
 // Uso del panel de las tiendas: lo registra el panel (record) y lo lee el admin (por tienda y de todas), con un análisis de
@@ -363,6 +364,7 @@ async function weeklyNumbers(vendorId, since) {
   const cartProducts = (await cartDemand(vendorId, since, { take: 8 }).catch(() => [])).map((p) => ({ name: p.name, times: p.times, carts: p.carts }));
   const offerVendor = cartProducts.length ? await prisma.vendor.findUnique({ where: { id: vendorId }, select: { planType: true, verificationStatus: true } }) : null;
   const canOfferCarts = offerVendor ? await assertCanPublishStoreOffers(offerVendor).then(() => true, () => false) : false;
+  const homeHighlights = (await vendorHomeHighlights(vendorId).catch(() => [])).map((p) => ({ name: p.name, label: p.label }));
   const missingSteps = store?.verificationStatus === "VERIFIED" ? [] : checklist.filter((c) => !c.done);
   const oldestPending = pendingOrders[0]?.createdAt ?? null;
 
@@ -384,6 +386,7 @@ async function weeklyNumbers(vendorId, since) {
       peak,
       cartProducts,
       canOfferCarts,
+      homeHighlights,
       orders: kept.length,
       cancelled: orders.length - kept.length,
       autoCancelled: events.filter((e) => e.type === "AUTO_CANCELLED").length,

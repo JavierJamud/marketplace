@@ -33,6 +33,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { api } from "../../lib/api.js";
 import { CARD, CARD_SHADOW, IconCircle, ArrowLink, CardHeader } from "../../components/dashboard/DashboardCard.jsx";
 import { CartDemandCard } from "../../components/vendor/CartDemandCard.jsx";
+import { HomeHighlightsCard } from "../../components/vendor/HomeHighlightsCard.jsx";
 import { TodayTodo, InsightsTiles, InsightsGrid, useVendorInsights } from "../../components/vendor/DashboardInsights.jsx";
 import { channelLabel } from "../../lib/catalog.js";
 
@@ -481,6 +482,7 @@ export default function VendorDashboard() {
         <>
         <TodayTodo insights={insights} />
         <CartDemandCard compact offersPath={!isStaff || mySections?.includes("ofertas-tienda") ? "/vendedor/ofertas-tienda" : null} />
+        <HomeHighlightsCard />
         </>
       )}
 

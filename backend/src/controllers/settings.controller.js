@@ -433,11 +433,12 @@ export async function updateCustomerRemindersSettings(req, res) {
 export async function getStoreSetupReminder(_req, res) {
   const settings = await getOrCreateSettings();
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const [sent30d, pending] = await Promise.all([
+  const [sent30d, accessSent30d, pending] = await Promise.all([
     prisma.emailLog.count({ where: { type: "STORE_SETUP_REMINDER", status: "SENT", createdAt: { gte: since } } }),
+    prisma.emailLog.count({ where: { type: "VENDOR_ACCESS_GUIDE", status: "SENT", createdAt: { gte: since } } }),
     pendingRegistrations({ limit: 50 }),
   ]);
-  res.json({ enabled: settings.storeSetupReminderEnabled, sent30d, ...pending });
+  res.json({ enabled: settings.storeSetupReminderEnabled, sent30d, accessSent30d, ...pending });
 }
 
 export async function updateStoreSetupReminder(req, res) {

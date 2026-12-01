@@ -49,10 +49,12 @@ import { getOrGenerateVendorDailyTips } from "../services/vendorDailyTips.servic
 import { getTrialChecklist, maybeAutoActivateTrial, hasHadPremium } from "../services/trialEligibility.service.js";
 import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
 import { lowButSellingWhere, placesOf, PLACES_SELECT } from "../lib/stockAlerts.js";
-import { completenessScore, rankFeaturedProducts, rotationSeed } from "../lib/productRanking.js";
+import { completenessScore, rankFeaturedProducts, rotationSeed, pageRankSeed } from "../lib/productRanking.js";
+import { toPublicProduct } from "../lib/publicProduct.js";
 import { loadRankingSignals } from "../services/productRankingSignals.service.js";
 import { bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { notifyAdminsNewVendor } from "../services/adminReports.service.js";
+import { sendVendorAccessGuideEmail } from "../lib/email.js";
 
 // E.164 laxo (+5355512345) — el frontend siempre arma el string completo con
 // PhoneInput/toE164(), esto es solo una validación de forma del lado servidor.
@@ -333,6 +335,11 @@ export async function createVendor(req, res) {
   void recordLocationSuggestions(locationSuggestions);
   // Correo al admin con el resumen de la tienda nueva (además del aviso en el panel).
   void notifyAdminsNewVendor(vendor.id);
+  // A la tienda: cómo volver a entrar (muchas se creaban y no volvían). Un restaurante puede no tener productos aún.
+  void prisma.user
+    .findUnique({ where: { id: req.user.id }, select: { email: true } })
+    .then((owner) => sendVendorAccessGuideEmail({ vendor, email: owner?.email, welcome: true, hasProducts: false }))
+    .catch((err) => console.error("[createVendor] correo de acceso:", err?.message ?? err));
 
   res.status(201).json({ vendor });
 }
@@ -474,6 +481,7 @@ export async function getVendorBySlug(req, res) {
   res.json({
     vendor: withComputedVendorFields({
       ...publicVendor,
+      products: publicVendor.products.map(toPublicProduct),
       isOpenNow: isOpen,
       nextOpenLabel,
       reviewStats: { total, breakdown },
@@ -492,7 +500,6 @@ export async function getVendorBySlug(req, res) {
 // de esa primera respuesta, que ya trae la hora: si se recalculara aquí, al cambiar la hora entre una página y otra el
 // orden cambiaba y algunos productos no salían en ninguna página. Sin rankSeed (o con uno mal formado) se usa ?seed= con
 // la hora actual, como antes.
-const RANK_SEED_REGEX = /^[a-z0-9]{0,16}h\d{1,10}$/i;
 export async function listVendorProducts(req, res) {
   const slug = await resolveVendorSlug(req.params.slug);
   const vendor = await prisma.vendor.findUnique({
@@ -502,7 +509,7 @@ export async function listVendorProducts(req, res) {
   if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE") throw new AppError("Tienda no encontrada.", 404);
   await expireNewBadges(vendor.id);
   const page = Math.min(STORE_MAX_PAGE, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
-  const rankSeed = typeof req.query.rankSeed === "string" && RANK_SEED_REGEX.test(req.query.rankSeed) ? req.query.rankSeed : rotationSeed(req.query.seed);
+  const rankSeed = pageRankSeed(req.query);
   // ?point=<id>: la sección de un punto de venta. Sin él, "Todos": cada producto una sola vez.
   let point = null;
   if (req.query.point) {
@@ -510,7 +517,7 @@ export async function listVendorProducts(req, res) {
     if (!point) throw new AppError("Ese punto de venta ya no está disponible.", 404);
   }
   const { products, total, hasMore } = await rankedStoreProducts(vendor, { page, rankSeed, zone: zoneFromQuery(req.query), point });
-  res.json({ products, page, pageSize: STORE_PAGE_SIZE, total, hasMore });
+  res.json({ products: products.map(toPublicProduct), page, pageSize: STORE_PAGE_SIZE, total, hasMore });
 }
 
 // Un producto del inventario sumando todos los sitios donde se vende. `lowAt`: texto de dónde queda poco ("" = tienda sin

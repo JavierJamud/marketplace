@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { useZone } from "../../context/LocationContext.jsx";
 import { ZoneChip } from "../../components/ZonePicker.jsx";
@@ -73,7 +73,9 @@ export default function Shop() {
       return p;
     }, { replace: true });
 
-  const [sort, setSort] = useState("relevance");
+  // El orden también vive en la URL: se puede enlazar ("Recién publicados" de la portada) y se conserva al volver.
+  const sort = SORT_OPTIONS.some((o) => o.value === searchParams.get("sort")) ? searchParams.get("sort") : "relevance";
+  const setSort = (value) => setFilter("sort", value === "relevance" ? "" : value);
   const [sheetOpen, setSheetOpen] = useState(false);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const urlKey = `${searchParams.get("provinceId")}|${searchParams.get("municipalityId")}`;
@@ -104,14 +106,19 @@ export default function Shop() {
     enabled: !zoneLoading,
   });
 
-  const { data, isLoading } = useQuery({
+  // De 60 en 60: "Ver más productos" pide la página siguiente con la misma semilla, así el orden no cambia entre páginas.
+  const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = useInfiniteQuery({
     queryKey: ["shop-products", q, searchParams.toString(), zoneKey, sort, VISIT_SEED],
     placeholderData: (prev) => prev,
     enabled: !zoneLoading,
-    queryFn: async () =>
+    initialPageParam: { page: 1 },
+    getNextPageParam: (last) => (last.hasMore ? { page: last.page + 1, rankSeed: last.rankSeed } : undefined),
+    queryFn: async ({ pageParam }) =>
       (
         await api.get("/search", {
           params: {
+            page: pageParam.page,
+            rankSeed: pageParam.rankSeed,
             q: q || undefined,
             categoryId: categoryId || undefined,
             ...zoneParams,
@@ -133,18 +140,20 @@ export default function Shop() {
       ).data,
   });
 
-  const products = data?.products ?? [];
-  const nearbyProvinces = data?.nearbyProvinces ?? [];
+  const firstPage = data?.pages[0];
+  // Si entre una página y otra algo cambió de lugar, un producto no sale dos veces.
+  const products = useMemo(() => [...new Map((data?.pages ?? []).flatMap((pg) => pg.products).map((p) => [p.id, p])).values()], [data]);
+  const total = hasNextPage ? firstPage.total : products.length;
+  const nearbyProvinces = firstPage?.nearbyProvinces ?? [];
   // Lo buscado no está en el lugar elegido pero sí en otros (el servidor solo lo manda cuando no hay nada en la zona).
-  const elsewhere = data?.elsewhere ?? null;
+  const elsewhere = firstPage?.elsewhere ?? null;
 
   // "Limpiar todo" quita todo lo que se ve como filtro, también la búsqueda y el lugar. Antes la búsqueda no salía como
   // filtro (tras buscar "Red" no había nada que limpiar) y el lugar seguía puesto aunque se mostraba entre los filtros.
   function clearFilters() {
-    setSort("relevance");
     if (hasZoneFilter) clearZone();
     setSearchParams((p) => {
-      ["categoryId", "q", "minPrice", "maxPrice", "currency", "payment", "accepts", "onlyVerified", "discount", "wholesale", "badge", "minRating", "condition"].forEach((k) => p.delete(k));
+      ["sort", "categoryId", "q", "minPrice", "maxPrice", "currency", "payment", "accepts", "onlyVerified", "discount", "wholesale", "badge", "minRating", "condition"].forEach((k) => p.delete(k));
       return p;
     });
     // Aviso de que se limpió: sin él parecía que el botón no hacía nada (pedido del dueño).
@@ -221,7 +230,7 @@ export default function Shop() {
                 {activeChips.length > 0 && <span className="rounded-full bg-tertiary-accent px-1.5 py-0.5 text-[11px] leading-none text-white">{activeChips.length}</span>}
               </button>
               <span className="hidden text-[13.5px] text-outline sm:inline">
-                {products.length} {products.length === 1 ? "producto" : "productos"} {hasZoneFilter ? `en ${zoneName}` : "en todo el país"}
+                {total} {total === 1 ? "producto" : "productos"} {hasZoneFilter ? `en ${zoneName}` : "en todo el país"}
               </span>
               <select
                 value={sort}
@@ -235,7 +244,7 @@ export default function Shop() {
               </select>
             </div>
             <p className="mb-3 text-[13px] text-outline sm:hidden">
-              {products.length} {products.length === 1 ? "producto" : "productos"} {hasZoneFilter ? `en ${zoneName}` : "en todo el país"}
+              {total} {total === 1 ? "producto" : "productos"} {hasZoneFilter ? `en ${zoneName}` : "en todo el país"}
             </p>
             {activeChips.length > 0 && (
               <div className="mb-4">
@@ -250,6 +259,21 @@ export default function Shop() {
                 {products.map((p) => (
                   <ProductCard key={p.id} product={p} trackSource={q ? "search" : "catalog"} />
                 ))}
+              </div>
+            )}
+
+            {!isLoading && hasNextPage && (
+              <div className="mt-6 flex flex-col items-center gap-1.5 text-center">
+                {isFetchNextPageError && <p role="alert" className="text-[13px] text-error">No pudimos cargar más productos. Revisa tu conexión e inténtalo de nuevo.</p>}
+                <button
+                  type="button"
+                  onClick={() => fetchNextPage()}
+                  disabled={isFetchingNextPage}
+                  className="flex min-h-12 w-full max-w-[320px] items-center justify-center rounded-xl bg-primary px-6 text-[14px] font-bold text-white hover:brightness-125 disabled:opacity-70"
+                >
+                  {isFetchingNextPage ? "Cargando…" : "Ver más productos"}
+                </button>
+                <p className="text-[13px] text-on-surface-variant" aria-live="polite">Mostrando {products.length} de {total} productos</p>
               </div>
             )}
 
@@ -294,7 +318,7 @@ export default function Shop() {
           <div className="grid grid-cols-[auto_1fr] gap-2.5 border-t border-surface-container-high bg-surface-container-lowest p-3">
             <button type="button" onClick={clearFilters} disabled={!activeChips.length} className="min-h-12 rounded-xl border border-outline-variant px-5 text-[14px] font-semibold text-on-surface-variant disabled:opacity-40">Limpiar</button>
             <button type="button" onClick={() => setSheetOpen(false)} className="min-h-12 rounded-xl bg-secondary-container text-[14px] font-bold text-on-secondary-container">
-              Ver {products.length} {products.length === 1 ? "producto" : "productos"}
+              Ver {total} {total === 1 ? "producto" : "productos"}
             </button>
           </div>
         </div>

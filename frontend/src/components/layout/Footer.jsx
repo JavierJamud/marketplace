@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { Facebook, Instagram, Mail, MessageCircle } from "lucide-react";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { AppDownloadButtons } from "../pwa/AppDownloadButtons.jsx";
+import { useStoreAccess } from "../../lib/useStoreAccess.js";
 
 // Bloque 223: footer en mobile con las secciones agrupadas para no sumar puro
 // scroll vertical. Bloque 251: sin líneas divisorias y con los iconos bajo la
@@ -37,6 +38,7 @@ export function Footer() {
   const { siteName, logoUrl, whatsappUrl, instagramUrl, facebookUrl, pwaEnabled, plans } = usePlatformSettings();
   // "Gratis" solo si el plan por defecto (el de las tiendas nuevas) lo es: el admin puede cobrarlo.
   const signupIsFree = plans.find((p) => p.isDefault)?.isFree === true;
+  const storeAccess = useStoreAccess();
   return (
     <footer className="rounded-t-[28px] bg-primary">
       <div className="container-app grid gap-8 pb-2 pt-10 md:grid-cols-[1.4fr_1fr_1fr_1fr] md:gap-8 md:pt-11">
@@ -88,14 +90,14 @@ export function Footer() {
             <nav aria-label="Vender">
               <div className={HEADING}>Vender</div>
               <div className="flex flex-col md:gap-2.5">
-                <Link to="/vendedor/ingresar?tab=registro" className={LINK}>{signupIsFree ? "Registrarse gratis" : "Crear mi tienda"}</Link>
+                <Link to={storeAccess.to} className={LINK}>{storeAccess.label}</Link>
+                <Link to="/vendedor/ingresar?tab=registro" className={LINK}>{signupIsFree ? "Crear mi tienda gratis" : "Crear mi tienda"}</Link>
                 <Link to="/planes" className={LINK}>Planes y precios</Link>
                 <Link to="/api-socios" className={LINK}>API para socios</Link>
               </div>
             </nav>
           </div>
-          {/* Bloque 48: sin ningún link a /admin ni /vendedor (paneles internos):
-              solo ayuda y las páginas legales. */}
+          {/* Sin ningún enlace a /admin: solo ayuda y las páginas legales. */}
           <nav aria-label="Ayuda y legal">
             <div className={HEADING}>Ayuda y legal</div>
             <div className="flex flex-col md:gap-2.5">

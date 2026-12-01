@@ -1,4 +1,5 @@
 import { prisma } from "./prisma.js";
+import { offerPrice } from "./offerPrice.js";
 
 // Qué ve el comprador cuando una tienda vende desde varios puntos (Bloque 162, fase 2). Es el único lugar que decide:
 //  - dónde está disponible un producto (filtros de base de datos: productPlaceWhere y vendorPlaceWhere), y
@@ -54,8 +55,9 @@ export function priceWhere({ minPrice, maxPrice, currency, discount } = {}) {
   const has = (v) => v !== undefined && v !== null && v !== "";
   const range = has(minPrice) || has(maxPrice) ? { gte: has(minPrice) ? Number(minPrice) : undefined, lte: has(maxPrice) ? Number(maxPrice) : undefined } : undefined;
   if (!range && !currency && !discount) return [];
-  const general = { price: range, currency: currency || undefined, oldPrice: discount ? { not: null } : undefined };
-  const own = { price: range ?? { not: null }, oldPrice: discount ? { not: null } : undefined, point: VISIBLE_POINT };
+  // "Con descuento": el precio anterior tiene que ser mayor que el actual, no solo existir.
+  const general = { price: range, currency: currency || undefined, oldPrice: discount ? { gt: prisma.product.fields.price } : undefined };
+  const own = { price: range ?? { not: null }, oldPrice: discount ? { gt: prisma.productPoint.fields.price } : undefined, point: VISIBLE_POINT };
   return [
     {
       OR: [
@@ -147,7 +149,7 @@ export function optionsFor(product, points, rows) {
     options.push({
       ...point,
       price: ownPrice ? row.price : product.price,
-      oldPrice: ownPrice ? row.oldPrice : product.oldPrice,
+      oldPrice: offerPrice(ownPrice ? row.price : product.price, ownPrice ? row.oldPrice : product.oldPrice),
       currency: ownPrice ? row.currency ?? product.currency : product.currency,
       ownPrice: !!ownPrice,
       stock,
@@ -179,8 +181,9 @@ export async function presentProducts(products, zone = {}, { pointId = null } = 
   if (!products.length) return products;
   const points = await pointsOfVendors(products.map((p) => p.vendorId));
   const clean = (p) => {
-    if (!("pointOffers" in p)) return p;
-    const { pointOffers: _internal, ...rest } = p;
+    const shown = "oldPrice" in p ? { ...p, oldPrice: offerPrice(p.price, p.oldPrice) } : p;
+    if (!("pointOffers" in shown)) return shown;
+    const { pointOffers: _internal, ...rest } = shown;
     return rest;
   };
   if (!points.size) return products.map(clean);
@@ -201,7 +204,7 @@ export async function presentProducts(products, zone = {}, { pointId = null } = 
     return {
       ...base,
       price: chosen.price,
-      oldPrice: chosen.oldPrice,
+      oldPrice: offerPrice(chosen.price, chosen.oldPrice),
       currency: chosen.currency,
       stock: chosen.stock,
       unlimitedStock: chosen.unlimitedStock,

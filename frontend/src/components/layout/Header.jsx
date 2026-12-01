@@ -6,6 +6,7 @@ import { useCart } from "../../context/CartContext.jsx";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { SearchBar } from "./SearchBar.jsx";
+import { LoginMenu } from "./LoginMenu.jsx";
 
 function Logo() {
   const { siteName, logoUrl } = usePlatformSettings();
@@ -56,18 +57,7 @@ function AccountMenu({ user, accountHref, panelLabel }) {
   // tratamiento visual que tenía "Vender gratis" (que ocupaba este mismo
   // lugar de CTA principal del header), reusado acá en vez de inventar un
   // estilo nuevo.
-  if (!user) {
-    return (
-      <Link
-        to="/cuenta"
-        aria-label="Iniciar sesión o crear cuenta"
-        className="flex h-11 min-w-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-secondary-container px-3 text-[13px] font-bold text-on-secondary-container hover:brightness-95 sm:px-4"
-      >
-        <User className="h-4 w-4" />
-        <span className="hidden sm:inline">Iniciar sesión</span>
-      </Link>
-    );
-  }
+  if (!user) return <LoginMenu />;
 
   // Bloque 60: logout() ahora avisa al backend para revocar la sesión de
   // verdad (antes solo borraba el token del lado del cliente).

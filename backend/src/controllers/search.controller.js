@@ -5,7 +5,10 @@ import { VENDOR_SHIPPING_SELECT } from "../lib/shippingSelect.js";
 import { correctSearchQuery } from "../lib/ai.js";
 import { productPriceTiersInclude, expireNewBadges, attachBestSellerFlag } from "./products.controller.js";
 import { withComputedVendorFields, withComputedVendorFieldsList } from "../services/vendorVerification.service.js";
-import { rankFeaturedProducts, rotationSeed, planFeaturedChecker } from "../lib/productRanking.js";
+import { rankFeaturedProducts, pageRankSeed, planFeaturedChecker } from "../lib/productRanking.js";
+import { pickHighlights } from "../lib/productHighlights.js";
+import { toPublicProduct } from "../lib/publicProduct.js";
+import { offerPrice } from "../lib/offerPrice.js";
 import { fetchRankingPool, loadRankingSignals } from "../services/productRankingSignals.service.js";
 import { getAllPlanConfigs } from "../lib/planConfig.js";
 import { recordSearchTerm, getTrendingSearches, getTrendingSearchesForZone } from "../lib/trendingSearches.js";
@@ -160,8 +163,15 @@ function matchesShownPrice(product, { minPrice, maxPrice, currency, discount }) 
   if (minPrice && price < Number(minPrice)) return false;
   if (maxPrice && price > Number(maxPrice)) return false;
   if (currency && product.currency !== currency) return false;
-  return !discount || product.oldPrice !== null;
+  return !discount || offerPrice(product.price, product.oldPrice) !== null;
 }
+
+// Búsqueda paginada (?page=1). Sin `page` responde como antes: las primeras SEARCH_PAGE_SIZE.
+const SEARCH_PAGE_SIZE = 60;
+const SEARCH_MAX_PAGE = 200;
+// Cuántos productos compara el ranking, y cuántos se ordenan por precio, ventas o fecha cuando se pagina.
+const RELEVANCE_POOL = 300;
+const SORTED_POOL = 1000;
 
 // Busca el texto fuera del lugar elegido. `where` es la misma condición de la búsqueda pero sin el lugar. Devuelve cuántos
 // productos hay, en qué lugares (provincia o estado; si la tienda no tiene, su país), ordenados por cantidad, y, si se pide
@@ -232,6 +242,10 @@ function publicVendor(vendor) {
 // y la Home.
 export async function structuredSearch(req, res) {
   const { q, categoryId, countryId, provinceId, municipalityId, minPrice, maxPrice, sort, onlyVerified, payment, accepts, currency, discount, wholesale, badge, minRating, condition } = req.query;
+  const paged = req.query.page !== undefined;
+  const page = Math.min(SEARCH_MAX_PAGE, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
+  const byRelevance = !sort || sort === "relevance";
+  const rankSeed = pageRankSeed(req.query);
   await expireNewBadges();
 
   // Estado del producto: el filtro "Estado" (?condition=USED,LIKE_NEW) o, si no viene, las palabras del buscador ("laptop de
@@ -328,10 +342,14 @@ export async function structuredSearch(req, res) {
 
   async function fetchByIds(ids) {
     if (ids.length === 0) return [];
-    return prisma.product.findMany({ where: { ...baseWhere, id: { in: ids } }, include: includeOpts, take: 60 });
+    return prisma.product.findMany({ where: { ...baseWhere, id: { in: ids } }, include: includeOpts, take: paged ? NAME_MATCH_LIMIT : SEARCH_PAGE_SIZE });
   }
 
   let products;
+  // Lo que quedó fuera de los candidatos del ranking (catálogo más grande que RELEVANCE_POOL): sigue después, del más
+  // nuevo al más viejo, para que paginando se llegue a todo.
+  let restWhere = null;
+  let restCount = 0;
   const cleanQ = searchText;
   if (!cleanQ) {
     // Bloque 98: el pool candidato sube de 60 a 300 — el orden real ya no lo
@@ -339,7 +357,12 @@ export async function structuredSearch(req, res) {
     // entran cuando hay más de 300 que calzan el filtro), lo decide
     // rankFeaturedProducts más abajo con el catálogo completo disponible.
     // 2026-10-24: los candidatos ya no son solo los 300 más nuevos (ver fetchRankingPool).
-    products = await fetchRankingPool({ where: baseWhere, include: includeOpts, size: 300 });
+    const size = paged && !byRelevance ? SORTED_POOL : RELEVANCE_POOL;
+    products = await fetchRankingPool({ where: baseWhere, include: includeOpts, size });
+    if (paged && byRelevance && products.length >= size) {
+      restWhere = { ...baseWhere, id: { notIn: products.map((p) => p.id) } };
+      restCount = await prisma.product.count({ where: restWhere });
+    }
   } else {
     // Intento 1: literal, sin importar mayúsculas/tildes.
     products = await fetchByIds(await findProductIdsByName(cleanQ));
@@ -367,7 +390,8 @@ export async function structuredSearch(req, res) {
   }
 
   // Precio, moneda y existencias del punto que le toca a este comprador, y fuera lo que con ese precio ya no cumple el filtro.
-  products = (await presentProducts(products, zone)).filter((p) => !p.salePoints || matchesShownPrice(p, priceFilter));
+  const present = async (rows) => (await presentProducts(rows, zone)).filter((p) => !p.salePoints || matchesShownPrice(p, priceFilter));
+  products = await present(products);
 
   if (sort === "price-asc") products = [...products].sort((a, b) => Number(a.price) - Number(b.price));
   if (sort === "price-desc") products = [...products].sort((a, b) => Number(b.price) - Number(a.price));
@@ -399,13 +423,39 @@ export async function structuredSearch(req, res) {
   // 2026-10-24 (pedido del dueño): también cuentan carritos, favoritos y pedidos recientes, y sin texto buscado (portada y
   // catálogo sin búsqueda) el orden rota con la semilla de la visita (ver rotate en productRanking.js). Con texto buscado no
   // rota: ahí manda encontrar lo pedido, no turnar.
-  if (!sort || sort === "relevance") {
-    const { reviewStats, engagement } = await loadRankingSignals(products.map((p) => p.id));
+  let reviewStats = new Map();
+  if (byRelevance) {
+    const signals = await loadRankingSignals(products.map((p) => p.id));
+    reviewStats = signals.reviewStats;
     // El beneficio "Destacada en la portada" del plan (featuredInHome) empuja también con texto buscado, igual que en el
     // autocompletado. Los planes salen de la caché de 5 s de planConfig.js: apagarlo en el admin se nota casi al instante.
     const isPlanFeatured = planFeaturedChecker(await getAllPlanConfigs());
-    const options = cleanQ ? { isPlanFeatured } : { seed: rotationSeed(req.query.seed), isPlanFeatured };
-    products = rankFeaturedProducts(products, reviewStats, engagement, options).slice(0, 60);
+    const options = cleanQ ? { isPlanFeatured } : { seed: rankSeed, isPlanFeatured };
+    products = rankFeaturedProducts(products, reviewStats, signals.engagement, options);
+  }
+
+  // La página pedida (sin `page`, la primera).
+  const ranked = products.length;
+  const total = ranked + restCount;
+  const start = paged ? (page - 1) * SEARCH_PAGE_SIZE : 0;
+  const end = start + SEARCH_PAGE_SIZE;
+  const candidates = products;
+  // Sin paginar, los órdenes por precio, ventas, fecha o calificación siguen devolviendo todos sus candidatos, como antes.
+  if (paged || byRelevance) products = products.slice(start, end);
+  if (restCount && end > ranked) {
+    const from = Math.max(start, ranked);
+    const rest = await prisma.product.findMany({ where: restWhere, include: includeOpts, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: from - ranked, take: end - from });
+    products = products.concat(await present(rest));
+  }
+
+  // Tarjetas destacadas de la portada (?highlights=1, primera página sin texto buscado). Se eligen entre todos los
+  // candidatos del ranking, no solo los de esta página, para que cualquier tienda que cumpla tenga su turno; el elegido que
+  // no estaba en la página se agrega.
+  if (req.query.highlights === "1" && !cleanQ && page === 1 && products.length) {
+    const highlights = await pickHighlights(candidates, reviewStats, rankSeed);
+    const inPage = new Set(products.map((p) => p.id));
+    products = products.concat(candidates.filter((p) => highlights.has(p.id) && !inPage.has(p.id)));
+    products = products.map((p) => (highlights.has(p.id) ? { ...p, highlight: highlights.get(p.id) } : p));
   }
 
   // Si no hay resultados en la provincia elegida, sugerí provincias vecinas
@@ -426,12 +476,21 @@ export async function structuredSearch(req, res) {
   if (products.length === 0 && cleanQ && vendorZoneWhere({ countryId, provinceId, municipalityId })) {
     const anyZoneWhere = { ...baseWhere, AND: [productPlaceWhere(), ...priceWhere(priceFilter)], vendor: { ...baseWhere.vendor, locations: undefined } };
     elsewhere = await searchElsewhere(cleanQ, anyZoneWhere, includeOpts);
-    if (elsewhere) elsewhere.products = (await presentProducts(elsewhere.products)).map((p) => ({ ...p, vendor: publicVendor(p.vendor) }));
+    if (elsewhere) elsewhere.products = (await presentProducts(elsewhere.products)).map((p) => ({ ...toPublicProduct(p), vendor: publicVendor(p.vendor) }));
   }
 
   const withBestSeller = await attachBestSellerFlag(products);
-  if (cleanQ) recordSearchTerm(cleanQ, withBestSeller.length);
-  res.json({ products: withBestSeller.map((p) => ({ ...p, vendor: publicVendor(p.vendor) })), nearbyProvinces, elsewhere });
+  if (cleanQ && page === 1) recordSearchTerm(cleanQ, total);
+  res.json({
+    products: withBestSeller.map((p) => ({ ...toPublicProduct(p), vendor: publicVendor(p.vendor) })),
+    nearbyProvinces,
+    elsewhere,
+    page,
+    pageSize: SEARCH_PAGE_SIZE,
+    total,
+    hasMore: paged && end < total,
+    rankSeed,
+  });
 }
 
 // Lo más buscado por los clientes (ya filtrado y redactado por IA). Lo lee la portada.
@@ -648,7 +707,7 @@ export async function filterFacets(req, res) {
     prisma.vendor.findMany({ where: { ...vendorWhere, products: { some: PUBLIC_PRODUCT_WHERE } }, select: vendorFields }),
     prisma.product.groupBy({ by: ["currency"], where: productWhere }),
     prisma.product.groupBy({ by: ["badge"], where: { ...productWhere, badge: { not: null } } }),
-    prisma.product.count({ where: { ...productWhere, oldPrice: { not: null } } }),
+    prisma.product.count({ where: { ...productWhere, AND: [...productWhere.AND, ...priceWhere({ discount: true })] } }),
     prisma.product.count({ where: { ...productWhere, priceTiers: { some: {} } } }),
     Promise.all(FACET_RATINGS.map((r) => prisma.product.count({ where: { ...productWhere, rating: { gte: r } } }))),
     prisma.product.groupBy({ by: ["condition"], where: productWhere }),

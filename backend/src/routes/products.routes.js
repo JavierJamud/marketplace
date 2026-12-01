@@ -27,6 +27,8 @@ router.post("/stock", cartStockRateLimit, productsController.getCartStock);
 // (CreateManualOrderModal) piden esta lista, y quien tenía solo "Pedidos" veía el selector vacío. Caja no la usa (el punto
 // de venta trae sus productos por /pos).
 router.get("/me/list", authenticate, requireVendorAccess("productos", "mesas", "pedidos"), productsController.listMyProducts);
+// Productos de la tienda que hoy cumplen para salir destacados en la portada.
+router.get("/me/highlights", authenticate, requireVendorAccess("resumen", "productos"), productsController.getMyHomeHighlights);
 router.get("/me/:id/sales", authenticate, requireVendorAccess("productos"), productsController.getMyProductSales);
 // Crear exige al menos una foto, que llega en la misma solicitud (multipart): ver createProduct.
 router.post("/", authenticate, requireVendorWrite("productos"), productsController.prepareProductCreateUpload, productUpload.array("images", 6), productsController.createProduct);

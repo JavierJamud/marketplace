@@ -363,6 +363,11 @@ export function weeklySummaryText({ vendor, stats, pending, insight }, ref) {
     for (const p of inCarts) lines.push(`• ${clean(p.name, 50)}: ${cartLine(p)}`);
     if (stats.canOfferCarts) lines.push(`Lánzales una oferta: ${link("/vendedor/ofertas-tienda")}`);
   }
+  const highlighted = (stats.homeHighlights ?? []).slice(0, 3);
+  if (highlighted.length) {
+    lines.push("", "*⭐ Pueden salir destacados en la portada*");
+    for (const p of highlighted) lines.push(`• ${clean(p.name, 50)}: ${clean(p.label, 20)}`);
+  }
   const top = (stats.topProducts ?? []).slice(0, 3);
   if (top.length) {
     lines.push("", "*Lo más visto*");
@@ -414,9 +419,24 @@ export function vendorInactivityText({ companyName, daysInactive, pauseAfterDays
     heading("👋", "Te extrañamos en Baznova"),
     `Hola, ${clean(companyName, 60)}. Hace ${count(daysInactive)} días que no entras a tu panel.`,
     "Tus productos y pedidos siguen como los dejaste. Pasa cuando puedas a ver si tienes pedidos o mensajes nuevos.",
+    "Entras con el correo y la contraseña de tu tienda; si la olvidaste, la cambias en la misma pantalla.",
     nearPause ? `Si pasan ${count(pauseAfterDays)} días sin entrar, tu tienda se pausa sola. No se borra nada.` : null,
     "",
     `Abre tu panel: ${link("/vendedor")}`,
+  ]), ref);
+}
+
+// Cómo entrar, para una tienda recién creada a la que nadie ha vuelto (jobs/vendorAccessGuide.job.js).
+export function vendorAccessText({ companyName, hasProducts }, ref) {
+  return withFooter(tidy([
+    heading("🔑", "Así entras a tu tienda"),
+    `Hola, ${clean(companyName, 60)}. Tu tienda ya está creada en Baznova.`,
+    "1. Abre el enlace de abajo.",
+    "2. Escribe el correo y la contraseña con los que creaste la tienda.",
+    "3. Si no recuerdas la contraseña, toca «¿Olvidaste tu contraseña?».",
+    hasProducts ? null : "Sube tu primer producto con una foto: sin productos, tus clientes todavía no ven tu tienda.",
+    "",
+    `Entrar a mi tienda: ${link("/vendedor/ingresar")}`,
   ]), ref);
 }
 

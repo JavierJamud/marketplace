@@ -274,7 +274,8 @@ export function ProductCard({ product, trackSource = "catalog", vendor, hideVend
               +/- de adentro ya llamaban preventDefault() ellos mismos y por
               eso nunca fallaban — el número (y cualquier hueco vacío del
               stepper) no tenía ninguno. */}
-          <div {...stopCardClick}>
+          {/* Siempre abajo a la derecha, también cuando las tallas o el contador bajan a otra línea. */}
+          <div className="ml-auto self-end" {...stopCardClick}>
             {action !== undefined ? action : <AddToCartControl product={vendor ? { ...product, vendorId: vendor.id, vendor } : product} />}
           </div>
         </div>

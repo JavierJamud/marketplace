@@ -10,7 +10,7 @@ const KEY = ["admin-store-setup-reminder"];
 const SHOWN = 5;
 
 // Registros sin terminar (Admin > Configuración > General): quienes confirmaron su correo para vender y no crearon la
-// tienda, y el interruptor del recordatorio automático que reciben una sola vez.
+// tienda, y el interruptor de los recordatorios automáticos (ese, y cómo entrar a las tiendas nuevas que no vuelven).
 export function StoreSetupReminderCard() {
   const queryClient = useQueryClient();
   const { siteName } = usePlatformSettings();
@@ -25,7 +25,7 @@ export function StoreSetupReminderCard() {
     mutationFn: async (enabled) => (await api.patch("/admin/settings/store-setup-reminder", { enabled })).data,
     onSuccess: (r) => {
       queryClient.invalidateQueries({ queryKey: KEY });
-      toast.success(r.enabled ? "Recordatorio de registro encendido." : "Recordatorio de registro apagado.");
+      toast.success(r.enabled ? "Recordatorios encendidos." : "Recordatorios apagados.");
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar."),
   });
@@ -45,16 +45,16 @@ export function StoreSetupReminderCard() {
             <UserPlus className="h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" /> Registros sin terminar
           </h2>
           <p className="text-[12.5px] leading-[18px] text-outline">
-            Confirmaron su correo para vender y no crearon la tienda. Con el recordatorio encendido reciben un solo correo, entre 1 y 7 días después de registrarse.
+            Confirmaron su correo para vender y no crearon la tienda. Con los recordatorios encendidos reciben un solo correo, entre 1 y 7 días después de registrarse. Las tiendas nuevas a las que nadie vuelve reciben cómo entrar al día 1 y al día 4.
           </p>
         </div>
-        <ToggleSwitch isActive={enabled} label="Recordatorio de registro sin terminar" disabled={isLoading || isError || save.isPending} onToggle={() => save.mutate(!enabled)} />
+        <ToggleSwitch isActive={enabled} label="Recordatorios de registro y de acceso" disabled={isLoading || isError || save.isPending} onToggle={() => save.mutate(!enabled)} />
       </div>
       {isError && <p className="mt-3 text-[12.5px] text-error">No se pudo cargar. Recarga la página.</p>}
       {data && (
         <div className="mt-3 border-t border-surface-container-high pt-3">
           <p className="text-[12.5px] text-on-surface-variant">
-            Sin terminar: <strong className="text-on-surface">{data.total}</strong> · Recordatorios enviados (30 días): <strong className="text-on-surface">{data.sent30d}</strong>
+            Sin terminar: <strong className="text-on-surface">{data.total}</strong> · Recordatorios enviados (30 días): <strong className="text-on-surface">{data.sent30d}</strong> · Cómo entrar a la tienda (30 días): <strong className="text-on-surface">{data.accessSent30d}</strong>
           </p>
           {people.length > 0 && (
             <ul className="mt-2 divide-y divide-surface-container-high">

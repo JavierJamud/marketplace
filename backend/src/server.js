@@ -11,6 +11,7 @@ import { startAiChatbotAvailabilityJob } from "./jobs/aiChatbotAvailability.job.
 import { startLowStockJob } from "./jobs/lowStock.job.js";
 import { startOrderOverdueJob } from "./jobs/orderOverdue.job.js";
 import { startStoreSetupReminderJob } from "./jobs/storeSetupReminder.job.js";
+import { startVendorAccessGuideJob } from "./jobs/vendorAccessGuide.job.js";
 import { startInvoicePurgeJob } from "./jobs/invoicePurge.job.js";
 import { startCustomerRemindersJob } from "./jobs/customerReminders.job.js";
 import { startCashCloseReminderJob } from "./jobs/cashCloseReminder.job.js";
@@ -118,6 +119,8 @@ startOrderOverdueJob();
 startCustomerRemindersJob();
 // Un recordatorio a quien se registró para vender y no creó su tienda (jobs/storeSetupReminder.job.js).
 startStoreSetupReminderJob();
+// Cómo entrar, a las tiendas nuevas a las que nadie ha vuelto (jobs/vendorAccessGuide.job.js).
+startVendorAccessGuideJob();
 // Facturas pendientes de eliminar que cumplieron 30 días (jobs/invoicePurge.job.js).
 startInvoicePurgeJob();
 // Bloque 198 (pedido explícito — "se enviará un correo a los usuarios que

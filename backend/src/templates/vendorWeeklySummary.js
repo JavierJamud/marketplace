@@ -49,6 +49,13 @@ function cartSection(stats, panelPath) {
   return `${linkList("En los carritos de tus clientes", items, (p) => `${esc(p.name)}: ${line(p)}`)}${paragraph(action)}`;
 }
 
+// Productos que hoy cumplen para la tarjeta destacada de la portada (services/homeHighlights.service.js).
+function highlightSection(stats, siteName) {
+  const items = stats.homeHighlights ?? [];
+  if (!items.length) return "";
+  return `${linkList(`Pueden salir destacados en la portada de ${esc(siteName)}`, items, (p) => `${esc(p.name)}: ${esc(p.label)}`)}${paragraph("Salen en una tarjeta más grande entre los demás productos y se turnan con los de otras tiendas. Mantén su foto, descripción y existencias al día.")}`;
+}
+
 export async function vendorWeeklySummaryEmail({ vendor, stats, pending = [], insight, panelPath }) {
   const { siteName } = await getBrandSettings();
   const subject =
@@ -84,6 +91,7 @@ export async function vendorWeeklySummaryEmail({ vendor, stats, pending = [], in
       ])}
       ${stats.featured?.slug && stats.featured.vendorSlug ? paragraph(`<strong style="color:#1b1c1d;">${stats.featured.mostViewed ? "Tu producto más visto" : "Tu producto destacado de la semana"}</strong><br>${esc(stats.featured.name)}. Compártelo en tu estado y en tus grupos de WhatsApp: ${link(`/producto/${stats.featured.vendorSlug}/${stats.featured.slug}`, "ver el producto")}`) : ""}
       ${cartSection(stats, panelPath)}
+      ${highlightSection(stats, siteName)}
       ${linkList("Lo más visto", stats.topProducts, (p) => `${esc(p.name)}: ${fmt(p.clicks)} ${p.clicks === 1 ? "clic" : "clics"}`)}
       ${linkList("Pendiente de atender", pending, (p) => link(p.path, esc(p.label)))}
       ${paragraph(esc(insight.resumen))}

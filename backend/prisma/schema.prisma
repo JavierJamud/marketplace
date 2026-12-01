@@ -232,6 +232,8 @@ enum EmailType {
   // o quitados por un pedido anulado.
   LOYALTY_POINTS
   STORE_SETUP_REMINDER
+  // Cómo entrar a la tienda: al crearla y a quien no ha vuelto (jobs/vendorAccessGuide.job.js).
+  VENDOR_ACCESS_GUIDE
 }
 
 enum EmailStatus {
