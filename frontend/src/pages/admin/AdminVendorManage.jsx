@@ -29,6 +29,7 @@ import { Tabs } from "../../components/ui/Tabs.jsx";
 import { VendorOrdersPanel } from "../../components/admin/VendorOrdersPanel.jsx";
 import AdminProducts from "./AdminProducts.jsx";
 import { VendorHistorySections } from "./AdminDeletedVendors.jsx";
+import { AdminSupportAccess } from "../../components/admin/AdminSupportAccess.jsx";
 
 // Gestionar una tienda (/admin/tiendas/:id): estado, lo que le falta configurar, accesos y dispositivos, equipo, asistente,
 // actividad y errores, con todas las acciones que antes estaban en el menú de tres puntos de la lista. La pestaña Pedidos
@@ -391,6 +392,14 @@ export default function AdminVendorManage() {
             </ul>
           )}
         </Section>
+        )}
+
+        {tab === "soporte" && (
+        <div className="lg:col-span-2">
+          <Section icon={LifeBuoy} title="Acceso al panel de la tienda">
+            <AdminSupportAccess vendorId={v.id} />
+          </Section>
+        </div>
         )}
 
         {tab === "soporte" && (

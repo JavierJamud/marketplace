@@ -125,6 +125,15 @@ export function errorHandler(err, req, res, _next) {
   if (err instanceof ZodError) {
     return res.status(400).json({ error: formatZodError(err), details: err.flatten() });
   }
+  // Subida de archivos (multer): pasarse del tamaño o de la cantidad salía como "Error interno del servidor" y la persona no
+  // sabía que era la foto.
+  if (err?.name === "MulterError") {
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Ese archivo pesa demasiado. Prueba con una foto más liviana."
+        : "Son demasiados archivos a la vez o llegaron en un campo que no corresponde. Vuelve a elegirlos.";
+    return res.status(400).json({ error: message });
+  }
   if (err instanceof AppError) {
     // Bloque 26: antes esta rama nunca loggeaba nada — un AppError con
     // detail de un proveedor externo (Gemini/Groq caído, key inválida,

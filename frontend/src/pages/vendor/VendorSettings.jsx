@@ -26,6 +26,8 @@ import { EmailPreferencesCard } from "../../components/customer/EmailPreferences
 import { ManageVendorMunicipalitiesModal, zoneUnit } from "../../components/ZoneMunicipalitiesModal.jsx";
 import { ALL_POINTS, storeShareUrl } from "../../lib/storeLink.js";
 import { ABOVE_FLOATING_BUTTONS } from "../../lib/floatingButtons.js";
+import { isSupportMode } from "../../lib/supportSession.js";
+import { SupportAccessCard } from "../../components/vendor/SupportAccess.jsx";
 
 // Vendor.orderDestination: todo pedido entra siempre a "Mis pedidos" (con aviso en vivo, push y correo). La tienda solo
 // elige si al cliente, después de enviarlo, se le ofrece además mandárselo por WhatsApp. "Solo WhatsApp" se quitó porque
@@ -136,6 +138,9 @@ const SETTINGS_TABS = [
   { id: "equipo", label: "Equipo y caja", icon: Users },
 ];
 
+// Soporte no entra a la seguridad de la cuenta ni a lo del equipo.
+const VISIBLE_TABS = isSupportMode ? SETTINGS_TABS.filter((t) => t.id !== "seguridad" && t.id !== "equipo") : SETTINGS_TABS;
+
 export default function VendorSettings() {
   const { siteName, maxTablesByPlan } = usePlatformSettings();
   const queryClient = useQueryClient();
@@ -143,7 +148,7 @@ export default function VendorSettings() {
   // pueden llevar directo a la sección exacta de Configuración.
   const [tabParams, setTabParams] = useSearchParams();
   const requestedTab = tabParams.get("tab");
-  const activeTab = SETTINGS_TABS.some((t) => t.id === requestedTab) ? requestedTab : "general";
+  const activeTab = VISIBLE_TABS.some((t) => t.id === requestedTab) ? requestedTab : "general";
   const setActiveTab = (id) => setTabParams(id === "general" ? {} : { tab: id }, { replace: true });
   const [form, setForm] = useState({
     ownerIdNumber: "",
@@ -594,9 +599,15 @@ export default function VendorSettings() {
         )}
       </div>
 
-      <Tabs tabs={SETTINGS_TABS} value={activeTab} onChange={setActiveTab} className="mb-5" />
+      <Tabs tabs={VISIBLE_TABS} value={activeTab} onChange={setActiveTab} className="mb-5" />
 
-      {activeTab === "seguridad" && <SecurityCard />}
+      {activeTab === "seguridad" && (
+        <>
+          {/* Solo el dueño decide quién de soporte entra. */}
+          <SupportAccessCard />
+          <SecurityCard />
+        </>
+      )}
       {activeTab === "equipo" && (
         <div className="max-w-[640px]">
           <p className="mb-3 text-[12.5px] text-outline">Cuándo cuadran caja las personas de tu equipo. Los usuarios y sus ventas se manejan en Usuarios.</p>

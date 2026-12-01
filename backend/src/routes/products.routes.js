@@ -5,6 +5,7 @@ import { requireRole } from "../middleware/requireRole.js";
 import { requireVendorAccess, requireVendorWrite } from "../middleware/requireVendorAccess.js";
 import { productUpload } from "../middleware/productUpload.js";
 import { cartStockRateLimit } from "../middleware/rateLimit.js";
+import { keepSupportContext } from "../lib/supportContext.js";
 
 const router = Router();
 
@@ -31,7 +32,7 @@ router.get("/me/list", authenticate, requireVendorAccess("productos", "mesas", "
 router.get("/me/highlights", authenticate, requireVendorAccess("resumen", "productos"), productsController.getMyHomeHighlights);
 router.get("/me/:id/sales", authenticate, requireVendorAccess("productos"), productsController.getMyProductSales);
 // Crear exige al menos una foto, que llega en la misma solicitud (multipart): ver createProduct.
-router.post("/", authenticate, requireVendorWrite("productos"), productsController.prepareProductCreateUpload, productUpload.array("images", 6), productsController.createProduct);
+router.post("/", authenticate, requireVendorWrite("productos"), productsController.prepareProductCreateUpload, productUpload.array("images", 6), keepSupportContext, productsController.createProduct);
 router.patch("/:id", authenticate, requireVendorWrite("productos"), productsController.updateProduct);
 router.delete("/:id", authenticate, requireVendorWrite("productos"), productsController.deleteProduct);
 // Bloque 52: intercambio manual de cupo (ver swapProductQuota, lib/planConfig.js).
@@ -42,6 +43,7 @@ router.post(
   requireVendorWrite("productos"),
   productsController.resolveProductForUpload,
   productUpload.array("images", 6),
+  keepSupportContext,
   productsController.addProductImages
 );
 router.delete("/:id/images", authenticate, requireVendorWrite("productos"), productsController.removeProductImage);

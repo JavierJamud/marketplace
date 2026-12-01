@@ -2,6 +2,7 @@ import { QueryCache, QueryClient } from "@tanstack/react-query";
 import toast from "./toast.jsx";
 import { isTechnicalFailure } from "./errorReport.js";
 import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
+import { isSupportMode } from "./supportSession.js";
 
 // Bloque 136 (pedido explícito — "quiero que el sitio empiece a alojar
 // caché, así cuando se sale de la pantalla y se vuelve a entrar, no se
@@ -51,6 +52,7 @@ export const queryClient = new QueryClient({
 // se saca el wrapper con gate de consentimiento del Bloque 138 (quedaría
 // código muerto: nada en la UI podría volver a activar ese camino).
 export const queryPersister = createSyncStoragePersister({
-  storage: window.localStorage,
+  // En modo soporte nada se lee ni se guarda: los datos de la tienda no quedan en el navegador del admin ni se mezclan.
+  storage: isSupportMode ? undefined : window.localStorage,
   key: "zeudin_query_cache",
 });

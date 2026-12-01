@@ -153,6 +153,7 @@ const VENDOR_NOTIF_URL = {
   ORDER_OVERDUE: "/vendedor/pedidos", NEW_CUSTOMER: "/vendedor/clientes", NEW_MESSAGE: "/vendedor/mensajes", LOW_STOCK: "/vendedor/productos",
   VENDOR_STAFF_OUT_OF_STOCK: "/vendedor/usuarios", SUPPORT_CASE: "/vendedor/pedidos",
   ORDER_REMINDER: "/vendedor/pedidos", ORDER_CANCEL_WARNING: "/vendedor/pedidos", ORDER_AUTO_CANCELLED: "/vendedor/pedidos", ORDER_DELAYED: "/vendedor/pedidos",
+  SUPPORT_ACCESS: "/vendedor",
 };
 // refCode de los avisos de cobro de un plan sin insignia (planBilling.service.js): son ADMIN_NOTICE, pero llevan a
 // Suscripción, donde se paga, y comparten etiqueta para que cada aviso de cobro reemplace al anterior en el teléfono.

@@ -1629,6 +1629,8 @@ model Vendor {
   invoiceSettings VendorInvoiceSettings?
 
   // Bloque 241: lista de tiendas del admin (filtro por plan, orden por fecha).
+  supportAccesses SupportAccess[]
+
   @@index([planType, createdAt])
   @@index([adminDeletionRequestedAt])
   @@index([partnerId])
@@ -3247,6 +3249,8 @@ model VendorMessage {
 // VendorMessage.readAt: se marca leída cuando el vendedor abre el dropdown,
 // no cuando se crea la fila).
 enum VendorNotificationType {
+  // Soporte pide entrar al panel con permiso de la tienda (lib/supportAccess.js).
+  SUPPORT_ACCESS
   VERIFICATION_DOCS_APPROVED
   VERIFICATION_DOCS_REJECTED
   VERIFICATION_PAYMENT_LINK_SENT
@@ -3341,6 +3345,51 @@ enum VendorNotificationType {
   // primera venta, actualizar productos viejos). En GROWTH_TIP, refCode lleva la ruta a la que abre el aviso.
   INACTIVITY_WARNING
   GROWTH_TIP
+}
+
+// Acceso de soporte al panel de una tienda: lo pide el admin y lo aprueba la tienda, o lo da ella sin que se lo pidan.
+// Qué puede hacer soporte mientras dura está en lib/supportAccess.js.
+model SupportAccess {
+  id            String              @id @default(cuid())
+  vendorId      String
+  status        SupportAccessStatus @default(PENDING)
+  reason        String?
+  // null = la tienda lo dio por su cuenta, sin solicitud.
+  requestedById String?
+  requestedAt   DateTime            @default(now())
+  grantedById   String?
+  grantedAt     DateTime?
+  expiresAt     DateTime?
+  endedAt       DateTime?
+
+  vendor  Vendor                @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  actions SupportAccessAction[]
+
+  @@index([vendorId, requestedAt])
+}
+
+// Cada cambio que soporte hizo (o intentó) durante un acceso: la tienda lo ve en su Configuración.
+model SupportAccessAction {
+  id        String   @id @default(cuid())
+  accessId  String
+  adminId   String
+  method    String
+  path      String
+  label     String
+  status    Int
+  createdAt DateTime @default(now())
+
+  access SupportAccess @relation(fields: [accessId], references: [id], onDelete: Cascade)
+
+  @@index([accessId, createdAt])
+}
+
+enum SupportAccessStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  REVOKED
+  CLOSED
 }
 
 model VendorNotification {

@@ -17,6 +17,8 @@ export const ACTION_LABELS = {
   VENDOR_DELETE: "eliminar una tienda (pasa a eliminación pendiente)",
   DELETE_VENDOR_PERMANENT: "eliminar una tienda de forma definitiva",
   VENDOR_CHANGE: "modificar una tienda",
+  // Entrar al panel de una tienda que dio permiso (lib/supportAccess.js).
+  SUPPORT_ACCESS: "entrar al panel de una tienda con su permiso",
   // Bloque 276 (pedido explícito — "se debe pedir autenticación al suspender o desbloquear una
   // tienda, para que otra persona no la active"): acciones propias con su texto claro.
   VENDOR_BLOCK: "suspender o bloquear una tienda",

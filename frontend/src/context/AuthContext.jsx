@@ -6,6 +6,7 @@ import { IdleWarningModal } from "../components/IdleWarningModal.jsx";
 import { queryClient, queryPersister } from "../lib/queryClient.js";
 import { detachPush, currentPushEndpoint } from "../lib/pwa.js";
 import toast from "../lib/toast.jsx";
+import { isSupportMode, leaveSupportMode } from "../lib/supportSession.js";
 
 const AuthContext = createContext(null);
 
@@ -57,7 +58,7 @@ export function AuthProvider({ children }) {
   userRef.current = user;
 
   const loadMe = useCallback(async () => {
-    const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+    const token = isSupportMode || localStorage.getItem(ACCESS_TOKEN_KEY);
     if (!token) {
       setLoading(false);
       return;
@@ -66,6 +67,7 @@ export function AuthProvider({ children }) {
       const { data } = await api.get("/auth/me");
       setUser(data.user);
     } catch {
+      if (isSupportMode) return leaveSupportMode({ ended: true });
       localStorage.removeItem(ACCESS_TOKEN_KEY);
       localStorage.removeItem(REFRESH_TOKEN_KEY);
     } finally {
@@ -111,6 +113,8 @@ export function AuthProvider({ children }) {
   // reason "idle": se cerró por inactividad (lo detectó este navegador o el servidor); se avisa y se manda al ingreso.
   const forceLogout = useCallback(
     (reason) => {
+      // Soporte: "cerrar sesión" (también por inactividad) es salir de la tienda; la sesión del admin sigue como estaba.
+      if (isSupportMode) return leaveSupportMode();
       const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
       // Se revoca también en el servidor (sin esperar): si no, la sesión quedaría viva hasta que el servidor la venza solo.
       if (refreshToken) api.post("/auth/logout", { refreshToken }).catch(() => {});
@@ -150,7 +154,7 @@ export function AuthProvider({ children }) {
       }
     }
     function onStorage(e) {
-      if (e.key !== ACCESS_TOKEN_KEY) return;
+      if (isSupportMode || e.key !== ACCESS_TOKEN_KEY) return;
       if (!e.newValue) {
         if (!userRef.current) return;
         clearLocalSession();
@@ -312,6 +316,7 @@ export function AuthProvider({ children }) {
   // aquí al instante y el servidor recibe un solo pedido sin esperar: revoca la sesión y quita el aviso push de este
   // dispositivo con el refresh token, que no vence a la hora como el de acceso.
   const logout = async () => {
+    if (isSupportMode) return leaveSupportMode();
     const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
     const pushEndpoint = await currentPushEndpoint();
     if (refreshToken) api.post("/auth/logout", { refreshToken, pushEndpoint }, { timeout: 20000 }).catch(() => {});

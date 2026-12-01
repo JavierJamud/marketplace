@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import toast from "../lib/toast.jsx";
 import { Sparkles } from "lucide-react";
 import { api } from "../lib/api.js";
+import { isSupportMode } from "../lib/supportSession.js";
 
 // Único punto de uso de IA en el proyecto (Bloque 13). Un solo click: toma
 // el texto que el vendedor ya escribió en la descripción + el contexto de
@@ -30,6 +31,9 @@ export function AiGenerateButton({ kind, currentText, productName, onGenerated }
     }
     generate.mutate();
   }
+
+  // La IA gasta el cupo de quien la usa: en modo soporte no se ofrece.
+  if (isSupportMode) return null;
 
   return (
     <button

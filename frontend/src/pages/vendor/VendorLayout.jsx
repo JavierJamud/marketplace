@@ -30,6 +30,9 @@ import { GroupedNav } from "../../components/layout/GroupedNav.jsx";
 import { AccountPendingDeletionNotice, deletionScheduledFor } from "../../components/AccountPendingDeletionNotice.jsx";
 import { OfflineBar } from "../../components/vendor/OfflineBar.jsx";
 import { usePanelUsage } from "../../lib/usePanelUsage.js";
+import { isSupportMode, supportCanOpen } from "../../lib/supportSession.js";
+import { SupportAccessBanner, SupportModeBar, SupportRequestPopup } from "../../components/vendor/SupportAccess.jsx";
+import { SupportScreenShare } from "../../components/vendor/SupportScreenShare.jsx";
 import { AppShellSkeleton } from "../../components/ui/Skeleton.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
 
@@ -143,6 +146,10 @@ const NAV = [
   // App.jsx), nunca el acceso al link.
   { to: "/vendedor/perfil", label: "Mi perfil", icon: UserCog, group: "negocio" },
 ];
+
+// Dentro de esas, estas son de solo consulta: las pantallas esconden sus botones de cambiar, igual que con un usuario del
+// equipo de "solo ver". Productos y Configuración quedan para corregir.
+const SUPPORT_PERMISSIONS = Object.fromEntries(["pedidos", "caja", "mesas", "facturas", "resenas", "ofertas-tienda", "codigos-descuento"].map((s) => [s, "view"]));
 
 // Secciones del menú (GroupedNav). Un usuario de sistema solo ve las secciones donde le queda algún enlace.
 const NAV_GROUPS = [
@@ -450,7 +457,7 @@ export default function VendorLayout() {
   }, [sidebarOpen, isDesktop]);
 
   // Uso del panel por sección (lo ve el admin en la ficha de la tienda). Solo cuenta a la tienda y su equipo.
-  usePanelUsage(location.pathname, user?.role === "VENDOR" || user?.role === "VENDOR_STAFF");
+  usePanelUsage(location.pathname, !isSupportMode && (user?.role === "VENDOR" || user?.role === "VENDOR_STAFF"));
 
   // Bloque 168 (bug real reportado en vivo — "no suena cuando entran [los
   // pedidos]"): el aviso de sonido de NewOrderPopup.jsx llega por un poll de
@@ -554,7 +561,7 @@ export default function VendorLayout() {
   const { data: myFraudReports } = useQuery({
     queryKey: ["my-fraud-reports"],
     queryFn: async () => (await api.get("/reports/me/list")).data.reports,
-    enabled: !!user,
+    enabled: !!user && !isSupportMode,
     refetchInterval: 20000,
   });
   const fraudReportsPendingCount = (myFraudReports ?? []).filter((r) => r.status === "EVIDENCE_REQUESTED" && !r.evidenceSentAt).length;
@@ -646,6 +653,8 @@ export default function VendorLayout() {
     // Lo que el plan no trae no sale en el menú, ni para el dueño ni para el personal: antes se mostraba y cada botón de
     // adentro terminaba en un 403 del servidor.
     .filter((n) => planIncludes(n, vendor?.planFeatures))
+    .filter((n) => !isSupportMode || supportCanOpen(n.to))
+    .map((n) => (isSupportMode && n.to === "/vendedor/perfil" ? { ...n, label: "Datos y logo" } : n))
     .filter((n) => {
       if (!isStaff) return true; // Dueño/admin: sin recorte, comportamiento de siempre.
       if (n.ownerOnly) return false; // Nunca delegable — ver el comentario largo arriba de NAV.
@@ -669,6 +678,7 @@ export default function VendorLayout() {
     currentNavItem && !planIncludes(currentNavItem, vendor?.planFeatures) && (!currentNavItem.restaurantOnly || vendor?.isRestaurant)
       ? currentNavItem
       : null;
+  if (isSupportMode && !supportCanOpen(currentPath)) return <Navigate to="/vendedor" replace />;
   const planLockedFrom = planLockedItem ? firstPlanWith(plans, planLockedItem.planFlag) : null;
   // Un restaurante puede tener mesas guardadas aunque su plan no las incluya (registro o bajada de plan): se le dice.
   const savedTables = planLockedItem?.planFlag === "allowQrTables" ? (vendor?.tables ?? []).filter((t) => !t.deletedAt).length : 0;
@@ -692,7 +702,7 @@ export default function VendorLayout() {
 
   // Bloque 183 + auditoría de roles: la tarjeta "Mejora tu plan" es para la tienda sin verificar que tampoco tiene un plan de
   // pago activo. Antes salía a cualquier tienda sin la insignia, también a la que ya paga un plan que no la da.
-  const showUpgradeCard = !isStaff && !!vendor && !vendor.isVerified && !vendorPlanStatus(vendor, planNames, defaultPlanKey ?? null).premium;
+  const showUpgradeCard = !isStaff && !isSupportMode && !!vendor && !vendor.isVerified && !vendorPlanStatus(vendor, planNames, defaultPlanKey ?? null).premium;
 
   return (
     // Bloque 220 (pedido explícito, con imagen de referencia de un dashboard
@@ -929,6 +939,9 @@ export default function VendorLayout() {
             respecto al scroll de la página; z-index por encima del
             contenido normal pero por debajo del overlay del sidebar móvil
             (z-40, ver más arriba) y de los popups globales (z-50+). */}
+        {isSupportMode ? (
+          <SupportModeBar vendorName={vendor.companyName} menuRef={menuButtonRef} menuOpen={sidebarOpen} onOpenMenu={() => setSidebarOpen(true)} />
+        ) : (
         <div data-toast-anchor className="sticky top-2 z-30 lg:top-4 mb-5 flex items-center gap-3 rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-12px_rgba(15,23,42,0.1)] lg:px-5">
           {/* 44px de área táctil con márgenes negativos: la barra conserva su alto y el ícono no se mueve. */}
           <button
@@ -948,7 +961,7 @@ export default function VendorLayout() {
               de una sección puntual) para que esté disponible sin importar
               en qué parte del panel esté el vendedor, igual que el badge de
               notificaciones de al lado. */}
-          <div className="flex-1 lg:max-w-[420px]">
+          <div data-support-private className="flex-1 lg:max-w-[420px]">
             {/* Bloque 185 (bug real reportado en vivo — "si el usuario
                 escribe productos se muestra como resultado de búsqueda la
                 sección Productos, eso no puede pasar"): mySections es null
@@ -958,7 +971,10 @@ export default function VendorLayout() {
             <VendorSearchBar vendor={vendor} staffSections={isStaff ? mySections : null} />
           </div>
           <div className="flex flex-shrink-0 items-center gap-1">
-            <VendorNotificationBell />
+            {!isStaff && <SupportScreenShare />}
+            <span data-support-private className="contents">
+              <VendorNotificationBell />
+            </span>
             <button
               onClick={handleLogout}
               title="Cerrar sesión"
@@ -969,18 +985,22 @@ export default function VendorLayout() {
             </button>
           </div>
         </div>
-        <AudioUnlockBanner
-          vendor={vendor}
-          enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
-        />
+        )}
+        {!isSupportMode && (
+          <AudioUnlockBanner
+            vendor={vendor}
+            enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
+          />
+        )}
+        {!isStaff && !isSupportMode && <SupportAccessBanner />}
         {/* Bloque 235 (pedido explícito — trial gratuito de 30 días del
             Plan Premium): solo el dueño/admin decide sobre esto, nunca un
             usuario de sistema (mismo criterio que OffersAnnouncementPopup
             de abajo). */}
         {!isStaff && <StoreVisibilityBanner vendor={vendor} />}
-        {!isStaff && <TrialChecklistBanner vendor={vendor} />}
+        {!isStaff && !isSupportMode && <TrialChecklistBanner vendor={vendor} />}
         {!isStaff && <TrialStatusBanner vendor={vendor} />}
-        {!isStaff && <PlanBillingBanner vendor={vendor} />}
+        {!isStaff && !isSupportMode && <PlanBillingBanner vendor={vendor} />}
         <OfflineBar />
         {/* Bloque 185: `sectionPermissions` (null para dueño/admin — sin
             restricción de nivel) viaja a cada página hija para que pueda
@@ -1006,75 +1026,87 @@ export default function VendorLayout() {
             />
           </div>
         ) : (
-          <Outlet context={{ vendor, isStaff, staffSectionPermissions: staffProfile?.sectionPermissions ?? null, mySections }} />
+          <Outlet context={{ vendor, isStaff, staffSectionPermissions: isSupportMode ? SUPPORT_PERMISSIONS : staffProfile?.sectionPermissions ?? null, mySections }} />
         )}
       </main>
       {/* Bloque 235: mismo z-[80] que OffersAnnouncementPopup de arriba —
           nunca compiten de verdad por pantalla, uno exige
           trialStartedAt==null y el otro trialEndsAt!=null, mutuamente
           excluyentes en la práctica. */}
-      {!isStaff && <TrialOfferPopup vendor={vendor} />}
-      {/* Bloque 259 (pedido explícito): asistente de negocio como botón flotante en
-          TODAS las pantallas del panel del dueño (antes una sección del menú, solo
-          para tiendas verificadas con plan). Lo usa también una tienda sin plan:
-          recibe consejos y la recomendación de suscribirse. Un usuario de sistema
-          no lo ve (son consejos sobre todo el negocio). */}
-      {!isStaff && <BusinessAssistantWidget endpoint="/vendors/me/assistant" quickPrompts={VENDOR_ASSISTANT_PROMPTS} quickPromptsFree={VENDOR_ASSISTANT_PROMPTS_FREE} />}
-      {/* Reportar un error visual de la pantalla actual (captura, consola y lo último que hizo): dueño y usuarios del sistema. */}
-      <ReportProblemButton />
-      {!isStaff && <TrialWelcomePopup vendor={vendor} />}
-      {/* Documentos aprobados por el equipo: felicitación y camino al paso 3 (el pago). Solo el dueño decide sobre el plan. */}
-      {!isStaff && <DocsApprovedPopup vendor={vendor} />}
-      {/* Bloque 164: montado a nivel de layout (como el de arriba) — así
-          suena y aparece sin importar en qué sección del panel esté el
-          vendedor, no solo dentro de "Pedidos". Bloque 183: un usuario de
-          sistema SIN la sección "pedidos" asignada no debe recibir este
-          aviso — no tiene ninguna acción real que pueda hacer con él (el
-          endpoint que lo alimenta ya se lo negaría igual). Bloque 205
-          (pedido explícito — "los que no lo tengan habilitado no recibirán
-          las notificaciones en pantalla para nuevos pedidos"): además de
-          tener la sección, el usuario tiene que tener
-          receivesOrderNotifications prendido — un mesero lo trae prendido
-          por default, un agente de ventas no, salvo que el dueño lo
-          habilite a mano (ver VendorUsers.jsx). El dueño/admin nunca pasa
-          por este chequeo (siempre reciben el aviso). */}
-      <NewOrderPopup
-        vendor={vendor}
-        enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
-        staffSectionPermissions={isStaff ? staffProfile?.sectionPermissions ?? null : null}
-      />
-      {/* Bloque 231 (bug real reportado en vivo — "cuando entra un pedido
-          nuevo el panel de vendedor no suena ni muestra la notificación"):
-          mismo criterio de montaje/gate que NewOrderPopup de arriba, pero
-          para pedidos NORMALES (no de mesa) — antes esa mitad no tenía
-          ningún aviso, para NINGUNA tienda, no solo restaurantes. */}
-      <NewRegularOrderPopup
-        vendor={vendor}
-        enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
-        staffSectionPermissions={isStaff ? staffProfile?.sectionPermissions ?? null : null}
-      />
-      {/* Bloque 188: mismo criterio de montaje/gate que NewOrderPopup —
-          global al panel, solo restaurantes, solo si el usuario de sistema
-          tiene la sección "pedidos" Y receivesOrderNotifications. Nunca
-          compiten por el mismo pedido a la vez (ver el comentario largo en
-          StaleOrderAlert.jsx). */}
-      <StaleOrderAlert
-        vendor={vendor}
-        enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
-        staffSectionPermissions={isStaff ? staffProfile?.sectionPermissions ?? null : null}
-      />
-      {/* Bloque 194 (pedido explícito): ofertas dirigidas a un vendedor (o a
-          la tienda de un usuario de sistema — VENDOR_STAFF ve las de su
-          empleador, ver el comentario largo en targetedOffers.controller.js)
-          como popup al entrar al panel. Mismo z-index que NewOrderPopup/
-          StaleOrderAlert de arriba — en el caso raro de coincidir con uno de
-          esos 2, no truena (el último montado queda arriba en el DOM), solo
-          se superponen visualmente. `enabled` espera a que vendor/user ya
-          hayan cargado (mismo criterio que NewOrderPopup/StaleOrderAlert,
-          que ya vienen recibiendo `vendor` solo cuando existe). */}
-      <TargetedOfferPopup enabled={!!vendor && !!user} />
-      {/* Avisos del admin para las tiendas (Admin > Avisos a tiendas): solo al dueño. */}
-      <VendorPanelNoticePopup enabled={!!vendor && user?.role === "VENDOR"} />
+      {/* Soporte no ve las ventanas ni los avisos del dueño: contestarlos o cerrarlos es cosa de la tienda. */}
+      {!isSupportMode && (
+        <>
+      {!isStaff && <SupportRequestPopup />}
+          {!isStaff && <TrialOfferPopup vendor={vendor} />}
+          {/* Bloque 259 (pedido explícito): asistente de negocio como botón flotante en
+              TODAS las pantallas del panel del dueño (antes una sección del menú, solo
+              para tiendas verificadas con plan). Lo usa también una tienda sin plan:
+              recibe consejos y la recomendación de suscribirse. Un usuario de sistema
+              no lo ve (son consejos sobre todo el negocio). */}
+          {!isStaff && (
+            <div data-support-private>
+              <BusinessAssistantWidget endpoint="/vendors/me/assistant" quickPrompts={VENDOR_ASSISTANT_PROMPTS} quickPromptsFree={VENDOR_ASSISTANT_PROMPTS_FREE} />
+            </div>
+          )}
+          {/* Reportar un error visual de la pantalla actual (captura, consola y lo último que hizo): dueño y usuarios del sistema. */}
+          <div data-support-private>
+            <ReportProblemButton />
+          </div>
+          {!isStaff && <TrialWelcomePopup vendor={vendor} />}
+          {/* Documentos aprobados por el equipo: felicitación y camino al paso 3 (el pago). Solo el dueño decide sobre el plan. */}
+          {!isStaff && <DocsApprovedPopup vendor={vendor} />}
+          {/* Bloque 164: montado a nivel de layout (como el de arriba) — así
+              suena y aparece sin importar en qué sección del panel esté el
+              vendedor, no solo dentro de "Pedidos". Bloque 183: un usuario de
+              sistema SIN la sección "pedidos" asignada no debe recibir este
+              aviso — no tiene ninguna acción real que pueda hacer con él (el
+              endpoint que lo alimenta ya se lo negaría igual). Bloque 205
+              (pedido explícito — "los que no lo tengan habilitado no recibirán
+              las notificaciones en pantalla para nuevos pedidos"): además de
+              tener la sección, el usuario tiene que tener
+              receivesOrderNotifications prendido — un mesero lo trae prendido
+              por default, un agente de ventas no, salvo que el dueño lo
+              habilite a mano (ver VendorUsers.jsx). El dueño/admin nunca pasa
+              por este chequeo (siempre reciben el aviso). */}
+          <NewOrderPopup
+            vendor={vendor}
+            enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
+            staffSectionPermissions={isStaff ? staffProfile?.sectionPermissions ?? null : null}
+          />
+          {/* Bloque 231 (bug real reportado en vivo — "cuando entra un pedido
+              nuevo el panel de vendedor no suena ni muestra la notificación"):
+              mismo criterio de montaje/gate que NewOrderPopup de arriba, pero
+              para pedidos NORMALES (no de mesa) — antes esa mitad no tenía
+              ningún aviso, para NINGUNA tienda, no solo restaurantes. */}
+          <NewRegularOrderPopup
+            vendor={vendor}
+            enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
+            staffSectionPermissions={isStaff ? staffProfile?.sectionPermissions ?? null : null}
+          />
+          {/* Bloque 188: mismo criterio de montaje/gate que NewOrderPopup —
+              global al panel, solo restaurantes, solo si el usuario de sistema
+              tiene la sección "pedidos" Y receivesOrderNotifications. Nunca
+              compiten por el mismo pedido a la vez (ver el comentario largo en
+              StaleOrderAlert.jsx). */}
+          <StaleOrderAlert
+            vendor={vendor}
+            enabled={!isStaff || (!!mySections?.includes("pedidos") && !!staffProfile?.receivesOrderNotifications)}
+            staffSectionPermissions={isStaff ? staffProfile?.sectionPermissions ?? null : null}
+          />
+          {/* Bloque 194 (pedido explícito): ofertas dirigidas a un vendedor (o a
+              la tienda de un usuario de sistema — VENDOR_STAFF ve las de su
+              empleador, ver el comentario largo en targetedOffers.controller.js)
+              como popup al entrar al panel. Mismo z-index que NewOrderPopup/
+              StaleOrderAlert de arriba — en el caso raro de coincidir con uno de
+              esos 2, no truena (el último montado queda arriba en el DOM), solo
+              se superponen visualmente. `enabled` espera a que vendor/user ya
+              hayan cargado (mismo criterio que NewOrderPopup/StaleOrderAlert,
+              que ya vienen recibiendo `vendor` solo cuando existe). */}
+          <TargetedOfferPopup enabled={!!vendor && !!user} />
+          {/* Avisos del admin para las tiendas (Admin > Avisos a tiendas): solo al dueño. */}
+          <VendorPanelNoticePopup enabled={!!vendor && user?.role === "VENDOR"} />
+        </>
+      )}
     </div>
   );
 }

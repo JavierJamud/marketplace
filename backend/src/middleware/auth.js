@@ -3,6 +3,8 @@ import { env } from "../config/env.js";
 import { AppError } from "../utils/AppError.js";
 import { prisma } from "../lib/prisma.js";
 import { isSessionIdle, revokeSession, touchSession, IDLE_MESSAGE } from "../lib/sessionPolicy.js";
+import { supportRoute, supportStatus } from "../lib/supportAccess.js";
+import { runAsSupport } from "../lib/supportContext.js";
 
 // Bloque 60: además de verificar firma/expiración del JWT, ahora valida el
 // claim `sid` (id de la Session, ver auth.controller.js/createSession)
@@ -13,7 +15,7 @@ import { isSessionIdle, revokeSession, touchSession, IDLE_MESSAGE } from "../lib
 // efecto inmediato en el próximo request, no solo cuando el token expira
 // solo. Es un lookup por primary key por request (barato) — trade-off
 // correcto dado que "limpiar bien la sesión" fue un pedido explícito.
-export async function authenticate(req, _res, next) {
+export async function authenticate(req, res, next) {
   const header = req.headers.authorization;
   const token = header?.startsWith("Bearer ") ? header.slice(7) : null;
   if (!token) throw new AppError("No autenticado.", 401);
@@ -30,7 +32,9 @@ export async function authenticate(req, _res, next) {
     throw new AppError("Sesión inválida o expirada.", 401);
   }
 
-  if (!payload.sid) throw new AppError("Sesión inválida o expirada.", 401);
+  // El token de soporte tiene su propio camino. Cualquier otro token con propósito (el reto de dos pasos) no es una sesión.
+  if (payload.purpose === "support") return authenticateSupport(payload, req, res, next);
+  if (!payload.sid || payload.purpose) throw new AppError("Sesión inválida o expirada.", 401);
   const session = await prisma.session.findUnique({ where: { id: payload.sid }, select: { id: true, revokedAt: true, expiresAt: true, lastUsedAt: true } });
   if (!session || session.revokedAt || session.expiresAt.getTime() < Date.now()) {
     throw new AppError("Sesión inválida o expirada.", 401);
@@ -44,6 +48,40 @@ export async function authenticate(req, _res, next) {
   // sid: la sesión de este inicio de sesión (sirve, por ejemplo, para que el asistente abra una conversación nueva en cada una).
   req.user = { id: payload.sub, role: payload.role, sid: payload.sid };
   next();
+}
+
+const SUPPORT_OVER = "El acceso de soporte terminó. La tienda tiene que autorizarlo otra vez.";
+
+// Soporte dentro del panel de una tienda (lib/supportAccess.js). En cada petición se comprueba que el admin siga con su
+// sesión, que el permiso de la tienda siga vigente y que la ruta esté en la lista permitida. A partir de ahí la petición
+// corre como el dueño de la tienda, y todo cambio queda anotado a nombre de soporte.
+async function authenticateSupport(payload, req, res, next) {
+  const [session, access] = await Promise.all([
+    prisma.session.findUnique({ where: { id: String(payload.sid ?? "") }, select: { id: true, userId: true, revokedAt: true, expiresAt: true, lastUsedAt: true, user: { select: { role: true } } } }),
+    prisma.supportAccess.findUnique({ where: { id: String(payload.grant ?? "") }, include: { vendor: { select: { id: true, userId: true, deletedAt: true } } } }),
+  ]);
+  const sessionOk = session && session.userId === payload.sub && session.user.role === "ADMIN" && !session.revokedAt && session.expiresAt.getTime() > Date.now() && !isSessionIdle(session);
+  if (!sessionOk) throw new AppError("Sesión inválida o expirada.", 401, { support: "over" });
+  if (!access || supportStatus(access) !== "ACTIVE" || access.vendor.deletedAt) throw new AppError(SUPPORT_OVER, 401, { support: "over" });
+
+  const path = `${req.baseUrl}${req.path}`;
+  const rule = supportRoute(req.method, path);
+  if (!rule) {
+    // Un intento de cambiar algo fuera de lo permitido también queda a la vista de la tienda.
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) recordSupportAction(access.id, payload.sub, req.method, path, "Intentó una acción que soporte no puede hacer", 403);
+    throw new AppError("En modo soporte no se puede hacer esto.", 403, { support: "not_allowed" });
+  }
+  // La actividad mantiene viva la sesión del admin; la del dueño de la tienda no se toca.
+  touchSession(session, payload.sub);
+  if (rule.label) res.on("finish", () => recordSupportAction(access.id, payload.sub, req.method, path, rule.label, res.statusCode));
+
+  const support = { accessId: access.id, adminId: payload.sub, vendorId: access.vendor.id, expiresAt: access.expiresAt };
+  req.user = { id: access.vendor.userId, role: "VENDOR", sid: payload.sid, support };
+  return runAsSupport(support, next);
+}
+
+function recordSupportAction(accessId, adminId, method, path, label, status) {
+  prisma.supportAccessAction.create({ data: { accessId, adminId, method, path: path.slice(0, 200), label, status } }).catch((err) => console.error("[soporte] registro:", err?.message ?? err));
 }
 
 // Devuelve { id, role } si la petición trae un token de acceso de una sesión viva, o null (visitante).

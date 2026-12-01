@@ -132,7 +132,8 @@ app.use(
     credentials: true,
   })
 );
-app.use(morgan(env.nodeEnv === "development" ? "dev" : "combined"));
+// La pantalla que soporte está mirando se consulta cada segundo: no se anota cada una en el registro del servidor.
+app.use(morgan(env.nodeEnv === "development" ? "dev" : "combined", { skip: (req) => /\/support-access\/[^/]+\/screen/.test(req.originalUrl) }));
 
 // Bloque 25: webhook de Stripe — TIENE que montarse antes de express.json()
 // con su propio express.raw(), porque la verificación de firma de Stripe

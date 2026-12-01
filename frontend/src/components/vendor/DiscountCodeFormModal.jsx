@@ -180,6 +180,7 @@ export function DiscountCodeFormModal({ code, onClose, onSaved }) {
             label={type === "PERCENTAGE" ? "Valor del descuento (%)" : `Valor del descuento (${currency})`}
             type="number"
             min={0}
+            step="0.01"
             max={type === "PERCENTAGE" ? 100 : undefined}
             required
             disabled={locked}
@@ -193,6 +194,7 @@ export function DiscountCodeFormModal({ code, onClose, onSaved }) {
               label={`Compra mínima en ${currency} (opcional)`}
               type="number"
               min={0}
+              step="0.01"
               disabled={locked}
               value={minPurchase}
               onChange={(e) => setMinPurchase(e.target.value)}
@@ -201,6 +203,7 @@ export function DiscountCodeFormModal({ code, onClose, onSaved }) {
               label={`Compra máxima en ${currency} (opcional)`}
               type="number"
               min={0}
+              step="0.01"
               disabled={locked}
               value={maxPurchase}
               onChange={(e) => setMaxPurchase(e.target.value)}

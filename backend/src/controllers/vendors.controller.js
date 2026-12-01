@@ -55,6 +55,7 @@ import { loadRankingSignals } from "../services/productRankingSignals.service.js
 import { bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { notifyAdminsNewVendor } from "../services/adminReports.service.js";
 import { sendVendorAccessGuideEmail } from "../lib/email.js";
+import { assertSupportVendorChanges, withoutEmptyProtected } from "../lib/supportAccess.js";
 
 // E.164 laxo (+5355512345) — el frontend siempre arma el string completo con
 // PhoneInput/toE164(), esto es solo una validación de forma del lado servidor.
@@ -721,7 +722,9 @@ export async function getMyVendor(req, res) {
     prisma.product.count({ where: { vendorId: vendor.id } }),
     prisma.product.count({ where: storeProductsWhere(vendor) }),
   ]);
-  res.json({ vendor: { ...withComputedVendorFields(stripOwnerPrivateFields(rest, req.user.role)), planFeatures, pendingPlan, catalog: { total, visible } } });
+  // Soporte ve la tienda como la ve el equipo: sin el expediente de verificación ni los datos privados del dueño.
+  const role = req.user.support ? "VENDOR_STAFF" : req.user.role;
+  res.json({ vendor: { ...withComputedVendorFields(stripOwnerPrivateFields(rest, role)), planFeatures, pendingPlan, catalog: { total, visible } } });
 }
 
 // Bloque 184 (auditoría de seguridad): /vendors/me es la única ruta del
@@ -889,7 +892,8 @@ export async function updateMyVendor(req, res) {
   const vendor = await prisma.vendor.findUnique({ where: { userId: req.user.id } });
   if (!vendor) throw new AppError("No tienes una tienda registrada.", 404);
 
-  const data = updateVendorSchema.parse(req.body);
+  const data = updateVendorSchema.parse(req.user.support ? withoutEmptyProtected(req.body) : req.body);
+  if (req.user.support) assertSupportVendorChanges(data, vendor, normalizeSocialLinks);
   // "" llega seguido desde formularios que mandan el form entero con
   // spread (VendorSettings.jsx) — tratarlo como "no cambiar" en vez de
   // intentar guardar un id vacío (rompería la foreign key).

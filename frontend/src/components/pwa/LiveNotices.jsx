@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import toast from "../../lib/toast.jsx";
 import { NOTICE_EVENT } from "../../lib/useRealtime.js";
 import { OrderNoticeCard } from "./OrderNoticeCard.jsx";
+import { queryClient } from "../../lib/queryClient.js";
 
 // Avisos que llegan por el canal en vivo mientras la página está abierta (con la página cerrada llegan como push del sistema).
 // Se muestran con el mismo estilo que el resto de los avisos del sitio (Sileo) y, si tienen a dónde llevar, con el botón "Ver".
@@ -20,6 +21,11 @@ export function LiveNotices() {
       // Los pedidos nuevos ya tienen su propia ventana con sonido en el panel de la tienda. Los demás avisos de pedidos (atrasado,
       // cancelado o cambiado por el cliente) no la tienen y se muestran aquí.
       if (n.type === "NEW_ORDER" && /^\/vendedor/.test(window.location.pathname)) return;
+      // La solicitud de soporte tiene su propia ventana en el panel: se actualiza al instante y no se repite como aviso.
+      if (n.type === "SUPPORT_ACCESS" && /^\/vendedor/.test(window.location.pathname)) {
+        queryClient.invalidateQueries({ queryKey: ["my-support-access"] });
+        return;
+      }
       if (n.tag && shown.has(n.tag)) toast.dismiss(shown.get(n.tag));
       const url = n.url && n.url !== window.location.pathname ? n.url : null;
       // Pedido (nuevo para la tienda, recibido para el cliente): tarjeta con el detalle en lugar de una línea de texto.

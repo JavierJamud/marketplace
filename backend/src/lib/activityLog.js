@@ -1,12 +1,16 @@
 import { prisma } from "./prisma.js";
+import { currentSupport } from "./supportContext.js";
 
 // Bloque 70 (pedido explícito): best-effort, igual que notifyAdminActionNeeded
 // — nunca debe romper la acción real del vendedor/cliente si el registro de
 // actividad falla por cualquier motivo.
 export async function logActivity({ actorId, actorRole, vendorId, action, description, meta }) {
-  await prisma.activityLog
-    .create({ data: { actorId, actorRole, vendorId: vendorId ?? null, action, description, meta: meta ?? undefined } })
-    .catch(() => {});
+  // Lo que hace soporte dentro del panel de una tienda se anota a su nombre, no al del dueño.
+  const support = currentSupport();
+  const who = support
+    ? { actorId: support.adminId, actorRole: "ADMIN", description: `Soporte: ${description}`, meta: { ...(meta ?? {}), support: support.accessId } }
+    : { actorId, actorRole, description, meta: meta ?? undefined };
+  await prisma.activityLog.create({ data: { ...who, vendorId: vendorId ?? null, action } }).catch(() => {});
 }
 
 // Bloque 183 (pedido explícito — "si un usuario hace clic en aceptar el

@@ -52,7 +52,7 @@ const API_SECTION = [
   [/^\/vendors\/me/, "configuracion"],
 ];
 // Llamadas que no son una acción de la tienda (las hace la app sola o son de este mismo registro).
-const IGNORE = /^\/(vendors\/me\/usage|push|cart|auth|settings|errors|client-errors|ai\/|chat\/)/;
+const IGNORE = /^\/(vendors\/me\/(usage|support-access)|push|cart|auth|settings|errors|client-errors|ai\/|chat\/)/;
 
 function today() {
   const d = new Date();
@@ -88,7 +88,8 @@ export function trackVendorActions(req, res, next) {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
   res.on("finish", () => {
     const role = req.user?.role;
-    if ((role !== "VENDOR" && role !== "VENDOR_STAFF") || res.statusCode >= 400) return;
+    // Lo que hace soporte dentro de una tienda no es uso de la tienda.
+    if (req.user?.support || (role !== "VENDOR" && role !== "VENDOR_STAFF") || res.statusCode >= 400) return;
     const path = (req.originalUrl || "").split("?")[0].replace(/^\/api/, "");
     if (IGNORE.test(path)) return;
     const section = API_SECTION.find(([re]) => re.test(path))?.[1];

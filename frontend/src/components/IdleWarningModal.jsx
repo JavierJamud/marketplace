@@ -12,7 +12,7 @@ export function IdleWarningModal({ secondsLeft, onConfirm }) {
   const formatted = `${minutes}:${String(seconds).padStart(2, "0")}`;
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4">
+    <div data-idle-warning className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4">
       <div className="modal-panel-6 relative w-full max-w-sm rounded-2xl bg-surface-container-lowest p-6 text-center shadow-2xl motion-safe:animate-modal-pop">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-error/10">
           <Clock className="h-6 w-6 text-error" />

@@ -211,6 +211,11 @@ export default {
           "0%": { opacity: "0", transform: "translateY(24px)" },
           "100%": { opacity: "1", transform: "none" },
         },
+        // La marca de "creado" se dibuja de a poco (components/ui/CenterNotice.jsx).
+        "check-draw": {
+          "0%, 25%": { strokeDashoffset: "1" },
+          "100%": { strokeDashoffset: "0" },
+        },
       },
       animation: {
         "cart-bump": "cart-bump 0.45s ease-out",
@@ -231,6 +236,7 @@ export default {
         "new-item-blink": "new-item-blink 1s ease-in-out infinite",
         "modal-pop": "modal-pop 0.18s ease-out",
         "sheet-up": "sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "check-draw": "check-draw 0.7s ease-out both",
       },
     },
   },

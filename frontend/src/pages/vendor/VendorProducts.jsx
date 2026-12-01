@@ -30,6 +30,8 @@ import { conditionLabel } from "../../lib/productCondition.js";
 import { SalePointsStock } from "../../components/vendor/SalePointsStock.jsx";
 import { HiddenTableProductSection, ProductTypeChooser, ProductTypeSection } from "../../components/vendor/ProductType.jsx";
 import { SALE_POINTS_KEY, lowPlacesText, pointDraftFrom, pointOffersPayload, productPlaces, productStockSummary } from "../../lib/salePoints.js";
+import { isSupportMode } from "../../lib/supportSession.js";
+import { showCenterNotice } from "../../lib/centerNotice.js";
 
 // Bloque 52: presets rápidos de tallas de ropa — un click para agregar/quitar,
 // además del input libre (numéricas de calzado, "Talla única", etc.).
@@ -157,6 +159,25 @@ const EMPTY_FORM = {
   shippingCurrency: "USD",
   shippingPerUnit: false,
 };
+
+const MIN_DESCRIPTION = 10; // el mismo mínimo que exige el servidor
+
+// Los datos obligatorios que todavía faltan, cada uno con el bloque del formulario donde se completa. Categoría y stock solo
+// se exigen al crear: un producto viejo sin ellos se puede seguir editando.
+function missingProductFields({ form, hasPhoto, isNew, needsStock }) {
+  const description = form.description.trim().length;
+  return [
+    !hasPhoto && { id: "producto-fotos", text: "Al menos una foto" },
+    form.name.trim().length < 2 && { id: "producto-nombre", text: "El nombre" },
+    description < MIN_DESCRIPTION && {
+      id: "producto-descripcion",
+      text: description ? `Una descripción más larga: lleva ${description} de ${MIN_DESCRIPTION} caracteres` : `Una descripción de ${MIN_DESCRIPTION} caracteres o más`,
+    },
+    isNew && !form.categoryId && { id: "producto-categoria", text: "La categoría" },
+    !(Number(form.price) > 0) && { id: "producto-precio", text: "El precio" },
+    isNew && needsStock && form.stock === "" && { id: "producto-stock", text: "El stock" },
+  ].filter(Boolean);
+}
 
 export function ProductModal({ product, planType, isRestaurant, categories, onClose, vendorCurrency }) {
   const queryClient = useQueryClient();
@@ -444,7 +465,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       // Bloque 56: un producto recién creado se guarda en pausa hasta que
       // tenga al menos 1 foto (ver createProduct en el backend) — el toast
       // deja claro por qué, así el vendedor no piensa que algo falló.
-      toast.success(savedProduct ? "Producto actualizado." : data.product.overQuota ? "Producto creado. Tu plan está lleno: queda fuera del cupo hasta que liberes un lugar." : "Producto creado y publicado.");
+      if (savedProduct) toast.success("Producto actualizado.");
       if (oldPriceIgnored(data.product.price, data.product.oldPrice)) toast.warning("El precio anterior no es mayor que el actual, así que tus clientes no lo ven como oferta.");
       if (!savedProduct) setPendingPhotos([]);
       setSavedProduct(data.product);
@@ -456,6 +477,15 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       // el guardado fue exitoso Y el producto ya tiene al menos 1 foto (si
       // edita uno que quedó sin ninguna, se queda abierto para que la suba).
       if (isEdit && data.product.images?.length > 0) onClose();
+      // Producto nuevo (ya nace con su foto): se cierra la ventana y se confirma en el centro con la marca de creado.
+      if (!savedProduct) {
+        showCenterNotice(
+          data.product.overQuota
+            ? { kind: "success", title: "¡Producto creado!", text: "Tu plan está lleno: queda fuera del cupo hasta que liberes un lugar." }
+            : { kind: "success", title: "¡Producto creado!", text: "Ya está publicado en tu tienda." }
+        );
+        onClose();
+      }
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar el producto."),
   });
@@ -468,7 +498,26 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // abajo — reusada acá para no ofrecer "Guardar y salir" cuando el
   // formulario ni siquiera pasaría esa validación.
   const hasPhoto = savedProduct ? savedProduct.images?.length > 0 : pendingCount > 0;
-  const canSaveNow = form.description.trim().length >= 10 && hasPhoto;
+  // Lo que falta para guardar, en el orden del formulario. Antes el botón se apagaba sin decir por qué y quien estaba abajo
+  // creía que había llegado a un límite de productos.
+  const missing = missingProductFields({ form, hasPhoto, isNew: !savedProduct, needsStock: atMain && !sizesEnabled && !form.unlimitedStock });
+  const canSaveNow = missing.length === 0;
+  const [triedToSave, setTriedToSave] = useState(false);
+  function goToField(id) {
+    const box = document.getElementById(id);
+    if (!box) return;
+    box.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+    // Primero el campo donde se escribe; un botón del bloque (como "Mejorar con IA") solo si no hay ninguno.
+    (box.querySelector("textarea, input:not([type=file]):not([type=hidden]), select") ?? box.querySelector("button"))?.focus({ preventScroll: true });
+  }
+  // El botón sigue activo: al tocarlo con algo pendiente dice qué falta (aviso centrado que se cierra solo) y lleva al primero.
+  function stopIfMissing(e) {
+    if (canSaveNow) return;
+    e.preventDefault();
+    setTriedToSave(true);
+    showCenterNotice({ kind: "missing", title: savedProduct ? "Para guardar falta:" : "Para crear el producto falta:", items: missing.map((m) => m.text) });
+    goToField(missing[0].id);
+  }
   const dirtyModal = useDirtyModal({
     isDirty,
     onClose,
@@ -606,7 +655,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         {!typeChosen ? (
           <ProductTypeChooser onChoose={chooseType} />
         ) : (
-        <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3.5">
+        <form onSubmit={(e) => { e.preventDefault(); if (canSaveNow) save.mutate(); else stopIfMissing(e); }} className="space-y-3.5">
           {isRestaurant ? (
             <ProductTypeSection form={form} setForm={setForm} tables={myTables} tablesError={tablesError} menuPublic={myVendor?.menuPublic} />
           ) : (
@@ -614,7 +663,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           )}
 
           {/* La foto es obligatoria: va primero para que nadie llegue al final y descubra que falta. */}
-          <div className={SECTION_BOX}>
+          <div id="producto-fotos" className={SECTION_BOX}>
             <span className="mb-3 block text-[13px] font-bold text-on-surface">
               Fotos del producto <span className="text-error">*</span>
             </span>
@@ -748,17 +797,21 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             )}
           </div>
 
-          <Input label="Nombre" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <div id="producto-nombre">
+            <Input label="Nombre" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
 
-          <div>
+          <div id="producto-descripcion">
             <div className="mb-1 flex items-end justify-between gap-2">
               <span className="block text-label-md text-on-surface-variant">
                 Descripción <span className="text-error">*</span>
               </span>
-              <span className="flex-shrink-0 text-label-sm text-outline">{form.description.length} caracteres</span>
+              <span className={`flex-shrink-0 text-label-sm ${form.description.trim().length < MIN_DESCRIPTION && (form.description || triedToSave) ? "font-semibold text-error" : "text-outline"}`}>
+                {form.description.trim().length < MIN_DESCRIPTION ? `${form.description.trim().length} de ${MIN_DESCRIPTION} caracteres como mínimo` : `${form.description.length} caracteres`}
+              </span>
             </div>
             <p className="mb-1.5 text-label-sm text-outline">
-              Obligatoria: es la que ven los clientes resumida en la tarjeta del producto. Cuanto más corta y concreta, mejor se lee.
+              Obligatoria, de {MIN_DESCRIPTION} caracteres o más: los clientes la ven resumida en la tarjeta del producto. Corta y concreta se lee mejor.
             </p>
             <AiGenerateButton
               kind="product"
@@ -776,7 +829,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             />
           </div>
 
-          <CategoryPicker label="Categoría" required value={form.categoryId} onChange={(id) => setForm((f) => ({ ...f, categoryId: id }))} categories={categories} />
+          <div id="producto-categoria">
+            <CategoryPicker label="Categoría" required value={form.categoryId} onChange={(id) => setForm((f) => ({ ...f, categoryId: id }))} categories={categories} />
+          </div>
 
           {/* Estado del producto, junto a lo esencial: el cliente lo ve en la tarjeta y lo filtra en el catálogo. Si no es nuevo,
               se quita la etiqueta "Nuevo" (diría que está sin estrenar); el servidor aplica la misma regla. */}
@@ -790,7 +845,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           )}
 
           <div className="grid grid-cols-[1fr_120px] gap-3">
-            <Input label="Precio" type="number" min={1} required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            <div id="producto-precio">
+              <Input label="Precio" type="number" min={0.01} step="0.01" inputMode="decimal" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            </div>
             <Select label="Moneda" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
               {currencyCodesFor(form.currency).map((c) => (
                 <option key={c} value={c}>{currencyLabel(c)}</option>
@@ -819,7 +876,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
                 <p className="col-span-2 text-label-sm text-on-surface-variant">No se vende en el punto principal: pon las existencias de cada punto en «Dónde se vende».</p>
               )}
               {atMain && !sizesEnabled && !form.unlimitedStock && (
-                <Input label={hasPoints ? "Stock en el punto principal" : "Stock"} type="number" min={0} required value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+                <div id="producto-stock">
+                  <Input label={hasPoints ? "Stock en el punto principal" : "Stock"} type="number" min={0} required value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+                </div>
               )}
               {atMain && !sizesEnabled && form.unlimitedStock && (
                 <p className="col-span-2 text-label-sm text-on-surface-variant">Disponible siempre, sin stock definido (lo cambias en «Más opciones»).</p>
@@ -921,7 +980,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             {moreOpen && (
               <div className="space-y-3.5 border-t border-surface-container-high p-3">
                 <div className={SECTION_BOX}>
-                  <Input label="Precio anterior (opcional)" type="number" min={1} value={form.oldPrice} onChange={(e) => setForm({ ...form, oldPrice: e.target.value })} />
+                  <Input label="Precio anterior (opcional)" type="number" min={0.01} step="0.01" inputMode="decimal" value={form.oldPrice} onChange={(e) => setForm({ ...form, oldPrice: e.target.value })} />
                   {oldPriceIgnored(form.price, form.oldPrice) ? (
                     <p role="status" className="mt-1.5 rounded-lg bg-secondary-container/20 px-3 py-2 text-[12.5px] font-semibold text-on-surface">
                       No saldrá como oferta: el precio anterior tiene que ser mayor que el actual ({formatPrice(form.price, form.currency)}). Pon lo que costaba antes o deja la casilla vacía.
@@ -1101,7 +1160,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             >
               {savedProduct ? "Listo" : "Cancelar"}
             </Button>
-            <Button type="submit" className="flex-1" disabled={save.isPending || !canSaveNow} title={!hasPhoto ? "Agrega al menos una foto" : undefined}>
+            <Button type="submit" className="flex-1" disabled={save.isPending} onClick={stopIfMissing}>
               {save.isPending ? "Guardando..." : savedProduct ? "Guardar cambios" : "Crear producto"}
             </Button>
           </div>
@@ -1510,14 +1569,17 @@ export default function VendorProducts() {
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
-                    <button
-                      onClick={() => setDeleteTarget(p)}
-                      aria-label={`Eliminar ${p.name}`}
-                      title="Eliminar producto"
-                      className="flex h-11 w-11 items-center justify-center rounded-full text-error hover:bg-error/10 md:h-8 md:w-8"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {/* Soporte corrige productos, no los elimina. */}
+                    {!isSupportMode && (
+                      <button
+                        onClick={() => setDeleteTarget(p)}
+                        aria-label={`Eliminar ${p.name}`}
+                        title="Eliminar producto"
+                        className="flex h-11 w-11 items-center justify-center rounded-full text-error hover:bg-error/10 md:h-8 md:w-8"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

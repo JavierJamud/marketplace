@@ -15,6 +15,9 @@ import { vendorAiDocUpload } from "../middleware/vendorAiDocUpload.js";
 import { vendorBrandingUpload } from "../middleware/vendorBrandingUpload.js";
 import { chatRateLimit, assistantRateLimit, registerRateLimit, usernameCheckRateLimit } from "../middleware/rateLimit.js";
 import { kycUpload } from "../middleware/kycUpload.js";
+import * as supportAccessController from "../controllers/supportAccess.controller.js";
+import { keepSupportContext } from "../lib/supportContext.js";
+import express from "express";
 
 const router = Router();
 
@@ -52,7 +55,7 @@ router.get("/me/search", authenticate, requireVendorAccess(), vendorsController.
 router.patch("/me", authenticate, ownerWrite, vendorsController.updateMyVendor);
 // Bloque 133: logo como archivo — alternativa al link externo que ya
 // aceptaba PATCH /me (logoUrl como string plano).
-router.post("/me/logo", authenticate, ownerWrite, vendorBrandingUpload.single("logo"), vendorsController.uploadVendorLogo);
+router.post("/me/logo", authenticate, ownerWrite, vendorBrandingUpload.single("logo"), keepSupportContext, vendorsController.uploadVendorLogo);
 // Bloque 235 (pedido explícito — trial gratuito de 30 días del Plan
 // Premium): mismo criterio de auth que /me/logo arriba — solo el dueño,
 // nunca un usuario de sistema.
@@ -104,6 +107,14 @@ router.delete("/me/assistant", authenticate, ownerWrite, businessAssistantContro
 // Horarios/cobertura/entrega — datos de identidad del negocio, nunca
 // delegables a un usuario de sistema (quedan owner/admin-only a propósito).
 router.patch("/me/schedule", authenticate, ownerWrite, vendorsController.updateSchedule);
+
+// Acceso de soporte al panel, que autoriza el dueño (lib/supportAccess.js). Quitarlo también puede una tienda bloqueada.
+router.get("/me/support-access", authenticate, ownerAny, supportAccessController.getMySupportAccess);
+router.post("/me/support-access", authenticate, ownerAny, supportAccessController.grantMySupportAccess);
+router.post("/me/support-access/:id/approve", authenticate, ownerAny, supportAccessController.approveMySupportAccess);
+router.post("/me/support-access/:id/end", authenticate, ownerAny, supportAccessController.endMySupportAccess);
+// Lo que cambia en su pantalla, comprimido (lib/supportScreen.js).
+router.post("/me/support-access/:id/screen", authenticate, ownerAny, express.raw({ type: "application/octet-stream", limit: "2mb" }), supportAccessController.postMyScreen);
 // Bloque 183: sección "mensajes".
 router.get("/me/messages", authenticate, requireVendorAccess("mensajes"), vendorsController.getMyMessages);
 router.post("/me/messages", authenticate, requireVendorWrite("mensajes"), vendorsController.sendMyMessage);

@@ -23,6 +23,7 @@ import { DeleteAccountCard } from "../../components/DeleteAccountCard.jsx";
 import { NotificationSettings } from "../../components/pwa/NotificationSettings.jsx";
 import { APPS } from "../../lib/pwa.js";
 import { WhatsappVerifyCard, whatsappStatusKey } from "../../components/WhatsappVerifyCard.jsx";
+import { isSupportMode } from "../../lib/supportSession.js";
 
 function PasswordCard() {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -421,9 +422,10 @@ function StoreInfoCard() {
           label="Nombre visible de la tienda"
           value={form.companyName}
           onChange={(e) => setForm({ ...form, companyName: e.target.value })}
-          disabled={vendor?.verificationStatus === "VERIFIED"}
+          disabled={isSupportMode || vendor?.verificationStatus === "VERIFIED"}
         />
-        <div>
+        {/* El enlace y el WhatsApp son de la tienda: soporte los ve y no los cambia. */}
+        <div inert={isSupportMode ? "" : undefined} className={isSupportMode ? "opacity-60" : undefined}>
           <UsernameField value={form.username} current={vendor?.slug ?? null} onChange={(username) => setForm((f) => ({ ...f, username }))} />
           {vendor && form.username !== vendor.slug && (
             <p className="mt-1 text-[12px] text-on-surface-variant">Tu enlace anterior seguirá llevando a tu tienda, así no se pierde lo que ya compartiste.</p>
@@ -448,7 +450,7 @@ function StoreInfoCard() {
           />
           <p className={`mt-1 text-right text-[11.5px] ${form.description.length >= 190 ? "font-semibold text-tertiary-accent" : "text-outline"}`}>{form.description.length}/200</p>
         </div>
-        <Input label="WhatsApp de atención al cliente" value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="+5350000000" />
+        <Input label="WhatsApp de atención al cliente" disabled={isSupportMode} value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="+5350000000" />
         <div className="flex items-center gap-3">
           <Select label="Categoría principal de negocio" value={form.businessCategoryId} onChange={(e) => setForm({ ...form, businessCategoryId: e.target.value })} className="flex-1">
             {businessCategoryOptions?.map((c) => (
@@ -467,8 +469,8 @@ function StoreInfoCard() {
       </Button>
     </div>
     {/* Solo el dueño confirma el WhatsApp de la tienda: el código llega a ese número. */}
-    {user?.role === "VENDOR" && (
-      <div id="avisos-whatsapp" className="mb-5 scroll-mt-24">
+    {user?.role === "VENDOR" && !isSupportMode && (
+      <div id="avisos-whatsapp" data-support-private className="mb-5 scroll-mt-24">
         <WhatsappVerifyCard target="vendor" phoneDirty={!!vendor && form.whatsapp !== vendor.whatsapp} />
       </div>
     )}
@@ -697,7 +699,22 @@ export function StoreBrandingCard() {
   );
 }
 
+// En modo soporte, de "Mi perfil" solo se abren los datos y el logo de la tienda: nada de la cuenta ni de los documentos.
+function SupportStoreProfile() {
+  return (
+    <div className="max-w-[640px]">
+      <h1 className="mb-4 font-display text-[22px] font-extrabold leading-tight tracking-tight text-on-surface sm:text-[26px]">Datos y logo</h1>
+      <StoreInfoCard />
+      <StoreBrandingCard />
+    </div>
+  );
+}
+
 export default function VendorProfile() {
+  return isSupportMode ? <SupportStoreProfile /> : <OwnerProfile />;
+}
+
+function OwnerProfile() {
   const { user } = useAuth();
   const [changingEmail, setChangingEmail] = useState(false);
   const location = useLocation();
@@ -717,7 +734,7 @@ export default function VendorProfile() {
       </div>
       <p className="mb-6 text-body-md text-on-surface-variant">Correo, contraseña y datos de tu cuenta.</p>
 
-      <div className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
+      <div data-support-private className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
         <div className="mb-1 flex items-center gap-2 text-[17px] font-bold leading-snug text-on-surface sm:text-title-lg">
           <Mail className="h-5 w-5 text-tertiary-accent" /> Correo de la cuenta
         </div>
@@ -725,17 +742,21 @@ export default function VendorProfile() {
         <Button variant="outline" className="rounded-xl" onClick={() => setChangingEmail(true)}>Cambiar correo</Button>
       </div>
 
-      <div className="mb-5">
+      <div data-support-private className="mb-5">
         <NotificationSettings app={APPS.tienda} />
       </div>
-      <PasswordCard />
-      <OwnerNameCard />
+      <div data-support-private>
+        <PasswordCard />
+        <OwnerNameCard />
+      </div>
       <StoreInfoCard />
       <SocialLinksCard />
       <StoreBrandingCard />
-      <ChangeRequestCard />
-      <KycDocumentsCard />
-      <DeleteAccountCard />
+      <div data-support-private>
+        <ChangeRequestCard />
+        <KycDocumentsCard />
+        <DeleteAccountCard />
+      </div>
 
       <Link
         to="/vendedor/verificacion"

@@ -3,6 +3,7 @@ import { Mail } from "lucide-react";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import ToggleSwitch from "../admin/ToggleSwitch.jsx";
+import { isSupportMode } from "../../lib/supportSession.js";
 
 // Correos de promoción (User.marketingEmails). Cliente: recordatorios (carrito sin terminar, puntos sin usar, ofertas de
 // tiendas que miró o donde compró) y campañas y ofertas de la plataforma. Tienda (audience="vendor"): las campañas y ofertas
@@ -11,7 +12,7 @@ import ToggleSwitch from "../admin/ToggleSwitch.jsx";
 export function EmailPreferencesCard({ audience = "customer" }) {
   const isVendor = audience === "vendor";
   const queryClient = useQueryClient();
-  const { data, isLoading, isError } = useQuery({ queryKey: ["email-preferences"], queryFn: async () => (await api.get("/loyalty/email-preferences")).data });
+  const { data, isLoading, isError } = useQuery({ queryKey: ["email-preferences"], queryFn: async () => (await api.get("/loyalty/email-preferences")).data, enabled: !isSupportMode });
   const save = useMutation({
     mutationFn: async (marketingEmails) => (await api.patch("/loyalty/email-preferences", { marketingEmails })).data,
     onSuccess: (r) => {
@@ -21,9 +22,11 @@ export function EmailPreferencesCard({ audience = "customer" }) {
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar."),
   });
   const on = data?.marketingEmails !== false;
+  // Son los correos del dueño: en modo soporte la tarjeta no aparece.
+  if (isSupportMode) return null;
 
   return (
-    <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-5">
+    <div data-support-private className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="mb-1 flex items-center gap-2 text-[14px] font-bold text-on-surface">

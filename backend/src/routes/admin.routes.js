@@ -4,6 +4,7 @@ import * as usageController from "../controllers/usage.controller.js";
 import * as vendorManage from "../controllers/adminVendorManage.controller.js";
 import * as adminOrders from "../controllers/adminOrders.controller.js";
 import { Router } from "express";
+import * as supportAccess from "../controllers/supportAccess.controller.js";
 import * as adminController from "../controllers/admin.controller.js";
 import * as announcementsController from "../controllers/announcements.controller.js";
 import * as campaignsController from "../controllers/campaigns.controller.js";
@@ -94,6 +95,13 @@ router.get("/vendors", adminController.listVendors);
 // Página "Gestionar" de cada tienda y tiendas nuevas del panel principal.
 router.get("/vendors/new", vendorManage.listNewVendors);
 router.get("/vendors/:id/manage", vendorManage.getVendorManage);
+// Soporte en el panel de una tienda: pedir permiso, entrar mientras dure (con código) y terminarlo.
+router.get("/vendors/:id/support-access", supportAccess.adminGetSupportAccess);
+router.post("/vendors/:id/support-access", supportAccess.adminRequestSupportAccess);
+router.post("/vendors/:id/support-access/:accessId/session", requireActionCode("SUPPORT_ACCESS"), supportAccess.adminStartSupportSession);
+router.post("/vendors/:id/support-access/:accessId/close", supportAccess.adminCloseSupportAccess);
+router.post("/vendors/:id/support-access/:accessId/screen/view", requireActionCode("SUPPORT_ACCESS"), supportAccess.adminStartScreenView);
+router.get("/vendors/:id/support-access/:accessId/screen", supportAccess.adminReadScreen);
 // Pedidos de una tienda para dar soporte (buscar, filtrar, ver la ficha con IP y dispositivo).
 router.get("/vendors/:id/orders", adminOrders.listVendorOrders);
 router.get("/vendors/:id/order-products", adminOrders.vendorOrderProducts);

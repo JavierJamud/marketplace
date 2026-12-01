@@ -1,5 +1,6 @@
 import { recordApiCall } from "./diagnostics.js";
 import { isTechnicalFailure, recordApiFailure } from "./errorReport.js";
+import { leaveSupportMode, supportSession } from "./supportSession.js";
 import axios from "axios";
 
 // Bloque 182 (bug real reportado en vivo — "tengo problemas al cargar mi
@@ -64,7 +65,7 @@ export async function getErrorMessage(err, fallback = "Ocurrió un error. Intent
 // Adjunta el access token guardado y bypass para localtunnel si aplica
 api.interceptors.request.use((config) => {
   config.__startedAt = Date.now();
-  const token = localStorage.getItem("accessToken");
+  const token = supportSession ? supportSession.token : localStorage.getItem("accessToken");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   config.headers["bypass-tunnel-reminder"] = "true";
   return config;
@@ -95,6 +96,11 @@ api.interceptors.response.use(
       error.actionCodeCancelled = true;
       // Cancelar no es un error: se vacía el mensaje para que los avisos del panel no muestren nada.
       error.response.data = { ...error.response.data, error: "" };
+    }
+    // En modo soporte un 401 es que el permiso terminó: se vuelve al admin sin tocar ninguna sesión guardada.
+    if (error.response?.status === 401 && supportSession) {
+      leaveSupportMode({ ended: true });
+      return Promise.reject(error);
     }
     if (error.response?.status === 401 && !original._retry) {
       original._retry = true;

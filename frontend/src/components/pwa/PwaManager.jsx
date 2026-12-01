@@ -7,6 +7,7 @@ import { useFlow } from "../../context/FlowContext.jsx";
 import { appForPath, applyManifest, resyncPush, syncServiceWorker, APPS } from "../../lib/pwa.js";
 import { useRealtime } from "../../lib/useRealtime.js";
 import { setQueueUser, SYNC_EVENT } from "../../lib/offlineQueue.js";
+import { isSupportMode } from "../../lib/supportSession.js";
 import { InstallPrompt } from "./InstallPrompt.jsx";
 import { LiveNotices } from "./LiveNotices.jsx";
 import { AppUpdateNotices } from "./AppUpdateNotices.jsx";
@@ -30,7 +31,7 @@ export function PwaManager() {
 
   // Cola de lo hecho sin conexión: es de la persona con sesión; al enviarse, las pantallas abiertas se actualizan.
   const queryClient = useQueryClient();
-  useEffect(() => setQueueUser(user?.id ?? null), [user?.id]);
+  useEffect(() => setQueueUser(isSupportMode ? null : user?.id ?? null), [user?.id]);
   useEffect(() => {
     const onSync = () => queryClient.invalidateQueries({ refetchType: "active" });
     window.addEventListener(SYNC_EVENT, onSync);
@@ -38,11 +39,12 @@ export function PwaManager() {
   }, [queryClient]);
 
   // Canal en vivo: con sesión, siempre (las pantallas se actualizan solas). Los avisos dentro de la página, con la PWA encendida.
-  useRealtime(!!user);
+  useRealtime(!!user && !isSupportMode);
 
   // La aplicación que le toca a esta persona en esta zona (y si le corresponde alguna).
   const ownApp = useMemo(() => {
-    if (!user) return null;
+    // Soporte no registra su teléfono para los avisos de la tienda ni la instala.
+    if (!user || isSupportMode) return null;
     if (app.key === "admin") return user.role === "ADMIN" ? APPS.admin : null;
     if (app.key === "tienda") return user.role === "VENDOR" || user.role === "VENDOR_STAFF" ? APPS.tienda : null;
     return user.role === "CUSTOMER" ? APPS.cliente : null;
@@ -57,7 +59,7 @@ export function PwaManager() {
 
   return (
     <>
-      {enabled && user && <LiveNotices />}
+      {enabled && user && !isSupportMode && <LiveNotices />}
       <AppUpdateNotices app={app} enabled={enabled === true} userId={user?.id} />
       {ready && <InstallPrompt key={ownApp.key} app={ownApp} ready />}
     </>

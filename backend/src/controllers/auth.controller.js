@@ -629,6 +629,11 @@ export async function verifyTwoFactorLogin(req, res) {
 export async function me(req, res) {
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });
   if (!user) throw new AppError("Usuario no encontrado.", 404);
+  // Soporte solo recibe lo que el panel necesita para abrirse, sin los datos personales del dueño.
+  if (req.user.support) {
+    const { id, role, fullName, email, deletionRequestedAt } = user;
+    return res.json({ user: { id, role, fullName, email, deletionRequestedAt, needsStore: false, support: true } });
+  }
   res.json({ user: await accountPayload(user) });
 }
 

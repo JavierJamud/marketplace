@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import { forwardRef } from "react";
 
 const VARIANTS = {
   primary: "bg-secondary-container text-on-secondary-container hover:brightness-95",
@@ -17,9 +18,10 @@ const SIZES = {
   lg: "min-h-12 px-6 py-2.5 text-title-lg",
 };
 
-export function Button({ variant = "primary", size = "md", className, children, ...props }) {
+export const Button = forwardRef(function Button({ variant = "primary", size = "md", className, children, ...props }, ref) {
   return (
     <button
+      ref={ref}
       className={clsx(
         "inline-flex items-center justify-center gap-2 rounded text-center font-body font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
         VARIANTS[variant],
@@ -31,4 +33,4 @@ export function Button({ variant = "primary", size = "md", className, children, 
       {children}
     </button>
   );
-}
+});
