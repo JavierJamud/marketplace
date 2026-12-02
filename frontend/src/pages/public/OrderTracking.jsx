@@ -155,6 +155,12 @@ function OrderResult({ order, updatedAt, refreshing }) {
             </div>
           </dl>
 
+          {order.status === "NEW" && order.autoCancelAt && (
+            <p className="mt-4 rounded-xl bg-surface-container px-4 py-3 text-[13px] text-on-surface-variant">
+              Si la tienda no confirma ni responde tu pedido antes del <strong className="text-on-surface">{dateTime(order.autoCancelAt)}</strong>, el sistema lo cancela solo y te avisamos.
+            </p>
+          )}
+
           {cancelled && order.autoCancelled ? (
             <AutoClosedOrderHelp code={order.code} store={order.store} className="mt-5" />
           ) : cancelled ? (

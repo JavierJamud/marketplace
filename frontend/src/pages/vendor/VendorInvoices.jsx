@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { FilePlus2, ReceiptText } from "lucide-react";
+import { ReceiptText } from "lucide-react";
 import { api } from "../../lib/api.js";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { Button } from "../../components/ui/Button.jsx";
@@ -63,11 +63,6 @@ export default function VendorInvoices() {
           <IconCircle icon={ReceiptText} tone="teal" />
           <h1 className="font-display text-[22px] font-extrabold leading-tight tracking-tight text-on-surface sm:text-[26px]">Facturas</h1>
         </div>
-        {permissions?.manual && (
-          <Button className="rounded-full" onClick={() => navigate("/vendedor/facturas/nueva")}>
-            <FilePlus2 className="h-4 w-4" aria-hidden="true" /> Nueva factura
-          </Button>
-        )}
       </div>
 
       <ChipRow className="mb-4">
@@ -93,7 +88,7 @@ export default function VendorInvoices() {
             <EmptyState
               icon={ReceiptText}
               title={q ? "Ninguna factura coincide" : view === "suspendidas" ? "No hay facturas suspendidas" : "Todavía no hay facturas"}
-              description={q || view === "suspendidas" ? null : permissions?.manual ? "Crea una factura nueva o emítela desde un pedido confirmado, con el botón Factura." : "Emite una desde un pedido confirmado, con el botón Factura."}
+              description={q || view === "suspendidas" ? null : "Emítela desde un pedido ya entregado o recogido, con el botón Factura. Toda factura lleva el número de su pedido."}
             />
           )}
           <ul className="flex flex-col gap-2">

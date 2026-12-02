@@ -26,7 +26,8 @@ import { UsernameField } from "../../components/UsernameField.jsx";
 import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
 import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { accountKindLabel, panelForRole } from "../../lib/accountPanel.js";
-import { AccountKindBadge, AccountKindSwitch } from "../../components/AccountKind.jsx";
+import { AccountKindBadge } from "../../components/AccountKind.jsx";
+import { OtherAccessLink } from "../../components/OtherAccessLink.jsx";
 import { ShoppingBag, Store, ChevronRight } from "lucide-react";
 
 // "¿Cómo quieres crear tu cuenta?": lo primero que ve quien toca "Crear cuenta". Muchos dueños de negocio entraban por
@@ -1473,7 +1474,7 @@ export default function Account({ mode = "customer" }) {
 
   return (
     <AccountShell mode={mode} badge={false}>
-      {isLogin && (mode === "customer" || mode === "vendor") && <AccountKindSwitch mode={mode} />}
+      {isLogin && (mode === "customer" || mode === "vendor") && <OtherAccessLink mode={mode} />}
       {!isLogin && (typeChosen || completingStore) && <AccountKindBadge mode={mode} />}
       {/* /admin/ingresar es la única que nunca ofrece registro (ver
           comentario arriba del componente) — ahí no tiene sentido mostrar
@@ -1543,7 +1544,7 @@ export default function Account({ mode = "customer" }) {
                 : mode === "partner"
                 ? "Ingresa con tu cuenta de socio para ver el uso de tu API."
                 : mode === "vendor"
-                ? "Usa el correo y la contraseña con los que creaste tu tienda."
+                ? "Usa tu correo y tu contraseña. Si tu tienda te agregó como usuario y es tu primera vez, escribe tu correo y te pedirá crear tu contraseña."
                 : "Para comprar, guardar favoritos y seguir tus pedidos."}
             </p>
             <form onSubmit={handleLogin} aria-busy={loading}>

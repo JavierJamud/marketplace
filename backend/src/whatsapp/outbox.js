@@ -191,7 +191,7 @@ export async function enqueueStaffOrderNotices(vendorId, payload, orderPointId) 
   if (!KIND_KEYS.has(kind)) return 0;
   const staff = await prisma.vendorStaff.findMany({
     where: {
-      vendorId, isActive: true, receivesOrderNotifications: true, profileConfirmedAt: { not: null },
+      vendorId, isActive: true, receivesOrderNotifications: true, ordersOnlyOwn: false, profileConfirmedAt: { not: null },
       phone: { not: null }, whatsappVerifiedPhone: { not: null }, user: { isSuspended: false },
     },
     select: { userId: true, phone: true, whatsappVerifiedPhone: true, pointId: true, point: { select: { isMain: true } } },
@@ -207,6 +207,14 @@ export async function enqueueStaffOrderNotices(vendorId, payload, orderPointId) 
     if (key) queued += 1;
   }
   return queued;
+}
+
+// Pedido hecho con el código de un agente: aviso solo para él, al número que confirmó. Devuelve la fila del mensaje (para saber
+// después si salió) o null si no quedó en la cola (WhatsApp apagado, BAJA, tope por número...): entonces va por correo.
+export async function enqueueAgentOrderNotice({ phone, userId, vendorId, refCode, render, ttlMs }) {
+  const key = await enqueueNotice({ phone, kind: "VENDOR:orders", audience: "VENDOR", userId, vendorId, refCode, render, ttlMs, limits: { hourly: 30, daily: 120 } });
+  if (!key) return null;
+  return prisma.whatsappMessage.findFirst({ where: { dedupeKey: key }, select: { id: true } });
 }
 
 // Aviso de una mesa a quienes la tienda eligió (services/tableNotify.service.js decide a quién). `data` alimenta la plantilla;

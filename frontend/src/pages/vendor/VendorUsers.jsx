@@ -96,7 +96,7 @@ function SalesTooltip({ active, payload, label }) {
 // desde el Bloque 231 VendorLayout también monta NewRegularOrderPopup para TODAS las tiendas con la misma condición
 // (sección "pedidos" + receivesOrderNotifications), así que en una tienda que no es restaurante el personal no podía
 // recibir nunca el aviso de un pedido nuevo. El aviso solo llega si además tiene la sección Pedidos: se dice al lado.
-function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSection, legacyHint = false }) {
+function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSection, legacyHint = false, ownOnly = false }) {
   return (
     <label className="flex min-h-11 items-start gap-2.5 rounded-2xl border border-outline-variant px-3 py-2.5">
       <input
@@ -108,8 +108,10 @@ function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSe
       <span>
         <span className="block text-[13px] font-semibold text-on-surface">Recibe notificaciones de pedidos nuevos</span>
         <span className="block text-[11.5px] text-outline">
-          Le va a sonar y aparecer el aviso en pantalla cada vez que entra un pedido, y también le llega por WhatsApp al número que verifique.{isRestaurant ? " Normalmente para meseros." : ""}
-          {!hasOrdersSection && " En pantalla solo le llega si también tiene acceso a Pedidos."}
+          {ownOnly
+            ? "Solo de los pedidos que lleven su código: le suena y aparece en pantalla, le llega por WhatsApp al número que verifique y, si el WhatsApp no llega en 2 horas o no se puede enviar, por correo."
+            : <>Le va a sonar y aparecer el aviso en pantalla cada vez que entra un pedido, y también le llega por WhatsApp al número que verifique.{isRestaurant ? " Normalmente para meseros." : ""}</>}
+          {!ownOnly && !hasOrdersSection && " En pantalla solo le llega si también tiene acceso a Pedidos."}
         </span>
         {legacyHint && (
           <span className="mt-1 block text-[11.5px] font-semibold text-on-surface-variant">
@@ -139,6 +141,24 @@ function StaffPhoneFields({ isRestaurant, phone, onPhone, whatsappOn, onWhatsapp
             : "Escribe su número de WhatsApp para poder activarlos."}
         </p>
       )}
+    </div>
+  );
+}
+
+// Agente que solo ve los pedidos que llevan su código: el servidor le oculta los demás (lista, facturas, buscador y avisos).
+// Los avisos de sus pedidos le llegan por pantalla y por WhatsApp; si el WhatsApp no sale, por correo.
+function OwnOrdersOnlyToggle({ checked, onChange }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-2xl border border-outline-variant px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[13px] font-semibold text-on-surface">Solo ve los pedidos con su código</span>
+        <ToggleSwitch isActive={checked} label="Solo ve los pedidos con su código" onToggle={() => onChange(!checked)} />
+      </div>
+      <p className="text-[11.5px] text-outline">
+        {checked
+          ? "No ve los demás pedidos de la tienda. Cuando un cliente compra con su código, le llega el aviso por pantalla y por WhatsApp (si no llega, por correo). Para que no vea datos de la tienda, no le des Dashboard, Clientes ni Reportes."
+          : "Ve todos los pedidos de las secciones que le des."}
+      </p>
     </div>
   );
 }
@@ -231,6 +251,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   const [whatsappTables, setWhatsappTables] = useState(false);
   const [whatsappTouched, setWhatsappTouched] = useState(false);
   const [canCreateOrders, setCanCreateOrders] = useState(false);
+  const [ordersOnlyOwn, setOrdersOnlyOwn] = useState(true);
 
   const create = useMutation({
     mutationFn: async () => {
@@ -242,6 +263,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       formData.append("pointId", pointId);
       formData.append("receivesOrderNotifications", String(receivesOrderNotifications));
       formData.append("canCreateOrders", String(canCreateOrders));
+      formData.append("ordersOnlyOwn", String(staffType === "SALES_AGENT" && ordersOnlyOwn));
       formData.append("whatsappTables", String(isRestaurant && whatsappTables && hasWhatsappNumber(phone)));
       formData.append("allowedSections", JSON.stringify(sections));
       formData.append("sectionPermissions", JSON.stringify(permissions));
@@ -277,6 +299,8 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
     if (defaults.length > 0) setSections((prev) => [...new Set([...prev, ...defaults])]);
     // A un mesero se le ofrecen ya encendidos los avisos de mesas por WhatsApp (el dueño puede apagarlos).
     if (isRestaurant && !whatsappTouched) setWhatsappTables(next === "WAITER");
+    // Un agente que solo ve los pedidos con su código arranca recibiendo el aviso de cada uno (si no lo toca el dueño).
+    if (!notifTouched && next === "SALES_AGENT" && ordersOnlyOwn) setReceivesOrderNotifications(true);
     // Fuera de restaurantes el valor por defecto lo decide la sección Pedidos (ver toggleSection), no el tipo de usuario.
     if (notifTouched || !isRestaurant) return;
     setReceivesOrderNotifications(next === "WAITER");
@@ -295,10 +319,10 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   // sí mismo con JSON.stringify), así que se compara su sola presencia, no
   // su contenido.
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn }) !==
     initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSubmit ? () => create.mutateAsync() : undefined });
 
@@ -366,8 +390,10 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             }}
             isRestaurant={isRestaurant}
             hasOrdersSection={sections.includes("pedidos")}
+            ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
           />
           <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
+          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle checked={ordersOnlyOwn} onChange={setOrdersOnlyOwn} />}
 
           <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
 
@@ -422,6 +448,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   const [notifTouched, setNotifTouched] = useState(false);
   const [whatsappTables, setWhatsappTables] = useState(!!staff.whatsappTables);
   const [canCreateOrders, setCanCreateOrders] = useState(!!staff.canCreateOrders);
+  const [ordersOnlyOwn, setOrdersOnlyOwn] = useState(!!staff.ordersOnlyOwn);
   // El personal que ya tenía Pedidos en una tienda que no es restaurante quedó con el aviso apagado: la casilla no se mostraba
   // y el servidor solo lo encendía para meseros. Como la sección ya viene marcada, toggleSection no lo enciende solo; se le
   // explica al dueño hasta que toque la casilla (sin migración de datos, para no encender avisos que nadie pidió).
@@ -441,6 +468,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
           pointId: pointId || null,
           receivesOrderNotifications,
           canCreateOrders,
+          ordersOnlyOwn: staffType === "SALES_AGENT" && ordersOnlyOwn,
           ...(isRestaurant ? { whatsappTables: whatsappTables && hasWhatsappNumber(phone) } : {}),
           allowedSections: sections,
           sectionPermissions: permissions,
@@ -478,10 +506,10 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   // borrador arranca con los datos reales del staff (no en blanco, a
   // diferencia de "crear").
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, hasPhoto: false })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, ordersOnlyOwn: !!staff.ordersOnlyOwn, hasPhoto: false })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   // Bloque 200: ya no exige sections.length > 0 — ver el mismo criterio en
   // CreateStaffModal.
@@ -522,9 +550,11 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
             }}
             isRestaurant={isRestaurant}
             hasOrdersSection={sections.includes("pedidos")}
+            ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
             legacyHint={showLegacyNotifHint}
           />
           <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
+          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle checked={ordersOnlyOwn} onChange={setOrdersOnlyOwn} />}
 
           <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
 

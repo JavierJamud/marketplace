@@ -7,6 +7,7 @@ import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { SearchBar } from "./SearchBar.jsx";
 import { LoginMenu } from "./LoginMenu.jsx";
+import { rememberAccess } from "../../lib/lastAccess.js";
 
 function Logo() {
   const { siteName, logoUrl } = usePlatformSettings();
@@ -119,6 +120,10 @@ const HEADER_SCROLL_THRESHOLD = 8;
 export function Header() {
   const { items, bump, openCart } = useCart();
   const { user } = useAuth();
+  // Recuerda con qué tipo de cuenta se entró, para que "Iniciar sesión" lleve al ingreso correcto la próxima vez.
+  useEffect(() => {
+    if (user?.role) rememberAccess(user.role);
+  }, [user?.role]);
   const location = useLocation();
   const count = items.reduce((a, i) => a + i.quantity, 0);
 

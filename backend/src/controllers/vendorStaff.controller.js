@@ -118,6 +118,8 @@ const createStaffSchema = z.object({
     .enum(["true", "false"])
     .optional()
     .transform((v) => (v === undefined ? undefined : v === "true")),
+  // Solo ve los pedidos que llevan su código de agente ("true"/"false", FormData).
+  ordersOnlyOwn: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
   // Bloque 171: avisos de mesa a su WhatsApp ("true"/"false", FormData). No sale nada hasta que confirme el número con código.
   whatsappTables: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
   // Fase 1 de agentes: id de la comprobación del WhatsApp de este teléfono (target "staff-invite"): la persona envió el código.
@@ -267,6 +269,7 @@ export async function createMyStaff(req, res) {
         canCreateOrders: data.canCreateOrders,
         staffType: data.staffType,
         receivesOrderNotifications,
+        ordersOnlyOwn: data.staffType === "SALES_AGENT" && data.ordersOnlyOwn,
         whatsappTables: data.whatsappTables,
         pointId: data.pointId,
         createdByUserId: req.user.id,
@@ -321,6 +324,7 @@ const updateStaffSchema = z.object({
   // Bloque 205: PATCH normal (JSON), a diferencia de createStaffSchema —
   // acá sí llega como boolean real, no string.
   receivesOrderNotifications: z.boolean().optional(),
+  ordersOnlyOwn: z.boolean().optional(),
   whatsappTables: z.boolean().optional(),
   canCreateOrders: z.boolean().optional(),
   // null = toda la tienda.
@@ -393,6 +397,7 @@ export async function updateMyStaff(req, res) {
         ...(data.phone !== undefined ? { phone: data.phone?.trim() || null } : {}),
         ...(data.staffType !== undefined ? { staffType: data.staffType } : {}),
         ...(data.receivesOrderNotifications !== undefined ? { receivesOrderNotifications: data.receivesOrderNotifications } : {}),
+        ...(data.ordersOnlyOwn !== undefined ? { ordersOnlyOwn: data.ordersOnlyOwn } : {}),
         ...(data.whatsappTables !== undefined ? { whatsappTables: data.whatsappTables } : {}),
         ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
         ...(data.canCreateOrders !== undefined ? { canCreateOrders: data.canCreateOrders } : {}),
@@ -544,6 +549,7 @@ export async function getMyStaffProfile(req, res) {
     // Bloque 205: gate de NewOrderPopup/StaleOrderAlert para este usuario
     // puntual — ver VendorLayout.jsx.
     receivesOrderNotifications: staff.receivesOrderNotifications,
+    ordersOnlyOwn: staff.ordersOnlyOwn,
     vendorName: staff.vendor.companyName,
     isRestaurant: staff.vendor.isRestaurant,
     phone: staff.phone,

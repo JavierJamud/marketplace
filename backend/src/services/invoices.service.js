@@ -145,14 +145,16 @@ export async function pastClients(where, q) {
 }
 
 // ---------------------------------------------------------------- desde un pedido
-export async function loadOrder(vendorId, orderId, staffPoint) {
+export async function loadOrder(vendorId, orderId, staffPoint, ownAgentId = null) {
   const order = await prisma.order.findFirst({
-    where: { id: orderId, vendorId, ...(staffPoint ? orderWhereAtPoint(staffPoint) : {}) },
+    where: { id: orderId, vendorId, ...(ownAgentId ? { agentId: ownAgentId } : {}), ...(staffPoint ? orderWhereAtPoint(staffPoint) : {}) },
     include: { items: { include: { product: { select: { barcode: true } } } }, discountCode: { select: { code: true, currency: true } }, vendor: { select: { currency: true } } },
   });
   if (!order) throw new AppError("Pedido no encontrado.", 404);
   if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado. Confirma la venta antes de facturarlo.", 400);
   if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado o cancelado, no se puede facturar.", 400);
+  // Solo se factura lo ya entregado o recogido: con el pedido en preparación todavía puede cambiar.
+  if (order.status !== "DELIVERED") throw new AppError("Solo se puede emitir la factura de un pedido ya entregado o recogido. Este todavía se está preparando.", 400);
   return order;
 }
 

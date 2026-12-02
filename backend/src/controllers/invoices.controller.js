@@ -17,12 +17,14 @@ import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 // PDF saldría con huecos donde debería ir el responsable/identificación/
 // dirección de la empresa, así que se bloquea acá con un mensaje claro en
 // vez de generar un documento incompleto.
-async function loadConfirmedOrderForVendor(userId, orderId) {
+async function loadConfirmedOrderForVendor(userId, orderId, { delivered = false } = {}) {
   const vendor = await resolveMyVendor(userId);
   const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, events: { orderBy: { createdAt: "asc" } }, discountCode: { select: { code: true } } } });
   if (!order || order.vendorId !== vendor.id) throw new AppError("Pedido no encontrado.", 404);
   if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado — confirma la venta antes de generar la factura o garantía.", 400);
   if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado/cancelado, no se puede facturar.", 400);
+  // La factura solo se emite con el pedido ya entregado o recogido (la garantía puede darse antes).
+  if (delivered && order.status !== "DELIVERED") throw new AppError("Solo se puede emitir la factura de un pedido ya entregado o recogido. Este todavía se está preparando.", 400);
 
   // Los documentos llevan solo datos de la empresa (nunca los del titular), así que basta con la dirección de la empresa.
   const missing = [];
@@ -87,7 +89,7 @@ async function recordDocumentMovement(req, { vendor, order, type, action, descri
 export async function downloadInvoice(req, res) {
   const { id } = req.params;
   const data = invoiceSchema.parse(req.body);
-  const { vendor, order } = await loadConfirmedOrderForVendor(req.user.id, id);
+  const { vendor, order } = await loadConfirmedOrderForVendor(req.user.id, id, { delivered: true });
 
   const pdfBuffer = await generateInvoicePdf({ vendor, order, items: pdfItemsFrom(order.items), customer: resolveCustomer(data, order), ...(await pdfContext(order)) });
   await recordDocumentMovement(req, { vendor, order, type: "INVOICE_DOWNLOADED", action: "invoice_generated", description: "Generó la factura" });
@@ -100,7 +102,7 @@ export async function downloadInvoice(req, res) {
 export async function emailInvoice(req, res) {
   const { id } = req.params;
   const data = invoiceEmailSchema.parse(req.body);
-  const { vendor, order } = await loadConfirmedOrderForVendor(req.user.id, id);
+  const { vendor, order } = await loadConfirmedOrderForVendor(req.user.id, id, { delivered: true });
   // Los planes que permiten correos a clientes salen de la base (antes el texto decía "Plan Premium" fijo).
   await assertPlanAllowsWithUpsell(vendor, "allowCustomerEmails", { lead: "Enviar la factura por correo no está en tu plan.", action: "Mientras tanto, descárgala y envíala por WhatsApp.", fallback: "Descárgala y envíala por WhatsApp." });
   const customer = resolveCustomer(data, order);

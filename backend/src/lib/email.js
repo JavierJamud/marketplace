@@ -39,7 +39,7 @@ import { vendorWinbackEmail } from "../templates/vendorWinback.js";
 import { fraudReportEvidenceRequestedEmail } from "../templates/fraudReportEvidenceRequested.js";
 import { fraudReportDismissedEmail } from "../templates/fraudReportDismissed.js";
 import { fraudReportSuspendedEmail } from "../templates/fraudReportSuspended.js";
-import { vendorStaffInviteEmail, vendorStaffReviewResolvedEmail, staffPayoutRequestEmail, staffPayoutResolvedEmail } from "../templates/vendorStaffInvite.js";
+import { agentOrderEmail, vendorStaffInviteEmail, vendorStaffReviewResolvedEmail, staffPayoutRequestEmail, staffPayoutResolvedEmail } from "../templates/vendorStaffInvite.js";
 import { lowStockAlertEmail } from "../templates/lowStockAlert.js";
 import { cashCloseReminderEmail } from "../templates/cashCloseReminder.js";
 import { accountDeletionEmail } from "../templates/accountDeletion.js";
@@ -309,6 +309,14 @@ export async function sendManualOrderEmail({ order, vendorName, subject, message
 // creación del usuario en createMyStaff.
 export async function sendVendorStaffInviteEmail(user, vendorName, extra = {}) {
   const { subject, html } = await vendorStaffInviteEmail(user, vendorName, extra);
+  const result = await sendViaResend({ to: user.email, subject, html });
+  await logEmail({ vendorId: null, orderId: null, type: "VENDOR_STAFF_INVITE", to: user.email, subject, result });
+  return result;
+}
+
+// Pedido con el código de un agente que no se pudo avisar por WhatsApp (o no llegó en horas).
+export async function sendAgentOrderEmail(user, vendorName, data) {
+  const { subject, html } = await agentOrderEmail(user, vendorName, data);
   const result = await sendViaResend({ to: user.email, subject, html });
   await logEmail({ vendorId: null, orderId: null, type: "VENDOR_STAFF_INVITE", to: user.email, subject, result });
   return result;

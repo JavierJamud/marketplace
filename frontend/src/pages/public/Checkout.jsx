@@ -430,6 +430,7 @@ export default function Checkout() {
         loyaltyPoints: order.loyaltyPointsRedeemed ?? 0,
         loyaltyDiscount,
         loyaltyCurrency,
+        autoCancelAt: order.autoCancelAt ?? null,
         customerName: form.customerName,
         customerPhone: form.customerPhone,
         recipient: form.forSomeoneElse
@@ -602,6 +603,12 @@ export default function Checkout() {
               {showWhatsappCta ? " por WhatsApp o por teléfono" : ""} al <span className="font-semibold text-on-surface">{confirmedInfo.customerPhone}</span>.
             </li>
             <li>La tienda atiende los pedidos en el orden en que van llegando. Te pedimos paciencia: te van a contactar.</li>
+            {confirmedInfo.autoCancelAt && (
+              <li>
+                Si la tienda no confirma ni responde tu pedido antes del{" "}
+                <span className="font-semibold text-on-surface">{new Date(confirmedInfo.autoCancelAt).toLocaleString("es-CU", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}</span>, el sistema lo cancela solo y te avisamos.
+              </li>
+            )}
           </ul>
         </div>
 
@@ -749,26 +756,32 @@ export default function Checkout() {
                     <PhoneInput anyCountry label="Teléfono de quien recibe *" value={form.recipientPhone} onChange={(val) => setForm((f) => ({ ...f, recipientPhone: val }))} />
                   </div>
                   {/* Documento de quien recibe: la tienda lo comprueba al entregar, así el pedido llega a la persona correcta. */}
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-                    <select
-                      aria-label="Tipo de documento de quien recibe"
-                      value={form.recipientIdType}
-                      onChange={(e) => setForm((f) => ({ ...f, recipientIdType: e.target.value }))}
-                      className="h-11 w-full rounded border border-outline-variant bg-surface-container-lowest px-2.5 text-body-md outline-none focus:border-tertiary-accent"
-                    >
+                  <div className="grid gap-2">
+                    <div role="radiogroup" aria-label="Tipo de documento de quien recibe" className="grid gap-1.5">
                       {ID_TYPES.map((t) => (
-                        <option key={t.id} value={t.id}>
+                        <label
+                          key={t.id}
+                          className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded border px-3 text-body-md ${form.recipientIdType === t.id ? "border-tertiary-accent bg-tertiary-accent/5 font-semibold" : "border-outline-variant bg-surface-container-lowest"}`}
+                        >
+                          <input
+                            type="radio"
+                            name="co-recibe-tipo-doc"
+                            value={t.id}
+                            checked={form.recipientIdType === t.id}
+                            onChange={() => setForm((f) => ({ ...f, recipientIdType: t.id, recipientIdNumber: "" }))}
+                            className="h-4 w-4 accent-tertiary-accent"
+                          />
                           {t.label}
-                        </option>
+                        </label>
                       ))}
-                    </select>
+                    </div>
                     <input
                       id="co-recibe-documento"
                       aria-label="Número de documento de quien recibe"
                       aria-invalid={!!recipientIdError}
                       inputMode={form.recipientIdType === "CU_ID" ? "numeric" : "text"}
                       maxLength={form.recipientIdType === "CU_ID" ? 11 : 20}
-                      placeholder={form.recipientIdType === "CU_ID" ? "Número de carné (11 dígitos) *" : "Número del documento *"}
+                      placeholder={form.recipientIdType === "CU_ID" ? "Número de carné (11 dígitos) *" : form.recipientIdType === "PASSPORT" ? "Número de pasaporte *" : "Número del documento *"}
                       value={form.recipientIdNumber}
                       onChange={(e) => setForm((f) => ({ ...f, recipientIdNumber: e.target.value.replace(/[^A-Za-z0-9]/g, "") }))}
                       className={`h-11 w-full rounded border bg-surface-container-lowest px-3.5 text-body-md outline-none focus:border-tertiary-accent ${recipientIdError ? "border-error" : "border-outline-variant"}`}
@@ -953,7 +966,7 @@ export default function Checkout() {
 
         {/* Order Summary Right Pane */}
         <div className="md:col-span-5">
-          <div className="sticky top-20 rounded-xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
+          <div className="rounded-xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
             <h2 className="mb-4 text-title-lg font-bold text-on-surface">Resumen del pedido</h2>
             <div className="mb-4 flex flex-col gap-3 max-h-[300px] overflow-y-auto pr-1">
               {items.map((item) => {

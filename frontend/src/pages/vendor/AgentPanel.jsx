@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { Copy, Plus, Share2 } from "lucide-react";
 import { api } from "../../lib/api.js";
 import toast from "../../lib/toast.jsx";
@@ -40,7 +41,9 @@ function Chip({ map, status }) {
 // propone. Todo está organizado en pestañas; el fondo siempre se ve también en el menú.
 export default function AgentPanel() {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState("fondo");
+  // Los avisos de pedido abren la pestaña de pedidos (?tab=pedidos).
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState(["fondo", "pedidos", "propuestas"].includes(searchParams.get("tab")) ? searchParams.get("tab") : "fondo");
   const [proposing, setProposing] = useState(false);
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["my-agent-panel"],

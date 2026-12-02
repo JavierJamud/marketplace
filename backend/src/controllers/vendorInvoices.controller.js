@@ -8,7 +8,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { staffSectionLevel } from "../middleware/requireVendorAccess.js";
-import { staffPointOfRequest } from "../lib/staffPoint.js";
+import { ownOrdersAgentId, staffPointOfRequest } from "../lib/staffPoint.js";
 import { registerPoint, registerPoints } from "../lib/posPoint.js";
 import { allCodes } from "../lib/catalog.js";
 import { assertPlanAllowsWithUpsell } from "../lib/planUpsell.js";
@@ -95,6 +95,7 @@ async function context(req) {
   const sections = staff?.allowedSections ?? [];
   const manage = (s) => sections.includes(s) && staffSectionLevel(staff, s) === "manage";
   const point = await staffPointOfRequest(req);
+  const ownAgentId = await ownOrdersAgentId(req.user);
   const settings = await service.getSettingsRow(vendor.id);
   const ordersOnly = !owner && !sections.includes("facturas");
   // Un usuario del equipo con su propia firma registrada: firma las facturas con ella y con su nombre y cargo.
@@ -107,14 +108,16 @@ async function context(req) {
     settings,
     ordersOnly,
     // Facturas sueltas (sin pedido) y facturas de pedido.
-    canManual: owner || manage("facturas"),
+    canManual: !ownAgentId && (owner || manage("facturas")),
     canOrder: owner || manage("facturas") || manage("pedidos"),
     own,
+    ownAgentId,
     rights: { owner, userId: req.user.id, own, staffCanUseOwner: !!settings.staffCanUseSignature, useSaved: owner || !!settings.staffCanUseSignature || !!own },
     // Filtro de lo que puede ver.
     where: {
       vendorId: vendor.id,
-      ...(ordersOnly ? { orderId: { not: null } } : {}),
+      ...(ordersOnly || ownAgentId ? { orderId: { not: null } } : {}),
+      ...(ownAgentId ? { order: { agentId: ownAgentId } } : {}),
       ...(point ? (point.isMain ? { OR: [{ pointId: null }, { pointId: point.id }] } : { pointId: point.id }) : {}),
     },
   };
@@ -299,7 +302,7 @@ export async function getOrderInvoice(req, res) {
   const ctx = await context(req);
   const existing = await prisma.invoice.findFirst({ where: { AND: [ctx.where, { orderId: req.params.orderId, deletionRequestedAt: null }] }, select: { id: true } });
   if (existing) return res.json({ invoice: detail(ctx, await findInvoice(ctx, existing.id)), draft: null });
-  const order = await service.loadOrder(ctx.vendor.id, req.params.orderId, ctx.point);
+  const order = await service.loadOrder(ctx.vendor.id, req.params.orderId, ctx.point, ctx.ownAgentId);
   assertCan(ctx, order.id);
   res.json({ invoice: null, draft: await service.draftFromOrder(order) });
 }
@@ -313,7 +316,7 @@ export async function previewInvoice(req, res) {
   const existing = invoiceId ? await findInvoice(ctx, String(invoiceId)) : null;
   const orderId = existing ? existing.orderId : data.orderId;
   assertCan(ctx, orderId);
-  const order = !existing && orderId ? await service.loadOrder(ctx.vendor.id, orderId, ctx.point) : existing?.orderId ? { id: existing.orderId, code: existing.orderCode } : null;
+  const order = !existing && orderId ? await service.loadOrder(ctx.vendor.id, orderId, ctx.point, ctx.ownAgentId) : existing?.orderId ? { id: existing.orderId, code: existing.orderCode } : null;
   const point = order
     ? existing
       ? existing.pointId ? { id: existing.pointId, name: existing.pointName } : null
@@ -337,8 +340,10 @@ export async function createInvoice(req, res) {
   const ctx = await context(req);
   const data = invoiceSchema.parse(req.body);
   await assertCurrencies(data);
+  // Toda factura nace de un pedido: sin número de pedido no se emite.
+  if (!data.orderId) throw new AppError("Toda factura necesita un pedido ya entregado o recogido. Emítela desde el botón Factura del pedido.", 400);
   assertCan(ctx, data.orderId);
-  const order = data.orderId ? await service.loadOrder(ctx.vendor.id, data.orderId, ctx.point) : null;
+  const order = await service.loadOrder(ctx.vendor.id, data.orderId, ctx.point, ctx.ownAgentId);
   const point = order ? (order.pointId ? { id: order.pointId, name: order.pointName } : null) : await pointFor(ctx, data.pointId);
   const invoice = await service.createInvoice({ vendor: ctx.vendor, input: data, order, point, rights: ctx.rights, userId: req.user.id });
   log(req, ctx, "invoice_generated", invoice, "Emitió la factura");

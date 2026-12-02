@@ -2,10 +2,11 @@
 //  - CU_ID, carné de identidad cubano: 11 números; los 6 primeros son la fecha de nacimiento (AAMMDD) y tiene que existir.
 //  - OTHER, pasaporte u otro documento: 6 a 20 letras o números.
 export const ID_TYPES = [
-  { id: "CU_ID", label: "Carné de identidad (Cuba)" },
-  { id: "OTHER", label: "Pasaporte u otro documento" },
+  { id: "CU_ID", label: "Carné de identidad (DNI)" },
+  { id: "PASSPORT", label: "Pasaporte" },
+  { id: "OTHER", label: "Otro documento" },
 ];
-export const ID_TYPE_LABEL = { CU_ID: "Carné de identidad", OTHER: "Documento" };
+export const ID_TYPE_LABEL = { CU_ID: "Carné de identidad", PASSPORT: "Pasaporte", OTHER: "Documento" };
 
 export function isValidCubanId(value) {
   const v = String(value ?? "").replace(/\s+/g, "");

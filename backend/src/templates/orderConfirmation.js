@@ -13,6 +13,9 @@ export async function orderConfirmationEmail(order) {
   const subject = `Pedido ${order.code} recibido en ${order.vendor.companyName}`;
   const itemsWithImages = order.items.map((i) => ({ ...i, imageUrl: resolveAssetUrl(i.product?.images?.[0]) }));
   const subtotal = order.items.reduce((s, i) => s + Number(i.price) * i.quantity, 0);
+  const { getOrderFollowUpPolicy } = await import("../controllers/settings.controller.js");
+  const { projectedAutoCancelAt } = await import("../services/orderFollowUp.service.js");
+  const autoCancelAt = projectedAutoCancelAt({ ...order, status: order.status ?? "NEW" }, await getOrderFollowUpPolicy());
   const whatsapp = order.vendor.whatsapp ? String(order.vendor.whatsapp).replace(/\D/g, "") : null;
   const html = await emailShell({
     preview: `Recibimos tu pedido ${order.code}: ${orderGrandTotal(order)} en ${order.vendor.companyName}`,
@@ -46,6 +49,7 @@ export async function orderConfirmationEmail(order) {
         ["Pago", channelLabel(order.channel)],
         ["Tus datos", [esc(order.customerName), esc(order.customerPhone), esc(order.customerEmail)].filter(Boolean).join(" · ")],
       ])}
+      ${autoCancelAt ? smallNote(`Si la tienda no confirma ni responde tu pedido antes del <strong>${esc(autoCancelAt.toLocaleString("es-CU", { dateStyle: "long", timeStyle: "short", timeZone: "America/Havana" }))}</strong> (hora de Cuba), el sistema lo cancela solo y te avisamos.`) : ""}
       ${ctaButton("Rastrear mi pedido", `${env.frontendUrl}/rastrear-pedido?pedido=${encodeURIComponent(order.code)}`)}
       ${whatsapp ? smallNote(`¿Dudas sobre ${pickupPlace(order) ? "la recogida" : "la entrega"}? Escribe a la tienda por WhatsApp: <a href="https://wa.me/${whatsapp}" style="color:#337475;">+${whatsapp}</a>`) : ""}
     `,

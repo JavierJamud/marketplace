@@ -127,8 +127,14 @@ export function NewRegularOrderPopup({ vendor, enabled = true, staffSectionPermi
           </p>
         )}
         {order.customerName && (
-          <p className="mb-3 text-[13px] text-on-surface-variant">
+          <p className={`${order.agentName ? "mb-1.5" : "mb-3"} text-[13px] text-on-surface-variant`}>
             Pidió: <span className="font-semibold text-on-surface">{order.customerName}</span>
+          </p>
+        )}
+        {order.agentName && (
+          <p className="mb-3 rounded-md bg-tertiary-accent/10 px-2.5 py-1.5 text-[13px] text-on-surface-variant">
+            Vinculado a su agente de ventas: <span className="font-semibold text-on-surface">{order.agentName}</span>
+            {order.agentCode ? <span className="text-outline"> ({order.agentCode})</span> : null}
           </p>
         )}
 

@@ -2,6 +2,8 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { channelLabel } from "../lib/catalog.js";
+import { getOrderFollowUpPolicy } from "./settings.controller.js";
+import { projectedAutoCancelAt } from "../services/orderFollowUp.service.js";
 import { orderCurrency, money, orderShippingText, orderGrandTotal, deliveryPlace, pickupPlace } from "../lib/orderSummary.js";
 
 // Rastreo público de un pedido (/rastrear-pedido), sin cuenta: hace falta el correo con el que se hizo Y el número del pedido.
@@ -77,6 +79,8 @@ export async function trackOrder(req, res) {
       code: order.code,
       status: order.status,
       createdAt: order.createdAt,
+      // Si la tienda no lo confirma ni lo responde antes de esta fecha, el sistema lo cancela solo.
+      autoCancelAt: projectedAutoCancelAt(order, await getOrderFollowUpPolicy()),
       // Fechas de cada paso del avance (null si todavía no pasó).
       steps: { received: order.createdAt, confirmed: at("CONFIRMED") ?? at("PREPARING"), onTheWay: at("READY"), delivered: at("DELIVERED"), cancelled: lastAt("CANCELLED", "AUTO_CANCELLED") },
       cancelReason: order.status === "CANCELLED" ? String(order.cancelReason ?? "").replace(/^Cancelado por el cliente:\s*/, "") || null : null,

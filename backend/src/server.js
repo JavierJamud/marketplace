@@ -6,6 +6,7 @@ import { startVerificationPaymentJob, startVerificationApprovalExpiryJob } from 
 import { startCustomerListingExpiryJob } from "./jobs/customerListingExpiry.job.js";
 import { startContentCleanupJob } from "./jobs/contentCleanup.job.js";
 import { startAgentCommissionsJob } from "./jobs/agentCommissions.job.js";
+import { startAgentOrderAlertsJob } from "./jobs/agentOrderAlerts.job.js";
 import { startFraudReportsJob } from "./jobs/fraudReports.job.js";
 import { startAiHealthCheckJob } from "./jobs/aiHealthCheck.job.js";
 import { startAiChatbotAvailabilityJob } from "./jobs/aiChatbotAvailability.job.js";
@@ -89,6 +90,7 @@ process.on("uncaughtException", (err) => {
 startCustomerListingExpiryJob();
 startContentCleanupJob();
 startAgentCommissionsJob();
+startAgentOrderAlertsJob();
 // Bloque 62: primer cron real del proyecto — recordatorio de inactividad,
 // suspensión automática a los 90 días y re-enganche de clientes.
 startVendorLifecycleJob();

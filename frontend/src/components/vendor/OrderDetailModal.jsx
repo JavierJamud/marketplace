@@ -102,7 +102,7 @@ export function OrderDetailModal({ order, onClose }) {
                 {o.recipientPhone && <> · <a href={waLink(o.recipientPhone)} target="_blank" rel="noreferrer" className="font-semibold text-tertiary-accent underline">{o.recipientPhone}</a></>}
                 {o.recipientIdNumber && (
                   <div>
-                    <span className="font-semibold text-on-surface">{o.recipientIdType === "CU_ID" ? "Carné de identidad" : "Documento"}:</span> {o.recipientIdNumber}{" "}
+                    <span className="font-semibold text-on-surface">{o.recipientIdType === "CU_ID" ? "Carné de identidad" : o.recipientIdType === "PASSPORT" ? "Pasaporte" : "Documento"}:</span> {o.recipientIdNumber}{" "}
                     <span className="text-outline">(compruébalo al entregar)</span>
                   </div>
                 )}

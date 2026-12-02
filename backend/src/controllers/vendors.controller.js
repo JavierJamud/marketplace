@@ -1,4 +1,4 @@
-import { orderIsAtPoint, staffPointOfRequest } from "../lib/staffPoint.js";
+import { orderIsAtPoint, ownOrdersAgentId, staffPointOfRequest } from "../lib/staffPoint.js";
 import { presentProducts, priceWhere, vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { storeProductsWhere, storeSections } from "../lib/storeSections.js";
 import { logVendorLifecycle, LIFECYCLE_ACTIONS } from "../lib/vendorLifecycle.js";
@@ -776,7 +776,7 @@ export async function searchMyVendor(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   // Un usuario del equipo solo encuentra lo de las secciones que tiene asignadas (el dueño, todo).
   const sections = req.vendorStaff ? req.vendorStaff.allowedSections : null;
-  res.json(await searchVendorPanel(vendor, req.query.q, sections, await staffPointOfRequest(req)));
+  res.json(await searchVendorPanel(vendor, req.query.q, sections, await staffPointOfRequest(req), await ownOrdersAgentId(req.user)));
 }
 
 // Bloque 17 (auditoría de seguridad): este endpoint era el único de todo el
@@ -1911,10 +1911,19 @@ export async function markMyMessagesRead(req, res) {
 // A diferencia del chat, esto no exige KYC APPROVED — son avisos sobre el
 // propio ciclo de verificación, así que tienen que verse desde REGULAR.
 
+// Qué avisos de la campana ve cada persona. Los personales (un pedido con el código de un agente) son solo de su dueño. El
+// dueño ve los de la tienda; el equipo, los de la tienda que no son del dueño más los suyos; y quien solo ve lo suyo, solo los suyos.
+async function notificationScope(user) {
+  if (user.role !== "VENDOR_STAFF") return { userId: null };
+  if (await ownOrdersAgentId(user)) return { userId: user.id };
+  return { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES }, OR: [{ userId: null }, { userId: user.id }] };
+}
+
+
 export async function listMyNotifications(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   // Los avisos de supervisión, de pagos de comisiones y de datos del equipo son solo del dueño.
-  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  const forThisUser = await notificationScope(req.user);
 
   const [notifications, unreadCount] = await Promise.all([
     // Solo las pendientes: las ya atendidas (abiertas o resueltas) no se muestran.
@@ -1939,7 +1948,7 @@ const isOrderNotice = (type) => type === "NEW_ORDER" || String(type).startsWith(
 export async function markMyNotificationsRead(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
 
-  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  const forThisUser = await notificationScope(req.user);
   await prisma.vendorNotification.updateMany({ where: { vendorId: vendor.id, readAt: null, ...forThisUser }, data: { readAt: new Date() } });
   res.status(204).end();
 }
@@ -1947,14 +1956,14 @@ export async function markMyNotificationsRead(req, res) {
 // La notificación se da por atendida cuando el vendedor la abre; deja de mostrarse en la campanita.
 export async function resolveMyNotification(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  const forThisUser = await notificationScope(req.user);
   await prisma.vendorNotification.updateMany({ where: { id: req.params.id, vendorId: vendor.id, resolvedAt: null, ...forThisUser }, data: { resolvedAt: new Date(), readAt: new Date() } });
   res.status(204).end();
 }
 
 export async function resolveAllMyNotifications(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  const forThisUser = await notificationScope(req.user);
   await prisma.vendorNotification.updateMany({ where: { vendorId: vendor.id, resolvedAt: null, ...forThisUser }, data: { resolvedAt: new Date(), readAt: new Date() } });
   res.status(204).end();
 }

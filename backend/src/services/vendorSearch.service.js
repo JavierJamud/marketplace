@@ -169,14 +169,16 @@ const shapeProduct = (p, q) => ({
 });
 
 // `point`: personal asignado a un punto de venta; de pedidos y ventas de caja solo encuentra los suyos.
-export async function searchVendorPanel(vendor, rawQ, sections, point = null) {
+// `ownAgentId`: agente que solo ve los pedidos con su código: solo encuentra esos pedidos y los productos; nada de clientes, caja,
+// mesas ni los pedidos de los demás.
+export async function searchVendorPanel(vendor, rawQ, sections, point = null, ownAgentId = null) {
   const q = String(rawQ ?? "").trim().slice(0, 80);
   // Secciones que dependen del plan (caja, códigos, ofertas de tienda): sin el interruptor no se busca en ellas, aunque la
   // tienda guarde datos de cuando su plan las traía. Es el mismo criterio del menú del panel (planFeaturesOf),
   // así el buscador nunca lleva a una pantalla que el plan bloquea.
   const features = planFeaturesOf(await getPlanConfig(vendor.planType));
   const planHas = (flag) => !!features[flag];
-  const can = (key) => !sections || sections.includes(key);
+  const can = (key) => (!sections || sections.includes(key)) && (!ownAgentId || ["pedidos", "productos"].includes(key));
   const empty = { orders: [], tableOrders: [], products: [], productTotal: 0, statusFilter: null, posSales: [], customers: [], discountCodes: [], storeOffers: [], reviews: [] };
   if (q.length < 2) return empty;
   const like = { contains: q, mode: "insensitive" };
@@ -217,14 +219,14 @@ export async function searchVendorPanel(vendor, rawQ, sections, point = null) {
 
   if (can("pedidos")) {
     tasks.orders = prisma.order.findMany({
-      where: { vendorId, OR: [{ code: like }, { customerName: like }, { customerPhone: like }, { customerEmail: like }], ...(point ? { AND: [orderWhereAtPoint(point)] } : {}) },
+      where: { vendorId, OR: [{ code: like }, { customerName: like }, { customerPhone: like }, { customerEmail: like }], ...(ownAgentId ? { agentId: ownAgentId } : {}), ...(point ? { AND: [orderWhereAtPoint(point)] } : {}) },
       select: { id: true, code: true, customerName: true, total: true, status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       take: LIMIT,
     });
   }
 
-  if ((can("pedidos") || can("mesas")) && vendor.isRestaurant && (!point || point.isMain)) {
+  if ((can("pedidos") || can("mesas")) && !ownAgentId && vendor.isRestaurant && (!point || point.isMain)) {
     tasks.tableOrders = prisma.tableOrder.findMany({
       where: { table: { vendorId }, OR: [...(isNumeric ? [{ orderNumber: Math.trunc(asNumber) }] : []), { customerName: like }] },
       include: { table: true },

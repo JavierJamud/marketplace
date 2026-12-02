@@ -20,8 +20,21 @@ export const staffPointOfRequest = (req) => (req.user?.role === "VENDOR_STAFF" ?
 export const orderWhereAtPoint = (point) => (point.isMain ? { OR: [{ pointId: null }, { pointId: point.id }] } : { pointId: point.id });
 export const orderIsAtPoint = (order, point) => (point.isMain ? !order.pointId || order.pointId === point.id : order.pointId === point.id);
 
-// Rutas /orders/:id: un pedido de otro punto se responde como si no existiera.
+// Personal que solo ve los pedidos que llevan SU código de agente. Devuelve su id de VendorStaff, o null si no tiene esa
+// restricción (dueño, admin y el resto del equipo). Nada de lo demás de la tienda se le muestra: ni lista, ni facturas, ni búsqueda.
+export async function ownOrdersAgentId(user) {
+  if (user?.role !== "VENDOR_STAFF") return null;
+  const staff = await prisma.vendorStaff.findUnique({ where: { userId: user.id }, select: { id: true, ordersOnlyOwn: true } });
+  return staff?.ordersOnlyOwn ? staff.id : null;
+}
+
+// Rutas /orders/:id: un pedido de otro punto, o de otro agente, se responde como si no existiera.
 export async function scopeStaffOrder(req, _res, next) {
+  const ownAgentId = await ownOrdersAgentId(req.user);
+  if (ownAgentId) {
+    const own = await prisma.order.findUnique({ where: { id: req.params.id }, select: { agentId: true } });
+    if (own?.agentId !== ownAgentId) throw new AppError("Pedido no encontrado.", 404);
+  }
   const point = await staffPointOfRequest(req);
   if (!point) return next();
   const order = await prisma.order.findUnique({ where: { id: req.params.id }, select: { pointId: true, vendorId: true } });

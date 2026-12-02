@@ -82,3 +82,25 @@ export async function staffPayoutResolvedEmail(user, vendorName, { paid, amountL
   });
   return { subject, html };
 }
+
+// Pedido hecho con el código de un agente. Solo se manda cuando el WhatsApp no salió o no llegó en unas horas. Sin teléfono ni
+// dirección del cliente.
+export async function agentOrderEmail(user, vendorName, { code, customer, items, more, total, url }) {
+  const { siteName } = await getBrandSettings();
+  const subject = `Pedido ${code} con tu código · ${vendorName}`;
+  const list = items.map((i) => `<li>${esc(i)}</li>`).join("") + (more ? `<li>y ${more} más</li>` : "");
+  const html = await emailShell({
+    preview: `Un cliente compró en ${vendorName} con tu código de agente`,
+    title: "Un cliente compró con tu código",
+    badge: { label: "Pedido nuevo", color: "#337475" },
+    storeName: siteName,
+    bodyMjml: `
+      ${paragraph(`Hola <strong>${esc(user.fullName)}</strong>, <strong>${esc(customer)}</strong> hizo el pedido <strong>${esc(code)}</strong> en <strong>${esc(vendorName)}</strong> con tu código de agente.`)}
+      <mj-text font-size="14px" line-height="22px"><ul>${list}</ul></mj-text>
+      ${paragraph(`Total: <strong>${esc(total)}</strong>`)}
+      ${ctaButton("Ver mis ventas", url)}
+      ${smallNote("Te escribimos por correo porque el aviso por WhatsApp no pudo llegar. Solo ves los pedidos que llevan tu código.")}
+    `,
+  });
+  return { subject, html };
+}

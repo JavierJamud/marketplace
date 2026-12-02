@@ -4,7 +4,7 @@ import { prisma } from "./prisma.js";
 // Resumen de un pedido para avisos (push, en vivo) y correos: total en la moneda real del pedido (no siempre CUP), productos,
 // quién recibe y dónde. Un solo lugar para que el aviso del teléfono, la tarjeta en pantalla y los correos digan lo mismo.
 
-export const ID_TYPE_LABEL = { CU_ID: "Carné de identidad", OTHER: "Documento" };
+export const ID_TYPE_LABEL = { CU_ID: "Carné de identidad", PASSPORT: "Pasaporte", OTHER: "Documento" };
 
 // Moneda del pedido: la de sus productos (una tienda vende en una sola moneda; si no hay dato, CUP).
 export function orderCurrency(order) {
@@ -43,7 +43,7 @@ export function isValidOtherId(value) {
 }
 
 export function isValidIdNumber(type, value) {
-  return type === "CU_ID" ? isValidCubanId(value) : type === "OTHER" ? isValidOtherId(value) : false;
+  return type === "CU_ID" ? isValidCubanId(value) : type === "OTHER" || type === "PASSPORT" ? isValidOtherId(value) : false;
 }
 
 // Pedido para recoger: nombre y dirección del punto (shippingAddress empieza con "Recogida en ").
@@ -77,6 +77,8 @@ export async function orderNoticeDetail(order) {
     recipient: order.recipientName ? { name: order.recipientName, phone: order.recipientPhone ?? null } : null,
     // Tiendas con puntos de venta: de cuál sale y, si el cliente recoge, dónde.
     point: order.pointName ?? null,
+    // Si el cliente compró con el código de un agente de la tienda: a quién está vinculado el pedido.
+    agent: order.agentName ? { name: order.agentName, code: order.agentCode ?? null } : null,
     pickup: order.fulfillment === "PICKUP" ? order.shippingAddress ?? `Recogida en ${order.pointName}` : null,
     place: order.fulfillment === "PICKUP" ? null : place,
     image: firstImage,

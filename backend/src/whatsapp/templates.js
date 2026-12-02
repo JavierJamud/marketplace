@@ -103,6 +103,7 @@ function storeNewOrder({ detail, url }) {
     detail.buyer ? `Cliente: ${clean(detail.buyer, 60)}` : null,
     detail.recipient?.name ? `Recibe: ${clean(detail.recipient.name, 60)}${detail.recipient.phone ? ` (${clean(detail.recipient.phone, 20)})` : ""}` : null,
     detail.point ? `Punto de venta: ${clean(detail.point, 60)}` : null,
+    detail.agent?.name ? `Vinculado a su agente de ventas: ${clean(detail.agent.name, 60)}${detail.agent.code ? ` (${clean(detail.agent.code, 12)})` : ""}` : null,
     detail.pickup ? clean(detail.pickup, 160) : null,
     detail.place ? `Entrega: ${clean(detail.place, 100)}` : null,
     "",
@@ -611,6 +612,19 @@ export function staffInviteText({ name, storeName, url, agentCode }, ref) {
     "Entra con tu correo, crea tu contraseña, tómate una foto y confirma tus datos para empezar.",
     agentCode ? `Tu código de agente: *${agentCode}*` : null,
     url ? link(url) : null,
+  ], ref);
+}
+
+// Pedido hecho con el código de un agente. Sin teléfono ni dirección del cliente: el agente solo ve lo de sus ventas.
+export function agentOrderText({ code, customer, items, more, total, url }, ref) {
+  return withFooter([
+    heading("🛒", "Pedido con tu código"),
+    `${clean(code, 30)} · ${clean(customer, 40)}`,
+    ...items.map((i) => `• ${clean(i, 70)}`),
+    ...(more ? [`y ${more} más`] : []),
+    `Total: *${clean(total, 80)}*`,
+    "",
+    `Míralo en tu panel: ${link(url)}`,
   ], ref);
 }
 

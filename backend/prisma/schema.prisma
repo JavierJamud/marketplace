@@ -1824,6 +1824,10 @@ model VendorStaff {
   // Firma digital propia (PNG), que el usuario registra una vez en su perfil. Va en las facturas que él emite. Privada.
   signature          Bytes?
   signatureUpdatedAt DateTime?
+  // Solo ve los pedidos que llevan SU código de agente: ni la lista, ni los avisos, ni las facturas, ni el buscador muestran los
+  // demás pedidos de la tienda. Si la tienda lo marca, sus avisos de pedido nuevo son solo de esos pedidos.
+  ordersOnlyOwn   Boolean  @default(false)
+  orderAlerts     AgentOrderAlert[]
   agentOrders     Order[]
   orderDrafts     AgentOrderDraft[]
   walletEntries   StaffWalletEntry[]
@@ -3424,6 +3428,8 @@ enum VendorNotificationType {
   STAFF_PAYOUT_REQUEST
   // Fase 3: la firma de un movimiento de la billetera no coincide (alguien lo cambió fuera del sistema).
   WALLET_TAMPERED
+  // Un cliente compró con el código de un agente: aviso solo de ese agente.
+  AGENT_ORDER_RECEIVED
   // Fase 4: algo que hizo un usuario del equipo con dinero o inventario (supervisión para el dueño).
   STAFF_ACTIVITY
   // Soporte pide entrar al panel con permiso de la tienda (lib/supportAccess.js).
@@ -3579,6 +3585,9 @@ model VendorNotification {
   title     String
   body      String
   readAt    DateTime?
+  // Si trae un usuario, el aviso es solo de esa persona (por ejemplo, un pedido hecho con su código de agente). Sin usuario es
+  // de la tienda y lo ven el dueño y el equipo.
+  userId    String?
   // Atendida: el vendedor la abrió o se resolvió lo que avisaba. Deja de mostrarse en la campanita.
   resolvedAt DateTime?
   // Código del pedido al que se refiere (avisos de pedido nuevo), para resolverla sola al confirmar o anular el pedido.
@@ -3588,6 +3597,25 @@ model VendorNotification {
   vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
   @@index([vendorId, resolvedAt])
+  @@index([userId, resolvedAt])
+}
+
+// Aviso de un pedido hecho con el código de un agente. Primero va por WhatsApp; si ese mensaje no sale o no llega en unas horas,
+// se le manda por correo (jobs/agentOrderAlerts.job.js). status: PENDING | DONE (el WhatsApp salió) | EMAILED.
+model AgentOrderAlert {
+  id                String    @id @default(cuid())
+  orderId           String
+  vendorStaffId     String
+  whatsappMessageId String?
+  status            String    @default("PENDING")
+  emailReason       String?
+  emailedAt         DateTime?
+  createdAt         DateTime  @default(now())
+
+  vendorStaff VendorStaff @relation(fields: [vendorStaffId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, vendorStaffId])
+  @@index([status, createdAt])
 }
 
 // ---------------------------------------------------------------------------

@@ -857,12 +857,14 @@ export default function VendorOrders() {
                 <div className="flex flex-wrap gap-1.5">
                   {isSold && (
                     <>
+                      {o.status === "DELIVERED" && (
                       <button
                         onClick={() => openInvoice(o.raw)}
                         className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
                       >
                         <FileText className="h-3.5 w-3.5" /> Factura
                       </button>
+                      )}
                       <button
                         onClick={() => setDocTarget({ kind: "warranty", order: o.raw })}
                         className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"

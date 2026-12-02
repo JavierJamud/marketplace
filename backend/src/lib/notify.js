@@ -91,7 +91,9 @@ export async function notifyVendor(vendorId, payload) {
   // Un pedido nuevo también llega al WhatsApp del personal que tiene activados esos avisos (y confirmó su número).
   void enqueueStaffOrderNotices(vendorId, payload, payload.orderPointId).catch((err) => console.error("[whatsapp] aviso al personal:", err.message));
   const { orderPointId, ...rest } = payload;
-  const ids = await vendorUserIds(vendorId);
+  // Quien solo ve los pedidos con su código no recibe los avisos generales de la tienda: los suyos van aparte.
+  const onlyOwn = new Set((await prisma.vendorStaff.findMany({ where: { vendorId, ordersOnlyOwn: true }, select: { userId: true } })).map((s) => s.userId));
+  const ids = (await vendorUserIds(vendorId)).filter((id) => !onlyOwn.has(id));
   await notifyUsers(orderPointId === undefined ? ids : await withoutOtherPoints(ids, vendorId, orderPointId), rest);
 }
 
@@ -147,7 +149,7 @@ const VENDOR_NOTIF_CATEGORY = {
   NEW_ORDER: "orders", ORDER_CANCELLED_BY_CUSTOMER: "orders", ORDER_EDITED_BY_CUSTOMER: "orders", ORDER_OVERDUE: "orders", SUPPORT_CASE: "orders",
   ORDER_REMINDER: "orders", ORDER_CANCEL_WARNING: "orders", ORDER_AUTO_CANCELLED: "orders", ORDER_DELAYED: "orders",
   NEW_CUSTOMER: "customers", NEW_MESSAGE: "messages", LOW_STOCK: "stock", VENDOR_STAFF_OUT_OF_STOCK: "stock",
-  GROWTH_TIP: "growth",
+  GROWTH_TIP: "growth", AGENT_ORDER_RECEIVED: "orders",
 };
 // Bloque 160: el tipo de WhatsApp de algunos avisos no sale de su categoría (ver whatsapp/outbox.js, vendorNoticeKind).
 const VENDOR_NOTIF_WHATSAPP = { INACTIVITY_WARNING: "VENDOR:inactivity", GROWTH_TIP: "VENDOR:growth" };
@@ -157,6 +159,7 @@ const VENDOR_NOTIF_URL = {
   VENDOR_STAFF_OUT_OF_STOCK: "/vendedor/usuarios", SUPPORT_CASE: "/vendedor/pedidos",
   ORDER_REMINDER: "/vendedor/pedidos", ORDER_CANCEL_WARNING: "/vendedor/pedidos", ORDER_AUTO_CANCELLED: "/vendedor/pedidos", ORDER_DELAYED: "/vendedor/pedidos",
   SUPPORT_ACCESS: "/vendedor", STAFF_REVIEW_REQUEST: "/vendedor/usuarios", STAFF_JOINED: "/vendedor/usuarios", AGENT_ORDER_PENDING: "/vendedor/pedidos", STAFF_PAYOUT_REQUEST: "/vendedor/usuarios",
+  AGENT_ORDER_RECEIVED: "/vendedor/mis-ventas?tab=pedidos",
 };
 // refCode de los avisos de cobro de un plan sin insignia (planBilling.service.js): son ADMIN_NOTICE, pero llevan a
 // Suscripción, donde se paga, y comparten etiqueta para que cada aviso de cobro reemplace al anterior en el teléfono.
@@ -196,6 +199,11 @@ async function onCreated({ model, args, result }) {
       // GROWTH_TIP lleva en refCode la ruta que abre (el producto para compartir, Productos...).
       const growthPath = result.type === "GROWTH_TIP" && String(result.refCode ?? "").startsWith("/") ? result.refCode : null;
       const link = growthPath ?? (followUp && result.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(result.refCode)}` : url);
+      // Aviso personal (un pedido con el código de un agente): solo a esa persona. El WhatsApp y el correo salen aparte
+      // (lib/agentOrderNotices.js), con su propio respaldo.
+      if (result.userId) {
+        return notifyUsers([result.userId], { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: "high", type: result.type, whatsapp: false });
+      }
       // Avisos del equipo y de su dinero: solo al dueño (ni al teléfono ni a la campana de los demás usuarios).
       if (OWNER_ONLY_NOTIFICATION_TYPES.includes(result.type)) {
         const owner = await prisma.vendor.findUnique({ where: { id: result.vendorId }, select: { userId: true } });

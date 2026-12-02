@@ -1,4 +1,5 @@
-import { orderWhereAtPoint, staffPointOfRequest } from "../lib/staffPoint.js";
+import { orderWhereAtPoint, ownOrdersAgentId, staffPointOfRequest } from "../lib/staffPoint.js";
+import { notifyAgentOfOrder } from "../lib/agentOrderNotices.js";
 import { pickupAddress, pointOfOrder, pointShipping, resolveOrderPoint } from "../lib/salePointOrder.js";
 import { extraPointOf, returnPointStock, takePointStock } from "../lib/pointStock.js";
 import { decrementSizeStock, incrementSizeStock } from "../lib/productStock.js";
@@ -61,7 +62,7 @@ export const createOrderSchema = z.object({
   // Quien recibe, si no es quien compra. Si viene uno, tienen que venir los dos.
   recipientName: z.string().trim().min(2, "Falta el nombre de quien recibe.").max(80).regex(PERSON_NAME_REGEX, "El nombre de quien recibe solo puede llevar letras.").optional(),
   recipientPhone: z.string().regex(E164_REGEX, "Falta un teléfono válido de quien recibe.").optional(),
-  recipientIdType: z.enum(["CU_ID", "OTHER"]).optional(),
+  recipientIdType: z.enum(["CU_ID", "PASSPORT", "OTHER"]).optional(),
   recipientIdNumber: z.string().trim().max(30).optional(),
   customerEmail: z.string().email("Falta un correo válido.").max(254),
   // Topes de tamaño en todo lo que escribe el cliente: es una ruta pública. Sin ellos un pedido podía traer miles de líneas,
@@ -144,7 +145,9 @@ export async function createOrder(req, res) {
   const order = await placeOrder(data, { customerId, requestInfo: captureOrderRequest(req, data.clientInfo, "WEB") });
   // Al cliente no se le manda quién registró el pedido ni el id interno del agente.
   const { createdByUserId: _by, agentId: _agent, ...publicOrder } = order;
-  res.status(201).json({ order: publicOrder });
+  // Hasta cuándo espera la tienda antes de que el sistema cierre solo el pedido (se le dice al cliente).
+  const autoCancelAt = projectedAutoCancelAt(order, await getOrderFollowUpPolicy());
+  res.status(201).json({ order: { ...publicOrder, autoCancelAt } });
 }
 
 // Bloque 300: el registro del pedido vive aquí para que la web de Baznova y la API de socios
@@ -519,6 +522,7 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         `${order.code} · ${order.customerName ?? "Un cliente"}`,
         itemsLine(order.items),
         notice.point && `Punto de venta: ${notice.point}`,
+        order.agentName && `Vinculado a su agente de ventas: ${order.agentName}${order.agentCode ? ` (${order.agentCode})` : ""}`,
         [notice.pickup ?? (notice.place && `Entrega: ${notice.place}`), notice.recipient && `Recibe: ${notice.recipient.name}`].filter(Boolean).join(" · "),
         `Envío: ${notice.shipping}`,
       ]
@@ -526,6 +530,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         .join("\n"),
     },
   });
+  // Pedido con el código de un agente que solo ve lo suyo: se le avisa a él (panel, WhatsApp y, si no llega, correo).
+  if (order.agentId && source !== "AGENT") void notifyAgentOfOrder(order.id);
   if (customerId) {
     void notifyUsers([customerId], {
       category: "order_status",
@@ -669,8 +675,10 @@ export async function listMyOrders(req, res) {
   const tableScope = { table: { vendorId: vendor.id } };
   // Personal asignado a un punto: solo los pedidos de ese punto (las mesas son del principal).
   const atPoint = await staffPointOfRequest(req);
-  const pointWhere = atPoint ? orderWhereAtPoint(atPoint) : null;
-  const seesTables = !atPoint || atPoint.isMain;
+  // Agente que solo ve lo suyo: únicamente los pedidos con su código; ni mesas ni los demás pedidos de la tienda.
+  const ownAgentId = await ownOrdersAgentId(req.user);
+  const pointWhere = ownAgentId ? { agentId: ownAgentId, ...(atPoint ? orderWhereAtPoint(atPoint) : {}) } : atPoint ? orderWhereAtPoint(atPoint) : null;
+  const seesTables = !ownAgentId && (!atPoint || atPoint.isMain);
   // El pedido del enlace ya llegó en la primera respuesta (abajo): en una página se salta para no repetirlo.
   const skipId = paging ? query.include : undefined;
 
