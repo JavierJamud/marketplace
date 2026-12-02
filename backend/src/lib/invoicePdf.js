@@ -183,7 +183,8 @@ export async function generateInvoiceDocument(invoice, { preview = false, events
   invoice.items.forEach((item, index) => {
     const serials = item.serials ?? [];
     let extra = item.size ? `Talla: ${item.size}` : "";
-    if (serials.length && serials.length <= SERIALS_INLINE) extra = [extra, `N.º de serie: ${serials.join(", ")}`].filter(Boolean).join("\n");
+    // Un número de serie por línea, uno debajo del otro.
+    if (serials.length && serials.length <= SERIALS_INLINE) extra = [extra, serials.length === 1 ? `N.º de serie: ${serials[0]}` : `N.º de serie:\n${serials.map((s, k) => `${k + 1}. ${s}`).join("\n")}`].filter(Boolean).join("\n");
     else if (serials.length) {
       extra = [extra, `${serials.length} números de serie en el anexo`].filter(Boolean).join("\n");
       annex.push({ index: index + 1, item, serials });
@@ -309,14 +310,13 @@ export async function generateInvoiceDocument(invoice, { preview = false, events
       room(40);
       doc.font("Helvetica-Bold").fontSize(9.5).fillColor(INK).text(`Ítem ${index}. ${item.description}`, M, doc.y, { width: W });
       doc.y += 4;
-      const perRow = 4;
-      const cw = W / perRow;
-      for (let i = 0; i < serials.length; i += perRow) {
+      // Uno por línea, en una sola columna.
+      serials.forEach((s, i) => {
         room(13);
         const at = doc.y;
-        serials.slice(i, i + perRow).forEach((s, j) => doc.font("Courier").fontSize(8.5).fillColor(INK).text(`${i + j + 1}. ${s}`, M + j * cw, at, { width: cw - 6, lineBreak: false, ellipsis: true }));
+        doc.font("Courier").fontSize(8.5).fillColor(INK).text(`${i + 1}. ${s}`, M, at, { width: W, lineBreak: false, ellipsis: true });
         doc.y = at + 12.5;
-      }
+      });
       doc.y += 8;
     }
   }

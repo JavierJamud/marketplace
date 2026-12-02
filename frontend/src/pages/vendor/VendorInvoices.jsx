@@ -88,7 +88,7 @@ export default function VendorInvoices() {
             <EmptyState
               icon={ReceiptText}
               title={q ? "Ninguna factura coincide" : view === "suspendidas" ? "No hay facturas suspendidas" : "Todavía no hay facturas"}
-              description={q || view === "suspendidas" ? null : "Emítela desde un pedido ya entregado o recogido, con el botón Factura. Toda factura lleva el número de su pedido."}
+              description={q || view === "suspendidas" ? null : "Emítela desde un pedido ya vendido (en preparación, listo o entregado), con el botón Factura. Toda factura lleva el número de su pedido."}
             />
           )}
           <ul className="flex flex-col gap-2">

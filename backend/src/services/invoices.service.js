@@ -154,8 +154,7 @@ export async function loadOrder(vendorId, orderId, staffPoint, ownAgentId = null
   if (!order) throw new AppError("Pedido no encontrado.", 404);
   if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado. Confirma la venta antes de facturarlo.", 400);
   if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado o cancelado, no se puede facturar.", 400);
-  // Solo se factura lo ya entregado o recogido: con el pedido en preparación todavía puede cambiar.
-  if (order.status !== "DELIVERED") throw new AppError("Solo se puede emitir la factura de un pedido ya entregado o recogido. Este todavía se está preparando.", 400);
+  // Se factura desde que la venta está confirmada (en preparación, listo o entregado); no hace falta esperar a la entrega.
   return order;
 }
 

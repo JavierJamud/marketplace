@@ -342,7 +342,7 @@ export async function createInvoice(req, res) {
   const data = invoiceSchema.parse(req.body);
   await assertCurrencies(data);
   // Toda factura nace de un pedido: sin número de pedido no se emite.
-  if (!data.orderId) throw new AppError("Toda factura necesita un pedido ya entregado o recogido. Emítela desde el botón Factura del pedido.", 400);
+  if (!data.orderId) throw new AppError("Toda factura necesita un pedido confirmado. Emítela desde el botón Factura del pedido.", 400);
   assertCan(ctx, data.orderId);
   const order = await service.loadOrder(ctx.vendor.id, data.orderId, ctx.point, ctx.ownAgentId);
   const point = order ? (order.pointId ? { id: order.pointId, name: order.pointName } : null) : await pointFor(ctx, data.pointId);

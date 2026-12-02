@@ -23,8 +23,6 @@ async function loadConfirmedOrderForVendor(userId, orderId, { delivered = false 
   if (!order || order.vendorId !== vendor.id) throw new AppError("Pedido no encontrado.", 404);
   if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado — confirma la venta antes de generar la factura o garantía.", 400);
   if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado/cancelado, no se puede facturar.", 400);
-  // La factura solo se emite con el pedido ya entregado o recogido (la garantía puede darse antes).
-  if (delivered && order.status !== "DELIVERED") throw new AppError("Solo se puede emitir la factura de un pedido ya entregado o recogido. Este todavía se está preparando.", 400);
 
   // Los documentos llevan solo datos de la empresa (nunca los del titular), así que basta con la dirección de la empresa.
   const missing = [];
