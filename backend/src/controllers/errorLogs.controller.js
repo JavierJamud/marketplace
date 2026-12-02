@@ -41,6 +41,8 @@ export async function getUnresolvedErrorCount(_req, res) {
 // (mismo criterio que AdminSuggestions "Marcar como revisada").
 export async function resolveErrorLog(req, res) {
   const { id } = req.params;
-  const error = await prisma.errorLog.update({ where: { id }, data: { resolved: true } });
+  // Cómo se resolvió es opcional, pero es lo que el asistente aprende para la próxima vez.
+  const resolution = typeof req.body?.resolution === "string" ? req.body.resolution.trim().slice(0, 1000) || null : null;
+  const error = await prisma.errorLog.update({ where: { id }, data: { resolved: true, resolvedAt: new Date(), resolvedById: req.user?.id ?? null, ...(resolution ? { resolution } : {}) } });
   res.json({ error });
 }

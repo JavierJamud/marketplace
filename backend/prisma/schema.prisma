@@ -505,6 +505,8 @@ model Product {
   // recalcular el cupo; el tope de cambios por día se cuenta con esta fecha.
   quotaPinnedAt DateTime?
   images      String[] @default([])
+  // Fichas técnicas, manuales y otros PDF del producto (se abren solo cuando el cliente los pide).
+  documents   ProductDocument[]
   badge       String?
   // Estado del producto: NEW, OPEN_BOX, LIKE_NEW, USED ("De uso") o REFURBISHED (ver constants/productCondition.js). Un
   // producto que no es nuevo nunca lleva la etiqueta automática "Nuevo": la tarjeta muestra su estado en ese lugar.
@@ -777,6 +779,24 @@ model ProductPriceTier {
 
   @@unique([productId, minQty])
   @@index([productId, minQty])
+}
+
+// Documento PDF de un producto (ficha técnica, manual, garantía...). El archivo vive en uploads/product-docs/<tienda>/ y no se
+// carga con la ficha: el cliente lo abre con un botón. `kind` es el tipo (constants/productDocument.js); `title` el nombre que
+// ve el cliente (por defecto el del tipo, o el que escribió la tienda).
+model ProductDocument {
+  id        String   @id @default(cuid())
+  productId String
+  kind      String   @default("FICHA_TECNICA")
+  title     String
+  url       String
+  sizeBytes Int      @default(0)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
 }
 
 // Variantes de producto / ítem de menú (ej. "Guarnición": Congrí, Arroz blanco, Puré (+80))
@@ -2238,6 +2258,10 @@ model ErrorLog {
   // contraseñas ni datos sensibles del cliente.
   context   Json?
   resolved  Boolean  @default(false)
+  // Cómo se resolvió (lo escribe el admin o la revisión automática) y cuándo: el asistente aprende de eso.
+  resolution   String?
+  resolvedAt   DateTime?
+  resolvedById String?
   createdAt DateTime @default(now())
 
   @@index([resolved, createdAt])
@@ -5164,6 +5188,8 @@ model PlatformKnowledge {
   metrics        Json?
   importance     Int      @default(2)
   active         Boolean  @default(true)
+  // Una entrada aprendida que el admin edita queda fijada: el aprendizaje automático ya no la pisa.
+  pinned         Boolean  @default(false)
   learnedAt      DateTime @default(now())
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

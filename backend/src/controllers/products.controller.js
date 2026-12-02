@@ -27,6 +27,7 @@ import { CONDITION_IDS } from "../constants/productCondition.js";
 import { emptyMainStock, pointOfferSchema, resolvePointOffers } from "../services/salePoints.service.js";
 import { toPublicProduct } from "../lib/publicProduct.js";
 import { vendorHomeHighlights } from "../services/homeHighlights.service.js";
+import { deleteProductDocumentFiles, productDocumentsInclude } from "../lib/productDocuments.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // A diferencia de uploads/kyc (privado), las fotos de producto son públicas
@@ -497,6 +498,7 @@ export async function getProductBySlug(req, res) {
       options: true,
       category: true,
       ...productPriceTiersInclude,
+      ...productDocumentsInclude,
       vendor: {
         select: {
           id: true,
@@ -639,6 +641,7 @@ export async function getProductBySlug(req, res) {
   res.json({
     product: {
       ...toPublicProduct(shown),
+      documents: product.documents,
       vendor: withComputedVendorFields({ ...product.vendor, aiAvailable, reviewPhotosAllowed }),
       rating: ratingAgg._avg.rating ? Math.round(ratingAgg._avg.rating * 10) / 10 : null,
       reviewCount: ratingAgg._count.rating,
@@ -792,6 +795,7 @@ export async function listMyProducts(req, res) {
       category: true,
       options: true,
       ...productPriceTiersInclude,
+      ...productDocumentsInclude,
       // El panel necesita el nombre del punto para decir dónde queda poco.
       pointOffers: { include: { point: { select: { name: true, isActive: true, pausedByPlan: true } } } },
       // Bloque 23: cuántas veces pidieron "avisame cuando repongas" — se
@@ -1118,6 +1122,7 @@ export async function deleteProduct(req, res) {
   const existing = await prisma.product.findUnique({ where: { id } });
   if (!existing || existing.vendorId !== vendor.id) throw new AppError("Producto no encontrado.", 404);
 
+  await deleteProductDocumentFiles(id);
   await prisma.product.delete({ where: { id } });
   // Las fotos de un producto eliminado no se vuelven a usar: se borran del disco (con sus miniaturas).
   void deleteUploadedImages(existing.images);

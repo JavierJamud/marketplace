@@ -34,11 +34,15 @@ export async function createNote(req, res) {
 export async function updateEntry(req, res) {
   const existing = await prisma.platformKnowledge.findUnique({ where: { id: req.params.id } });
   if (!existing) throw new AppError("No encontré esa entrada.", 404);
-  // Una entrada aprendida solo se puede apagar o prender; el texto de una nota se puede editar.
-  const toggle = z.object({ active: z.boolean() }).safeParse(req.body);
+  // Una entrada aprendida se puede apagar o editar. Si se edita queda fijada (el aprendizaje ya no la pisa);
+  // con pinned=false se suelta y vuelve a aprenderse sola.
   if (existing.kind === "AUTO") {
-    if (!toggle.success) throw new AppError("Esta entrada la calcula el asistente: solo puedes mostrarla u ocultarla.", 400);
-    return res.json({ entry: await prisma.platformKnowledge.update({ where: { id: existing.id }, data: { active: toggle.data.active } }) });
+    const auto = z
+      .object({ active: z.boolean().optional(), pinned: z.boolean().optional(), title: z.string().trim().min(3).max(160).optional(), summary: z.string().trim().min(5).max(4000).optional(), recommendation: z.string().trim().max(1500).nullable().optional() })
+      .parse(req.body);
+    const edited = auto.title !== undefined || auto.summary !== undefined || auto.recommendation !== undefined;
+    const data = { ...auto, ...(edited && auto.pinned === undefined ? { pinned: true } : {}) };
+    return res.json({ entry: await prisma.platformKnowledge.update({ where: { id: existing.id }, data }) });
   }
   const data = noteSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
   res.json({ entry: await prisma.platformKnowledge.update({ where: { id: existing.id }, data: { ...data, recommendation: data.recommendation === undefined ? undefined : data.recommendation || null } }) });
@@ -47,7 +51,7 @@ export async function updateEntry(req, res) {
 export async function removeNote(req, res) {
   const existing = await prisma.platformKnowledge.findUnique({ where: { id: req.params.id } });
   if (!existing) throw new AppError("No encontré esa entrada.", 404);
-  if (existing.kind !== "MANUAL") throw new AppError("Solo se pueden borrar tus notas. Lo aprendido se puede ocultar.", 400);
+  if (existing.kind !== "MANUAL") throw new AppError("Solo se pueden borrar tus notas. Lo aprendido se puede ocultar o editar.", 400);
   await prisma.platformKnowledge.delete({ where: { id: existing.id } });
   res.json({ ok: true });
 }

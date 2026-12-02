@@ -590,12 +590,18 @@ const ADMIN_TOOLS = {
     },
   },
   base_de_conocimiento: {
-    description: "Lo que la plataforma ha aprendido de sí misma (Admin → Conocimiento): cómo funciona, quién publica, ritmo de publicación, mejor día de ventas, qué buscan los clientes y no hay, clientes, tiendas y planes, con la recomendación de cada tema y las notas que el admin escribió. Úsala SIEMPRE para 'qué recomiendas', 'qué debo hacer', 'cómo mejorar', 'qué contenido crear', 'qué está pasando en la plataforma' y para cualquier pregunta general sobre cómo va el negocio.",
-    args: '{ "area": "general"|"contenido"|"ventas"|"demanda"|"clientes"|"tiendas"|"venta_rapida" (opcional) }',
-    schema: z.object({ area: z.enum(Object.keys(KNOWLEDGE_AREAS)).optional() }),
-    async run({ area }) {
+    description: "Lo que la plataforma ha aprendido de sí misma (Admin → Conocimiento): cómo funciona, quién publica, ritmo de publicación, mejor día de ventas, qué buscan los clientes y no hay, clientes, tiendas y planes, con la recomendación de cada tema y las notas que el admin escribió. Incluye errores ya vistos y cómo se resolvieron (área errores), cómo usan la plataforma tiendas y clientes (uso) y cómo trabaja el admin (admin). Úsala SIEMPRE para 'qué recomiendas', 'qué debo hacer', 'cómo mejorar', 'qué contenido crear', 'este error ya pasó', 'cómo se resolvió', 'qué secciones se usan', 'dónde hacen clic', 'qué está pasando en la plataforma' y para cualquier pregunta general sobre cómo va el negocio.",
+    args: '{ "area": "general"|"contenido"|"ventas"|"demanda"|"clientes"|"tiendas"|"venta_rapida"|"errores"|"uso"|"admin" (opcional), "buscar": "palabra" (opcional) }',
+    schema: z.object({ area: z.enum(Object.keys(KNOWLEDGE_AREAS)).optional(), buscar: z.string().trim().max(80).optional() }),
+    async run({ area, buscar }) {
       await ensureFreshKnowledge();
-      const rows = await listKnowledge({ area: area ?? null, onlyActive: true });
+      let rows = await listKnowledge({ area: area ?? null, onlyActive: true });
+      if (buscar) {
+        const words = buscar.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/).filter((w) => w.length > 2);
+        const text = (r) => `${r.title} ${r.summary} ${r.recommendation ?? ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const scored = rows.map((r) => ({ r, n: words.filter((w) => text(r).includes(w)).length })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+        rows = scored.map((x) => x.r);
+      }
       return {
         nota: "Entradas AUTO se recalculan solas con datos reales; las MANUAL las escribió el admin. Basa tus recomendaciones en ellas.",
         actualizado: rows.filter((r) => r.kind === "AUTO")[0]?.learnedAt.toISOString().slice(0, 10) ?? null,

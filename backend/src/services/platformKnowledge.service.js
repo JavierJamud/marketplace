@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma.js";
+import { errorLessons, sectionUsage, clientClicks, adminWork } from "./platformKnowledgeUsage.js";
 
 // Base de conocimiento del asistente del admin (pedido explícito: "el bot crea su propia base de
 // conocimiento en una sección aparte del admin donde aprende cómo funciona la plataforma, cómo
@@ -21,6 +22,9 @@ export const KNOWLEDGE_AREAS = {
   clientes: "Clientes",
   tiendas: "Tiendas y planes",
   venta_rapida: "Venta rápida",
+  errores: "Errores y soluciones",
+  uso: "Cómo usan la plataforma",
+  admin: "Cómo trabaja el admin",
 };
 
 const list = (names, max = 5) => {
@@ -289,25 +293,31 @@ async function categoriesCoverage() {
   };
 }
 
-const LEARNERS = [howItWorks, contentByStore, publishingRhythm, categoriesCoverage, salesByWeekday, salesConcentration, customerSearches, productRequests, customersGrowth, classifieds, storesHealth];
+const LEARNERS = [howItWorks, contentByStore, publishingRhythm, categoriesCoverage, salesByWeekday, salesConcentration, customerSearches, productRequests, customersGrowth, classifieds, storesHealth, errorLessons, sectionUsage, clientClicks, adminWork];
 
 // Recalcula la base de conocimiento. Una pieza que falle no tira a las demás.
 export async function learnPlatform() {
   const learned = [];
   const failed = [];
+  // Lo que el admin editó a mano queda fijado: se sigue contando como aprendido, pero no se pisa.
+  const pinned = new Set((await prisma.platformKnowledge.findMany({ where: { kind: "AUTO", pinned: true }, select: { key: true } })).map((p) => p.key));
   for (const learn of LEARNERS) {
     try {
-      const e = await learn();
-      const data = { kind: "AUTO", area: e.area, title: e.title, summary: e.summary, recommendation: e.recommendation ?? null, metrics: e.metrics ?? undefined, importance: e.importance ?? 2, learnedAt: new Date() };
-      await prisma.platformKnowledge.upsert({ where: { key: e.key }, create: { key: e.key, ...data }, update: data });
-      learned.push(e.key);
+      const out = await learn();
+      for (const e of Array.isArray(out) ? out : [out]) {
+        if (!pinned.has(e.key)) {
+          const data = { kind: "AUTO", area: e.area, title: e.title, summary: e.summary, recommendation: e.recommendation ?? null, metrics: e.metrics ?? undefined, importance: e.importance ?? 2, learnedAt: new Date() };
+          await prisma.platformKnowledge.upsert({ where: { key: e.key }, create: { key: e.key, ...data }, update: data });
+        }
+        learned.push(e.key);
+      }
     } catch (err) {
       console.error(`[knowledge] ${learn.name} falló:`, err);
       failed.push(learn.name);
     }
   }
   // Una entrada AUTO que ya no se genera (se quitó una pieza) deja de mostrarse.
-  await prisma.platformKnowledge.deleteMany({ where: { kind: "AUTO", key: { notIn: learned } } });
+  await prisma.platformKnowledge.deleteMany({ where: { kind: "AUTO", pinned: false, key: { notIn: learned } } });
   return { learned: learned.length, failed };
 }
 

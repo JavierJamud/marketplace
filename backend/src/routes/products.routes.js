@@ -4,6 +4,8 @@ import { authenticate } from "../middleware/auth.js";
 import { requireRole } from "../middleware/requireRole.js";
 import { requireVendorAccess, requireVendorWrite } from "../middleware/requireVendorAccess.js";
 import { productUpload } from "../middleware/productUpload.js";
+import { productDocUpload } from "../middleware/productDocUpload.js";
+import * as productDocuments from "../controllers/productDocuments.controller.js";
 import { cartStockRateLimit } from "../middleware/rateLimit.js";
 import { keepSupportContext } from "../lib/supportContext.js";
 
@@ -46,6 +48,10 @@ router.post(
   keepSupportContext,
   productsController.addProductImages
 );
+// Documentos PDF del producto (ficha técnica, manual...): se suben de a uno y no se cargan con la ficha.
+router.post("/:id/documents", authenticate, requireVendorWrite("productos"), productsController.resolveProductForUpload, productDocUpload.single("file"), keepSupportContext, productDocuments.addProductDocument);
+router.patch("/:id/documents/:docId", authenticate, requireVendorWrite("productos"), productDocuments.updateProductDocument);
+router.delete("/:id/documents/:docId", authenticate, requireVendorWrite("productos"), productDocuments.removeProductDocument);
 router.delete("/:id/images", authenticate, requireVendorWrite("productos"), productsController.removeProductImage);
 router.post("/:id/images/link", authenticate, requireVendorWrite("productos"), productsController.addProductImageLink);
 router.patch("/:id/images/reorder", authenticate, requireVendorWrite("productos"), productsController.reorderProductImages);

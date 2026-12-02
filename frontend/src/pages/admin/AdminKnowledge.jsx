@@ -20,6 +20,7 @@ export default function AdminKnowledge() {
   const queryClient = useQueryClient();
   const [area, setArea] = useState("all");
   const [note, setNote] = useState(null);
+  const [query, setQuery] = useState("");
 
   const { data, isLoading } = useQuery({
     queryKey: ["admin-knowledge"],
@@ -39,7 +40,7 @@ export default function AdminKnowledge() {
   const save = useMutation({
     mutationFn: async (n) =>
       n.id
-        ? (await api.patch(`/admin/knowledge/${n.id}`, { area: n.area, title: n.title, summary: n.summary, recommendation: n.recommendation, importance: n.importance })).data
+        ? (await api.patch(`/admin/knowledge/${n.id}`, n.kind === "AUTO" ? { title: n.title, summary: n.summary, recommendation: n.recommendation } : { area: n.area, title: n.title, summary: n.summary, recommendation: n.recommendation, importance: n.importance })).data
         : (await api.post("/admin/knowledge", n)).data,
     onSuccess: () => {
       toast.success("Nota guardada: el asistente ya la usa.");
@@ -49,7 +50,7 @@ export default function AdminKnowledge() {
     onError,
   });
   const toggle = useMutation({
-    mutationFn: async ({ id, active }) => (await api.patch(`/admin/knowledge/${id}`, { active })).data,
+    mutationFn: async ({ id, ...patch }) => (await api.patch(`/admin/knowledge/${id}`, patch)).data,
     onSuccess: refresh,
     onError,
   });
@@ -60,7 +61,9 @@ export default function AdminKnowledge() {
   });
 
   const areas = data?.areas ?? {};
-  const entries = (data?.entries ?? []).filter((e) => area === "all" || e.area === area);
+  const norm = (t) => String(t ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  const entries = (data?.entries ?? []).filter((e) => (area === "all" || e.area === area) && words.every((w) => norm(`${e.title} ${e.summary} ${e.recommendation}`).includes(w)));
 
   return (
     <div className="max-w-[860px]">
@@ -82,6 +85,7 @@ export default function AdminKnowledge() {
         <span className="text-[12px] text-outline">Última actualización: {when(data?.lastLearned)}</span>
       </div>
 
+      <input value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder="Buscar en el conocimiento (un error, una tienda, un tema)" className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3.5 py-2.5 text-[14px]" />
       <ChipRow className="mb-[22px]">
         <Chip active={area === "all"} onClick={() => setArea("all")}>Todo</Chip>
         {Object.entries(areas).map(([id, label]) => (
@@ -100,7 +104,7 @@ export default function AdminKnowledge() {
                 <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-outline">
                   <span>{areas[e.area] ?? e.area}</span>
                   <span className={`rounded-full px-2 py-0.5 normal-case tracking-normal ${e.importance === 3 ? "bg-error/10 text-error" : e.importance === 2 ? "bg-tertiary-accent/12 text-tertiary-accent" : "bg-surface-container text-on-surface-variant"}`}>{IMPORTANCE[e.importance]}</span>
-                  <span className="rounded-full bg-surface-container px-2 py-0.5 normal-case tracking-normal text-on-surface-variant">{e.kind === "MANUAL" ? "Nota tuya" : "Aprendido"}</span>
+                  <span className="rounded-full bg-surface-container px-2 py-0.5 normal-case tracking-normal text-on-surface-variant">{e.kind === "MANUAL" ? "Nota tuya" : e.pinned ? "Editado por ti" : "Aprendido"}</span>
                 </div>
                 <h2 className="text-[16px] font-extrabold text-on-surface">{e.title}</h2>
               </div>
@@ -115,12 +119,15 @@ export default function AdminKnowledge() {
             )}
             <div className="mt-3 flex items-center justify-between text-[11.5px] text-outline">
               <span>{e.kind === "MANUAL" ? "Escrita" : "Aprendido"}: {when(e.kind === "MANUAL" ? e.updatedAt : e.learnedAt)}</span>
-              {e.kind === "MANUAL" && (
-                <span className="flex items-center gap-3">
-                  <button type="button" onClick={() => setNote({ id: e.id, area: e.area, title: e.title, summary: e.summary, recommendation: e.recommendation ?? "", importance: e.importance })} className="font-bold text-tertiary-accent">Editar</button>
+              <span className="flex items-center gap-3">
+                <button type="button" onClick={() => setNote({ id: e.id, kind: e.kind, area: e.area, title: e.title, summary: e.summary, recommendation: e.recommendation ?? "", importance: e.importance })} className="font-bold text-tertiary-accent">Editar</button>
+                {e.kind === "AUTO" && e.pinned && (
+                  <button type="button" onClick={() => toggle.mutate({ id: e.id, pinned: false })} className="font-bold text-on-surface-variant">Volver a aprender</button>
+                )}
+                {e.kind === "MANUAL" && (
                   <button type="button" onClick={() => window.confirm("¿Borrar esta nota?") && remove.mutate(e.id)} className="flex items-center gap-1 font-bold text-error"><Trash2 className="h-3.5 w-3.5" /> Borrar</button>
-                </span>
-              )}
+                )}
+              </span>
             </div>
           </div>
         ))}
@@ -137,21 +144,22 @@ export default function AdminKnowledge() {
             className="max-h-[92vh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl bg-surface-container-lowest p-5 sm:rounded-3xl"
           >
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-[17px] font-extrabold text-on-surface">{note.id ? "Editar nota" : "Enseñarle algo al asistente"}</h2>
+              <h2 className="text-[17px] font-extrabold text-on-surface">{note.id ? (note.kind === "AUTO" ? "Editar lo aprendido" : "Editar nota") : "Enseñarle algo al asistente"}</h2>
               <button type="button" onClick={() => setNote(null)} aria-label="Cerrar" className="rounded-full p-1.5 text-outline hover:bg-surface-container"><X className="h-5 w-5" /></button>
             </div>
-            <label className="mb-1 block text-[12.5px] font-bold text-on-surface">Tema</label>
-            <select value={note.area} onChange={(ev) => setNote({ ...note, area: ev.target.value })} className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3 py-2.5 text-[14px]">
+            {note.kind === "AUTO" && <p className="mb-3 rounded-lg bg-surface-container px-3 py-2 text-[12.5px] text-on-surface-variant">Al guardar, esta entrada queda fijada con tu texto y el asistente ya no la recalcula. Puedes soltarla con "Volver a aprender".</p>}
+            <label className={`mb-1 ${note.kind === "AUTO" ? "hidden" : "block"} text-[12.5px] font-bold text-on-surface`}>Tema</label>
+            <select hidden={note.kind === "AUTO"} value={note.area} onChange={(ev) => setNote({ ...note, area: ev.target.value })} className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3 py-2.5 text-[14px]">
               {Object.entries(areas).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
             <label className="mb-1 block text-[12.5px] font-bold text-on-surface">Título</label>
             <input value={note.title} maxLength={120} onChange={(ev) => setNote({ ...note, title: ev.target.value })} className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3 py-2.5 text-[14px]" placeholder="Ej: Cómo se atienden los pedidos de fin de semana" />
             <label className="mb-1 block text-[12.5px] font-bold text-on-surface">Qué debe saber</label>
-            <textarea value={note.summary} maxLength={2000} rows={5} onChange={(ev) => setNote({ ...note, summary: ev.target.value })} className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3 py-2.5 text-[14px]" placeholder="Explícalo como se lo dirías a una persona nueva en el equipo." />
+            <textarea value={note.summary} maxLength={4000} rows={6} onChange={(ev) => setNote({ ...note, summary: ev.target.value })} className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3 py-2.5 text-[14px]" placeholder="Explícalo como se lo dirías a una persona nueva en el equipo." />
             <label className="mb-1 block text-[12.5px] font-bold text-on-surface">Qué recomendar (opcional)</label>
             <textarea value={note.recommendation} maxLength={1000} rows={2} onChange={(ev) => setNote({ ...note, recommendation: ev.target.value })} className="mb-3 w-full rounded-xl border border-surface-container-high bg-white px-3 py-2.5 text-[14px]" />
-            <label className="mb-1 block text-[12.5px] font-bold text-on-surface">Importancia</label>
-            <div className="mb-4 flex gap-2">
+            <label className={`mb-1 ${note.kind === "AUTO" ? "hidden" : "block"} text-[12.5px] font-bold text-on-surface`}>Importancia</label>
+            <div className={`mb-4 gap-2 ${note.kind === "AUTO" ? "hidden" : "flex"}`}>
               {[3, 2, 1].map((n) => (
                 <Chip key={n} active={note.importance === n} onClick={() => setNote({ ...note, importance: n })}>{IMPORTANCE[n]}</Chip>
               ))}

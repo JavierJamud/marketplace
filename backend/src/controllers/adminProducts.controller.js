@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { deleteUploadedImages } from "../lib/uploadFiles.js";
+import { deleteProductDocumentFiles } from "../lib/productDocuments.js";
 import {
   productSchema,
   reconcileStock,
@@ -314,6 +315,7 @@ export async function deleteAdminProduct(req, res) {
   const existing = await prisma.product.findUnique({ where: { id } });
   if (!existing) throw new AppError("Producto no encontrado.", 404);
 
+  await deleteProductDocumentFiles(id);
   await prisma.product.delete({ where: { id } });
   void deleteUploadedImages(existing.images);
   logActivity({

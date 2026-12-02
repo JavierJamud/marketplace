@@ -59,6 +59,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SITE_UPLOAD_DIR } from "./controllers/settings.controller.js";
 import { PRODUCT_UPLOAD_DIR } from "./controllers/products.controller.js";
+import { PRODUCT_DOC_UPLOAD_DIR } from "./lib/productDocuments.js";
 import { VENDOR_BRANDING_DIR } from "./controllers/vendors.controller.js";
 import { STAFF_PHOTO_UPLOAD_DIR } from "./controllers/vendorStaff.controller.js";
 import { CUSTOMER_LISTING_UPLOAD_DIR } from "./controllers/customerListings.controller.js";
@@ -179,6 +180,19 @@ const IMMUTABLE_FILES = { maxAge: "365d", immutable: true };
 app.use("/uploads/site", express.static(SITE_UPLOAD_DIR, IMMUTABLE_FILES));
 // Fotos de producto — públicas también, son parte del catálogo (Bloque 13).
 app.use("/uploads/products", express.static(PRODUCT_UPLOAD_DIR, IMMUTABLE_FILES));
+// PDF de producto (ficha técnica, manual): públicos, se abren en una pestaña nueva. Nombre uuid, nunca se reescriben.
+app.use(
+  "/uploads/product-docs",
+  express.static(PRODUCT_DOC_UPLOAD_DIR, {
+    ...IMMUTABLE_FILES,
+    index: false,
+    setHeaders: (res) => {
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+    },
+  })
+);
 // Logo/portada de tienda subidos por el vendedor (Bloque 133) — públicas,
 // mismo criterio que /uploads/products de arriba.
 app.use("/uploads/vendor-branding", express.static(VENDOR_BRANDING_DIR, IMMUTABLE_FILES));

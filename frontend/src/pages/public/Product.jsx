@@ -18,6 +18,7 @@ import { Skeleton, SkeletonGroup } from "../../components/ui/Skeleton.jsx";
 import { checkoutChoices, checkoutLabel } from "../../lib/catalog.js";
 import { PackageSearch } from "lucide-react";
 import { GatedStoreChat } from "../../components/GatedStoreChat.jsx";
+import { ProductDocuments } from "../../components/ProductDocuments.jsx";
 import { ProductCard, PRODUCT_GRID_CLASS } from "../../components/ProductCard.jsx";
 import { StarRating } from "../../components/ui/StarRating.jsx";
 import { RequestProductButton } from "../../components/RequestProductButton.jsx";
@@ -650,6 +651,7 @@ export default function Product() {
             </p>
           )}
           {product.description && <p className="mb-5 text-[14.5px] leading-[23px] text-on-surface-variant">{product.description}</p>}
+          <ProductDocuments documents={product.documents} />
 
           {hasPriceTiers && (
             <div className="mb-4 flex flex-wrap items-center gap-1.5">

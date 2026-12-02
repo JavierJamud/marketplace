@@ -3,6 +3,7 @@ import { env } from "../config/env.js";
 import { esc } from "../templates/_shared.js";
 import { sendModerationEmail } from "./email.js";
 import { deleteUploadedImages } from "./uploadFiles.js";
+import { deleteProductDocumentFiles } from "./productDocuments.js";
 import { finalizeUserDeletion } from "./accountDeletion.js";
 import { addToBlacklist } from "./blacklist.js";
 import { placeProductInQuota } from "./planConfig.js";
@@ -260,6 +261,7 @@ export async function deleteSuspendedItem(report) {
     const p = await prisma.product.findUnique({ where: { id: report.productId } });
     if (p?.suspendedAt) {
       await deleteUploadedImages(p.images ?? []);
+      await deleteProductDocumentFiles(p.id);
       await prisma.product.delete({ where: { id: p.id } }).catch(async () => {
         // Con pedidos asociados no se puede borrar la fila: queda oculta para siempre.
         await prisma.product.update({ where: { id: p.id }, data: { isActive: false } });

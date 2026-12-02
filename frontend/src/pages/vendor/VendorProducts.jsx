@@ -32,6 +32,8 @@ import { HiddenTableProductSection, ProductTypeChooser, ProductTypeSection } fro
 import { SALE_POINTS_KEY, lowPlacesText, pointDraftFrom, pointOffersPayload, productPlaces, productStockSummary } from "../../lib/salePoints.js";
 import { isSupportMode } from "../../lib/supportSession.js";
 import { showCenterNotice } from "../../lib/centerNotice.js";
+import { ProductDocumentsEditor } from "../../components/vendor/ProductDocumentsEditor.jsx";
+import { documentFormData } from "../../lib/productDocument.js";
 
 // Bloque 52: presets rápidos de tallas de ropa — un click para agregar/quitar,
 // además del input libre (numéricas de calzado, "Talla única", etc.).
@@ -211,6 +213,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // Producto nuevo: un producto no se crea sin al menos una foto (regla del dueño). Las fotos se eligen y recortan antes de
   // guardar y viajan junto con los datos en la misma solicitud (createProduct en el backend).
   const [pendingPhotos, setPendingPhotos] = useState([]); // [{ key, file?, url, link? }]
+  const [pendingDocs, setPendingDocs] = useState([]); // PDF elegidos antes de crear el producto: [{ key, file, kind, title }]
   const pendingCount = pendingPhotos.length;
   // Las vistas previas se liberan al quitar cada foto y al cerrar la ventana (nunca al agregar otra: se borraría la anterior).
   const pendingRef = useRef(pendingPhotos);
@@ -459,7 +462,19 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       for (const p of pendingPhotos) if (p.file) body.append("images", p.file);
       const links = pendingPhotos.filter((p) => p.link).map((p) => p.link);
       if (links.length) body.append("imageLinks", JSON.stringify(links));
-      return (await api.post("/products", body, { headers: { "Content-Type": "multipart/form-data" } })).data;
+      const created = (await api.post("/products", body, { headers: { "Content-Type": "multipart/form-data" } })).data;
+      // Los documentos se suben de a uno justo después de crear el producto; si alguno falla, el producto queda creado igual.
+      const failedDocs = [];
+      const documents = [];
+      for (const d of pendingDocs) {
+        try {
+          const res = await api.post(`/products/${created.product.id}/documents`, documentFormData(d), { headers: { "Content-Type": "multipart/form-data" } });
+          documents.push(res.data.document);
+        } catch (err) {
+          failedDocs.push(`${d.title || d.file.name}: ${err.response?.data?.error ?? "no se pudo subir"}`);
+        }
+      }
+      return { ...created, product: { ...created.product, documents }, failedDocs };
     },
     onSuccess: (data) => {
       // Bloque 56: un producto recién creado se guarda en pausa hasta que
@@ -467,7 +482,11 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       // deja claro por qué, así el vendedor no piensa que algo falló.
       if (savedProduct) toast.success("Producto actualizado.");
       if (oldPriceIgnored(data.product.price, data.product.oldPrice)) toast.warning("El precio anterior no es mayor que el actual, así que tus clientes no lo ven como oferta.");
-      if (!savedProduct) setPendingPhotos([]);
+      if (!savedProduct) {
+        setPendingPhotos([]);
+        setPendingDocs([]);
+      }
+      if (data.failedDocs?.length) toast.warning(`El producto se creó, pero un documento no se subió (${data.failedDocs.join("; ")}). Súbelo editando el producto.`);
       setSavedProduct(data.product);
       queryClient.invalidateQueries({ queryKey: ["vendor-trial"] });
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
@@ -796,6 +815,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               </>
             )}
           </div>
+
+          <ProductDocumentsEditor savedProduct={savedProduct} setSavedProduct={setSavedProduct} pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
 
           <div id="producto-nombre">
             <Input label="Nombre" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />

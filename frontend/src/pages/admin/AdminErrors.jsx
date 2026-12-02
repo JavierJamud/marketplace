@@ -99,9 +99,14 @@ export default function AdminErrors() {
       ).data.errors,
   });
 
+  // Al resolver se puede anotar cómo: el asistente lo aprende y lo sugiere si el error se repite.
+  const [resolvingId, setResolvingId] = useState(null);
+  const [solution, setSolution] = useState("");
   const resolve = useMutation({
-    mutationFn: async (id) => (await api.patch(`/admin/errors/${id}/resolve`)).data,
+    mutationFn: async ({ id, resolution }) => (await api.patch(`/admin/errors/${id}/resolve`, { resolution })).data,
     onSuccess: () => {
+      setResolvingId(null);
+      setSolution("");
       queryClient.invalidateQueries({ queryKey: ["admin-errors"] });
       queryClient.invalidateQueries({ queryKey: ["admin-errors-unresolved-count"] });
       toast.success("Marcado como resuelto.");
@@ -233,7 +238,10 @@ export default function AdminErrors() {
               {!e.resolved && (
                 <button
                   type="button"
-                  onClick={() => resolve.mutate(e.id)}
+                  onClick={() => {
+                    setResolvingId(e.id);
+                    setSolution("");
+                  }}
                   disabled={resolve.isPending}
                   className="min-h-11 rounded-md bg-surface-container px-3.5 py-2 text-[12.5px] font-bold text-on-surface-variant hover:bg-surface-container-high disabled:opacity-50"
                 >
@@ -241,6 +249,33 @@ export default function AdminErrors() {
                 </button>
               )}
             </div>
+            {e.resolved && e.resolution && (
+              <p className="mt-3 rounded-lg bg-verified/10 px-3 py-2 text-[13px] text-on-surface">
+                <span className="font-bold">Cómo se resolvió:</span> {e.resolution}
+              </p>
+            )}
+            {resolvingId === e.id && !e.resolved && (
+              <div className="mt-3 rounded-xl border border-surface-container-high bg-surface-container-lowest p-3">
+                <label className="mb-1 block text-[12.5px] font-bold text-on-surface">¿Cómo se resolvió? (opcional)</label>
+                <textarea
+                  value={solution}
+                  maxLength={1000}
+                  rows={2}
+                  onChange={(ev) => setSolution(ev.target.value)}
+                  placeholder="Ej: Se volvió a guardar la clave de Gemini en Integraciones."
+                  className="mb-2 w-full rounded-lg border border-surface-container-high bg-white px-3 py-2 text-[13.5px]"
+                />
+                <p className="mb-2 text-[11.5px] text-outline">El asistente lo guarda en su base de conocimiento y te lo recuerda si este error vuelve a pasar.</p>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => resolve.mutate({ id: e.id, resolution: solution })} disabled={resolve.isPending} className="min-h-11 rounded-md bg-primary-container px-4 py-2 text-[12.5px] font-bold text-white disabled:opacity-50">
+                    Guardar como resuelto
+                  </button>
+                  <button type="button" onClick={() => setResolvingId(null)} className="min-h-11 rounded-md bg-surface-container px-3.5 py-2 text-[12.5px] font-bold text-on-surface-variant">
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </div>
