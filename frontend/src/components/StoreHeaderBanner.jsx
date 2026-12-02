@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { vendorZoneLabel } from "../lib/zoneLabel.js";
+import { vendorZoneLabel, vendorZoneParts } from "../lib/zoneLabel.js";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatPrice } from "../lib/format.js";
@@ -62,6 +62,44 @@ function showLinkCopiedToast(point) {
 // solo alargan la pantalla. `minimal` corta el banner a la zona de
 // identidad únicamente (avatar, nombre, insignias, descripción) — Store.jsx
 // sigue usando la versión completa de siempre, sin este prop.
+// Dónde está la tienda y hasta dónde entrega. Con una sola zona se escribe tal cual; con varias se muestra la primera y un botón
+// "+N" que despliega la lista completa (antes todas iban en una línea interminable que deformaba la portada).
+function StoreZones({ parts, fallback }) {
+  const [open, setOpen] = useState(false);
+  if (parts.length <= 1) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-[12.5px] text-white/75">
+        <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-white/60" aria-hidden="true" />
+        <span className="min-w-0">{fallback}</span>
+      </span>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex min-h-11 max-w-full items-center gap-1.5 text-left text-[12.5px] text-white/75 hover:text-white"
+      >
+        <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-white/60" aria-hidden="true" />
+        <span className="min-w-0 truncate">{parts[0]}</span>
+        <span className="flex-shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-bold text-white">+{parts.length - 1} más {open ? "▴" : "▾"}</span>
+      </button>
+      {open && (
+        <ul className="w-full list-none space-y-1 rounded-xl bg-white/10 px-3.5 py-2.5 text-[12.5px] text-white/90">
+          {parts.map((z) => (
+            <li key={z} className="flex items-start gap-1.5">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-white/60" aria-hidden="true" />
+              <span>{z}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, underHeader = true, point = null }) {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -112,6 +150,7 @@ export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, unde
 
   // Todos los municipios donde presta servicio, no solo el primero (antes una tienda de varios municipios mostraba uno solo).
   const locationLabel = vendorZoneLabel(v.locations) || "Cuba";
+  const zoneParts = vendorZoneParts(v.locations);
   // El sello va pegado a la última palabra del nombre: así nunca queda solo en otra línea ni flotando a la derecha.
   const nameWords = v.companyName.trim().split(/\s+/);
   const nameLast = nameWords.pop();
@@ -357,10 +396,7 @@ export function StoreHeaderBanner({ vendor: v, tableLabel, minimal = false, unde
                 producto{(v.productCount ?? v.products?.length ?? 0) === 1 ? "" : "s"}
               </span>
 
-              <span className="inline-flex items-center gap-1.5 text-[12.5px] text-white/75">
-                <MapPin className="h-3.5 w-3.5 text-white/60" aria-hidden="true" />
-                {locationLabel}
-              </span>
+              <StoreZones parts={zoneParts} fallback={locationLabel} />
 
               <span className="inline-flex items-center gap-1.5 text-[12.5px] text-white/75">
                 <CalendarDays className="h-3.5 w-3.5 text-white/60" aria-hidden="true" />

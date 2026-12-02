@@ -7,7 +7,7 @@ import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { CategoryPicker } from "../../components/CategoryPicker.jsx";
-import { Pencil, Trash2, X, ArrowUpDown, Star, Ruler, Layers, Package, ChevronDown, Receipt } from "lucide-react";
+import { Eye, Pencil, Trash2, X, ArrowUpDown, Star, Ruler, Layers, Package, ChevronDown, Receipt } from "lucide-react";
 import { ProductSalesModal } from "../../components/ProductSalesModal.jsx";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
@@ -194,7 +194,8 @@ function missingProductFields({ form, hasPhoto, isNew, needsStock }) {
   ].filter(Boolean);
 }
 
-export function ProductModal({ product, planType, isRestaurant, categories, onClose, vendorCurrency }) {
+// `readOnly`: quien no puede modificar productos (usuario del equipo con la sección en solo lectura) solo mira la ficha.
+export function ProductModal({ product, planType, isRestaurant, categories, onClose, vendorCurrency, readOnly = false }) {
   const queryClient = useQueryClient();
   // Bloque 66: a diferencia de savedProduct (que pasa a existir tanto para
   // un producto editado COMO para uno recién creado en esta misma sesión de
@@ -696,7 +697,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         <div className="mb-5 flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <IconCircle icon={Package} tone="teal" />
-            <h3 className="text-title-lg font-bold text-on-surface">{savedProduct ? "Editar producto" : "Nuevo producto"}</h3>
+            <h3 className="text-title-lg font-bold text-on-surface">{readOnly ? "Ver producto" : savedProduct ? "Editar producto" : "Nuevo producto"}</h3>
           </div>
           <button
             type="button"
@@ -710,7 +711,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         {!typeChosen ? (
           <ProductTypeChooser onChoose={chooseType} />
         ) : (
-        <form onSubmit={(e) => { e.preventDefault(); if (canSaveNow) save.mutate(); else stopIfMissing(e); }} className="space-y-3.5">
+        <form onSubmit={(e) => { e.preventDefault(); if (readOnly) return; if (canSaveNow) save.mutate(); else stopIfMissing(e); }} className="space-y-3.5">
+          <fieldset disabled={readOnly} className="m-0 min-w-0 space-y-3.5 border-0 p-0">
           {isRestaurant ? (
             <ProductTypeSection form={form} setForm={setForm} tables={myTables} tablesError={tablesError} menuPublic={myVendor?.menuPublic} />
           ) : (
@@ -1202,6 +1204,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           {/* Al final: lo principal y de uso constante va arriba. */}
           <ProductDocumentsEditor savedProduct={savedProduct} setSavedProduct={setSavedProduct} pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
 
+          {!readOnly && (
           <div className="flex gap-3 pt-2">
             <Button
               type="button"
@@ -1224,6 +1227,11 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               {save.isPending ? "Guardando..." : savedProduct ? "Guardar cambios" : "Crear producto"}
             </Button>
           </div>
+          )}
+          </fieldset>
+          {readOnly && (
+            <Button type="button" variant="outline" className="w-full" onClick={onClose}>Cerrar</Button>
+          )}
         </form>
         )}
       </div>
@@ -1255,6 +1263,8 @@ export default function VendorProducts() {
   // Salir de "Existencias por punto" con cambios sin guardar pide confirmación.
   const [stockDirty, setStockDirty] = useState(false);
   const [leaveStock, setLeaveStock] = useState(false);
+  // Sin permiso de modificar (usuario del equipo con Productos en solo lectura): solo se ve la ficha, sin crear, editar ni borrar.
+  const canWrite = canWriteSection(staffSectionPermissions ?? null, "productos");
   const [modalState, setModalState] = useState(null); // null | { mode: "new" } | { mode: "edit", product }
   // Producto cuyas ventas se están viendo (ProductSalesModal).
   const [salesTarget, setSalesTarget] = useState(null);
@@ -1344,7 +1354,8 @@ export default function VendorProducts() {
   useEffect(() => {
     if (!wantsNew || isLoading) return;
     const max = data?.limit;
-    if (max != null && countPublished(data?.products ?? []) >= max) {
+    if (!canWrite) toast.error("Tu usuario solo puede ver los productos, no crearlos.");
+    else if (max != null && countPublished(data?.products ?? []) >= max) {
       toast.error(max === 0 ? "Tu plan no permite publicar productos." : `Alcanzaste el límite de ${max} ${max === 1 ? "producto publicado" : "productos publicados"} de tu plan.`);
     } else setModalState({ mode: "new" });
     const next = new URLSearchParams(searchParams);
@@ -1468,9 +1479,11 @@ export default function VendorProducts() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <Button onClick={() => (atLimit ? toast.error(limitText) : setModalState({ mode: "new" }))} className="rounded-full">
-            + Nuevo producto
-          </Button>
+          {canWrite && (
+            <Button onClick={() => (atLimit ? toast.error(limitText) : setModalState({ mode: "new" }))} className="rounded-full">
+              + Nuevo producto
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1548,7 +1561,7 @@ export default function VendorProducts() {
         </select>
       </div>
 
-      <ChipRow className="mb-4">
+      <ChipRow className="mb-4" label="Estado de los productos">
         {TABS.map((t) => (
           <Chip key={t.id} active={stockFilter === t.id} count={t.count} onClick={() => setStockFilter(t.id)}>
             {t.label}
@@ -1658,14 +1671,14 @@ export default function VendorProducts() {
                     </button>
                     <button
                       onClick={() => setModalState({ mode: "edit", product: p })}
-                      aria-label={`Editar ${p.name}`}
-                      title="Editar producto"
+                      aria-label={canWrite ? `Editar ${p.name}` : `Ver ${p.name}`}
+                      title={canWrite ? "Editar producto" : "Ver producto"}
                       className="flex h-11 w-11 items-center justify-center rounded-full text-tertiary-accent hover:bg-tertiary-accent/10 md:h-8 md:w-8"
                     >
-                      <Pencil className="h-4 w-4" />
+                      {canWrite ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
-                    {/* Soporte corrige productos, no los elimina. */}
-                    {!isSupportMode && (
+                    {/* Soporte corrige productos, no los elimina. Sin permiso de modificar, tampoco se ofrece borrar. */}
+                    {canWrite && !isSupportMode && (
                       <button
                         onClick={() => setDeleteTarget(p)}
                         aria-label={`Eliminar ${p.name}`}
@@ -1718,6 +1731,7 @@ export default function VendorProducts() {
           isRestaurant={vendor?.isRestaurant}
           categories={categories}
           vendorCurrency={vendor?.currency}
+          readOnly={!canWrite}
           onClose={closeModal}
         />
       )}

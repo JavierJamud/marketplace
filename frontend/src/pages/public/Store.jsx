@@ -33,6 +33,7 @@ import ofertImage from "../../assets/images/ofert.webp";
 // ambos lugares — ver components/StoreHeaderBanner.jsx.
 import { StoreHeaderBanner } from "../../components/StoreHeaderBanner.jsx";
 import { StoreLoyaltyBanner } from "../../components/StoreLoyaltyBanner.jsx";
+import { StoreCatalogFeed } from "../../components/StoreCatalogFeed.jsx";
 // Bloque 209 (pedido explícito, con captura de referencia — solo para el
 // menú digital, NO para el resto de la tienda): misma tarjeta horizontal
 // que usa TableOrder.jsx, reusada acá únicamente en la pestaña "Menú del
@@ -248,6 +249,45 @@ function StoreOfferCard({ offer, vendorName }) {
         </div>
       </div>
 
+      {detailOpen && <StoreOfferDetailModal offer={offer} onClose={() => setDetailOpen(false)} onCopyCode={handleCopyCode} />}
+    </>
+  );
+}
+
+// Oferta de la tienda en formato compacto: se mezcla entre los productos (StoreCatalogFeed) en vez de apilarse arriba. Una sola
+// línea de alto aunque la tienda tenga muchas ofertas; toca para ver el detalle y copia el código con un botón.
+function StoreOfferCoupon({ offer, vendorName }) {
+  const countdownParts = useLiveCountdownParts(offer.isLimitedTime ? offer.expiresAt : null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  function handleCopyCode(e) {
+    e.stopPropagation();
+    copyToClipboard(offer.discountCode.code)
+      .then(() => toast.success(`¡Código "${offer.discountCode.code}" copiado!`))
+      .catch(() => toast.error("No se pudo copiar el código."));
+  }
+  return (
+    <>
+      <div className="flex items-stretch overflow-hidden rounded-2xl bg-[#FFF4DF] text-on-surface">
+        <button
+          type="button"
+          onClick={() => setDetailOpen(true)}
+          aria-label={`Ver la oferta: ${offer.title}`}
+          className="flex min-w-0 flex-1 items-stretch text-left"
+        >
+          <span className="flex w-[74px] flex-shrink-0 items-center justify-center bg-secondary-container px-1 text-center font-display text-[17px] font-extrabold leading-tight text-primary">{discountBadgeLabel(offer.discountCode)}</span>
+          <span className="min-w-0 px-3 py-2.5">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-[#8A4B00]">Oferta de {vendorName}</span>
+            <span className="line-clamp-2 block text-[13px] font-bold leading-snug">{offer.title}</span>
+            <span className="mt-0.5 block text-[11.5px] text-[#5B4B2B]">
+              Código <b>{offer.discountCode.code}</b>
+              {offer.isLimitedTime && countdownParts ? ` · vence en ${countdownParts.days} d ${countdownParts.hours} h` : ""}
+            </span>
+          </span>
+        </button>
+        <button type="button" onClick={handleCopyCode} className="flex min-h-11 flex-shrink-0 items-center gap-1 px-3.5 text-[12.5px] font-extrabold text-[#8A4B00] hover:bg-black/5">
+          <Tag className="h-3.5 w-3.5" aria-hidden="true" /> Copiar
+        </button>
+      </div>
       {detailOpen && <StoreOfferDetailModal offer={offer} onClose={() => setDetailOpen(false)} onCopyCode={handleCopyCode} />}
     </>
   );
@@ -626,7 +666,8 @@ export default function Store() {
           cada tienda, solo visible si tiene al menos una StoreOffer activa. */}
       <StoreLoyaltyBanner vendorId={v.id} vendorName={v.companyName} vendorColor={v.color} />
 
-      {v.storeOffers?.length > 0 && (
+      {/* Las ofertas se mezclan entre los productos (StoreCatalogFeed); solo el restaurante con menú y catálogo separados las conserva arriba. */}
+      {isRestaurantWithMixedCatalog && v.storeOffers?.length > 0 && (
         <div className="container-app pt-8">
           <h2 className="mb-1 font-display text-title-lg text-on-surface">Ofertas</h2>
           <p className="mb-5 text-label-sm text-outline">Descuentos exclusivos de {v.companyName}: aplica el código en el carrito.</p>
@@ -759,7 +800,7 @@ export default function Store() {
         <div className="container-app pt-8">
           <h2 className="mb-5 font-display text-title-lg text-on-surface">Productos de {v.companyName}</h2>
           {availableProducts.length ? (
-            <ProductGrid products={availableProducts} vendor={v} />
+            <StoreCatalogFeed products={availableProducts} vendor={v} offers={v.storeOffers ?? []} OfferCoupon={StoreOfferCoupon} />
           ) : (
             <p className="text-body-md text-on-surface-variant">
               {outOfStockProducts.length

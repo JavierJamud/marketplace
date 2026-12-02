@@ -34,7 +34,7 @@ import { isAIAvailable } from "../lib/ai.js";
 import { getBrandSettings, getTrialDays } from "./settings.controller.js";
 import { expireStaleStoreOffers, storeOfferSummarySelect } from "./storeOffers.controller.js";
 import { filterVisibleStoreOffers, publicStoreOfferWhere } from "../lib/storeOfferVisibility.js";
-import { productPriceTiersInclude, expireNewBadges } from "./products.controller.js";
+import { productPriceTiersInclude, expireNewBadges, attachBestSellerFlag } from "./products.controller.js";
 import { rawSalesSeries, fillSeriesGaps, salesSeriesSchema, resolveSeriesRange } from "../lib/salesSeries.js";
 import { withComputedVendorFields, withComputedVendorFieldsList, transitionVendorVerification } from "../services/vendorVerification.service.js";
 import { cancelStripeSubscription, scheduleStripeSubscriptionCancellation } from "../lib/stripe.js";
@@ -582,6 +582,8 @@ async function rankedStoreProducts(vendor, { page = 1, rankSeed, zone = {}, poin
   }
   // Precio, moneda y existencias del punto de la sección, o del que le toca a este comprador.
   products = await presentProducts(products, zone, { pointId: point?.id ?? null });
+  // "Más vendido" (el de más unidades en 30 días): la tienda lo muestra arriba como destacado y en su tarjeta.
+  products = await attachBestSellerFlag(products);
   return { products, total, hasMore: end < total };
 }
 

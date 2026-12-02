@@ -548,14 +548,14 @@ export default function VendorOrders() {
         resultText={search.trim() ? `${filtered.length} de ${merged.length} pedidos` : undefined}
       />
 
-      <ChipRow className="mb-2.5">
+      <ChipRow className="mb-2.5" label="Forma de pago">
         {CHANNEL_FILTERS.map((f) => (
           <Chip key={f.id} active={channelFilter === f.id} onClick={() => setChannelFilter(f.id)}>
             {f.label}
           </Chip>
         ))}
       </ChipRow>
-      <ChipRow className={points.length ? "mb-2.5" : "mb-5"}>
+      <ChipRow className={points.length ? "mb-2.5" : "mb-5"} label="Estado del pedido">
         {STATUS_FILTERS.map((f) => (
           <Chip key={f.id} active={statusFilter === f.id} onClick={() => setStatusFilter(f.id)}>
             {f.label}
@@ -565,7 +565,7 @@ export default function VendorOrders() {
       {data?.staffPoint && <p className="mb-5 text-[13px] text-on-surface-variant">Ves los pedidos de <strong className="text-on-surface">{data.staffPoint.name}</strong>, tu punto de venta.</p>}
       {points.length > 0 && (
         <div role="group" aria-label="Punto de venta" className="mb-5">
-          <ChipRow>
+          <ChipRow label="Punto de venta">
             {[{ id: "all", name: "Todos los puntos" }, ...points].map((p) => (
               <Chip key={p.id} active={pointFilter === p.id} onClick={() => setPointFilter(p.id)}>
                 {p.name}
