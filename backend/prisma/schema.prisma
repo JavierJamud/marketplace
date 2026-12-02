@@ -5081,6 +5081,10 @@ model WhatsappVerification {
   // ("?" si WhatsApp no dejó ver cuál).
   verifiedAt DateTime?
   fromPhone  String?
+  // CODE: la persona envía el código a la plataforma. ASK: la plataforma le escribe y la persona responde ACEPTAR o RECHAZAR
+  // (alta de un usuario del equipo). `declinedAt`: respondió que no.
+  mode       String   @default("CODE")
+  declinedAt DateTime?
 
   @@index([userId, target])
   @@index([phone, createdAt])

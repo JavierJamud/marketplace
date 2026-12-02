@@ -624,6 +624,25 @@ export function verifiedReplyText({ target, storeName }) {
   return [heading("✅", "WhatsApp verificado"), what, "Vuelve a Baznova para continuar. Guarda este número en tus contactos.", "", "_Responde BAJA cuando quieras para dejar de recibir avisos._"].join("\n");
 }
 
+// Mensaje que la plataforma le manda UNA vez a quien una tienda quiere agregar como usuario: solo tiene que contestar.
+export function staffInviteAskText({ storeName }) {
+  return [
+    heading("👋", "Una tienda quiere agregarte"),
+    `${clean(storeName, 60)} quiere agregar este número como usuario de su panel en Baznova.`,
+    "¿Eres tú y aceptas? Responde *ACEPTAR* para confirmar tu número o *RECHAZAR* si no la conoces.",
+    "",
+    "_Responde BAJA si no quieres recibir mensajes de Baznova._",
+  ].join("\n");
+}
+
+export function staffInviteUnclearText() {
+  return [heading("🤔", "No entendí tu respuesta"), "Para confirmar tu número escribe *ACEPTAR*.", "Si no conoces la tienda, escribe *RECHAZAR*."].join("\n");
+}
+
+export function staffInviteDeclinedText() {
+  return [heading("👍", "Listo, no se agregó tu número"), "No te llegará nada más de esta solicitud. Si fue un error, avísale a la tienda para que lo intente otra vez."].join("\n");
+}
+
 // Respuestas a quien contesta CONFIRMAR o RECHAZAR a una solicitud de soporte (services/supportWhatsapp.service.js).
 const havana = (date) => new Date(date).toLocaleString("es-CU", { timeZone: "America/Havana", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 

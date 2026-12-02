@@ -187,7 +187,7 @@ async function checkInvitePhone(ownerUserId, phone, checkId) {
     : null;
   if (row && samePhone(row.phone, raw) && Date.now() - row.verifiedAt.getTime() < 2 * 60 * 60 * 1000) return row;
   if (!available) return null;
-  throw new AppError("Verifica el WhatsApp de este número antes de crear al usuario: pídele que envíe el código desde su teléfono.", 409, { reason: "PHONE_NOT_VERIFIED" });
+  throw new AppError("Confirma el WhatsApp de este número antes de crear al usuario: envíale el mensaje de confirmación y que responda ACEPTAR.", 409, { reason: "PHONE_NOT_VERIFIED" });
 }
 
 // Invitación por correo y, si ya confirmó su número, por WhatsApp. Un fallo de envío nunca deshace el alta.

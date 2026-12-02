@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
-import { canSendNow, getSession, isOptedOut, kindEnabled } from "../whatsapp/outbox.js";
+import { PRIORITY_CODE, canSendNow, enqueueDirect, getSession, isOptedOut, kindEnabled } from "../whatsapp/outbox.js";
+import { staffInviteAskText } from "../whatsapp/templates.js";
 import { normalizePhone, samePhone } from "../whatsapp/phone.js";
 import { CODE_MINUTES, hashCode, newCode } from "../services/whatsappVerify.service.js";
 import { assertPhoneFree, assertStaffPhoneFree } from "../lib/phoneUniqueness.js";
@@ -15,7 +16,8 @@ import { assertNotBlacklisted } from "../lib/blacklist.js";
 const PER_ACCOUNT_HOURLY = 15;
 
 // "staff-invite": el número de alguien a quien la tienda va a dar de alta (todavía no es usuario); lo pide el dueño con `phone`.
-const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff", "staff-invite"]), staffId: z.string().max(40).optional(), phone: z.string().max(30).optional() });
+// `ask`: solo para "staff-invite". La plataforma le escribe al número y la persona responde ACEPTAR o RECHAZAR (en vez de enviar un código).
+const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff", "staff-invite"]), staffId: z.string().max(40).optional(), phone: z.string().max(30).optional(), ask: z.boolean().optional() });
 
 
 // A quién se le confirma el número: la cuenta que hizo la solicitud, o la tienda de la que esa cuenta es dueña.
@@ -94,7 +96,7 @@ export async function getStatus(req, res) {
 }
 
 export async function startVerification(req, res) {
-  const { target, staffId, phone } = targetSchema.parse(req.body);
+  const { target, staffId, phone, ask } = targetSchema.parse(req.body);
   const subject = await subjectOf(req, target, staffId, phone);
   if (!subject.phone) throw new AppError("Primero guarda un número de teléfono.", 400);
   // Un usuario nuevo no puede usar un número que ya tiene otra cuenta ni uno de la lista negra: se dice antes de pedir el código.
@@ -114,6 +116,27 @@ export async function startVerification(req, res) {
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
   if ((await prisma.whatsappVerification.count({ where: { userId: subject.userId, createdAt: { gt: hourAgo } } })) >= PER_ACCOUNT_HOURLY) {
     throw new AppError("Ya pediste varios códigos. Espera una hora y prueba de nuevo.", 429);
+  }
+
+  // La plataforma le escribe una vez y la persona solo responde ACEPTAR o RECHAZAR. Límites para que nadie lo use para molestar:
+  // no a quien respondió BAJA, y como mucho 3 mensajes por número cada 24 horas (de cualquier tienda).
+  if (ask && subject.target === "STAFF_INVITE") {
+    if (await isOptedOut(subject.phone)) {
+      throw new AppError("Esa persona pidió no recibir mensajes de Baznova (respondió BAJA). Verifica su número con la otra opción: que ella nos escriba el código.", 409, { reason: "OPTED_OUT" });
+    }
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    if ((await prisma.whatsappVerification.count({ where: { target: "STAFF_INVITE", mode: "ASK", phone: subject.phone, createdAt: { gt: dayAgo } } })) >= 3) {
+      throw new AppError("Ya le enviamos varios mensajes a ese número hoy. Espera a que responda o prueba con la otra opción.", 429);
+    }
+    const vendor = await prisma.vendor.findUnique({ where: { id: subject.vendorId }, select: { companyName: true } });
+    const row = await prisma.whatsappVerification.create({
+      data: { target: "STAFF_INVITE", mode: "ASK", userId: subject.userId, vendorId: subject.vendorId, phone: subject.phone, codeHash: `ask-${newCode()}`, expiresAt: new Date(Date.now() + CODE_MINUTES * 60 * 1000) },
+    });
+    await enqueueDirect({
+      phone: subject.phone, kind: "verify", audience: "VENDOR", userId: subject.userId, vendorId: subject.vendorId,
+      body: staffInviteAskText({ storeName: vendor?.companyName ?? "Una tienda" }), priority: PRIORITY_CODE, ttlMs: CODE_MINUTES * 60 * 1000,
+    });
+    return res.json({ id: row.id, phone: subject.phone, mode: "ask", expiresInSec: CODE_MINUTES * 60 });
   }
 
   const code = newCode();
@@ -137,6 +160,8 @@ export async function getVerificationState(req, res) {
   if (!row) throw new AppError("Ese código ya no existe. Pide uno nuevo.", 404);
   const verifiedNow = subject.phone && subject.verifiedPhone && samePhone(subject.verifiedPhone, subject.phone);
   if (row.verifiedAt || (row.consumedAt && verifiedNow)) return res.json({ state: "VERIFIED" });
+  // Respondió RECHAZAR a la confirmación de un usuario nuevo.
+  if (row.declinedAt) return res.json({ state: "DECLINED" });
   if (!subject.phone || !samePhone(row.phone, subject.phone)) return res.json({ state: "PHONE_CHANGED" });
   if (row.consumedAt || row.expiresAt.getTime() <= Date.now()) return res.json({ state: "EXPIRED" });
   // Llegó, pero desde otro número ("?" = WhatsApp no dejó ver cuál).
