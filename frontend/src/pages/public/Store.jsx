@@ -304,13 +304,14 @@ function StoreOfferTag({ offer }) {
   }
   return (
     <>
-      <div className="flex items-stretch overflow-hidden rounded-xl bg-[#FFF4DF] text-on-surface">
-        <button type="button" onClick={() => setDetailOpen(true)} aria-label={`Ver la oferta: ${offer.title}`} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left">
+      {/* Dos filas: el descuento con su código arriba (el código nunca se parte) y el botón de copiar a todo lo ancho abajo. */}
+      <div className="flex flex-col gap-1.5 rounded-xl bg-[#FFF4DF] p-2 text-on-surface">
+        <button type="button" onClick={() => setDetailOpen(true)} aria-label={`Ver la oferta: ${offer.title}`} className="flex min-h-9 min-w-0 items-center gap-2 text-left">
           <span className="flex-shrink-0 rounded-md bg-secondary-container px-1.5 py-0.5 font-display text-[12px] font-extrabold text-primary">{discountBadgeLabel(offer.discountCode)}</span>
-          <span className="min-w-0 break-all text-[11.5px] font-bold leading-tight">{offer.discountCode.code}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-bold tracking-wide" title={offer.discountCode.code}>{offer.discountCode.code}</span>
         </button>
-        <button type="button" onClick={handleCopyCode} aria-label={`Copiar el código ${offer.discountCode.code}`} className="flex min-h-11 flex-shrink-0 items-center gap-1 px-2.5 text-[12px] font-extrabold text-[#8A4B00] hover:bg-black/5">
-          <Tag className="h-3.5 w-3.5" aria-hidden="true" /> Copiar
+        <button type="button" onClick={handleCopyCode} aria-label={`Copiar el código ${offer.discountCode.code}`} className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-white text-[12.5px] font-extrabold text-[#8A4B00] hover:bg-white/70">
+          <Tag className="h-3.5 w-3.5" aria-hidden="true" /> Copiar código
         </button>
       </div>
       {detailOpen && <StoreOfferDetailModal offer={offer} onClose={() => setDetailOpen(false)} onCopyCode={handleCopyCode} />}
