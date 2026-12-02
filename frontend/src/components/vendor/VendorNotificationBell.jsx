@@ -20,6 +20,7 @@ function destinationFor(n) {
   if (["NEW_ORDER", "ORDER_CANCELLED_BY_CUSTOMER", "ORDER_EDITED_BY_CUSTOMER", "ORDER_OVERDUE", "ORDER_REMINDER", "ORDER_CANCEL_WARNING", "ORDER_AUTO_CANCELLED", "ORDER_DELAYED"].includes(n.type)) return n.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(n.refCode)}` : "/vendedor/pedidos";
   if (n.type === "SUPPORT_CASE" || n.type === "AGENT_ORDER_PENDING") return "/vendedor/pedidos";
   if (n.type === "AGENT_ORDER_RECEIVED") return "/vendedor/mis-ventas?tab=pedidos";
+  if (n.type === "INVOICE_CLIENT_SIGNED") return "/vendedor/facturas";
   if (["STAFF_PAYOUT_REQUEST", "STAFF_REVIEW_REQUEST", "STAFF_JOINED", "WALLET_TAMPERED", "STAFF_ACTIVITY"].includes(n.type)) return "/vendedor/usuarios";
   if (n.type === "VENDOR_STAFF_OUT_OF_STOCK" || n.type === "LOW_STOCK") return "/vendedor/productos";
   if (n.type === "NEW_CUSTOMER") return "/vendedor/clientes";

@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
+import * as signatures from "../services/invoiceSignatureRequests.service.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { staffSectionLevel } from "../middleware/requireVendorAccess.js";
 import { ownOrdersAgentId, staffPointOfRequest } from "../lib/staffPoint.js";
@@ -66,7 +67,7 @@ const invoiceSchema = z.object({
   delivery: z.object({ deliveredByName: text(100), deliveredById: text(40), deliveredByRole: text(60), receivedByName: text(100), receivedById: text(40), receivedByRole: text(60) }).default({}),
   signature: z.object({ mode: z.enum(["NONE", "SAVED", "DRAWN", "KEEP"]), data: z.string().max(500_000).optional(), save: z.boolean().optional(), signerName: text(100), signerRole: text(60) }).default({ mode: "NONE" }),
   // Firma del cliente en el teléfono (solo de esta factura). KEEP: la que ya tenía, si no cambió nada.
-  clientSignature: z.object({ mode: z.enum(["NONE", "DRAWN", "KEEP"]), data: z.string().max(500_000).optional() }).default({ mode: "NONE" }),
+  clientSignature: z.object({ mode: z.enum(["NONE", "DRAWN", "KEEP", "REMOTE"]), data: z.string().max(500_000).optional(), requestId: z.string().max(40).optional() }).default({ mode: "NONE" }),
   deductStock: z.boolean().default(false),
 });
 
@@ -450,4 +451,51 @@ export async function publicInvoice(req, res) {
     return res.status(404).type("text/plain; charset=utf-8").send("Esta factura no está disponible. Pídele a la tienda un enlace nuevo.");
   }
   sendPdf(res, await pdfOf(invoice), service.invoiceFileName(invoice.vendor.companyName, invoice.number), "inline");
+}
+
+// --- Firma del cliente a distancia ---------------------------------------------------------------------------------------
+// La tienda manda un enlace al correo del cliente (el suyo, u otro) para que firme sin estar presente. La firma recibida entra a
+// la factura de ese pedido al emitirla, siempre que los productos y montos sean los mismos que el cliente vio.
+const signatureRequestSchema = invoiceSchema
+  .pick({ client: true, items: true, adjustments: true })
+  .extend({ orderId: z.string().min(1).max(40), email: z.string().trim().email("Escribe un correo válido.").max(254) });
+
+export async function createSignatureRequest(req, res) {
+  const ctx = await context(req);
+  const data = signatureRequestSchema.parse(req.body);
+  await assertCurrencies(data);
+  assertCan(ctx, data.orderId);
+  const order = await service.loadOrder(ctx.vendor.id, data.orderId, ctx.point, ctx.ownAgentId);
+  await service.assertMatchesOrder({ vendor: ctx.vendor, orderId: order.id, input: data, rights: ctx.rights });
+  const request = await signatures.createRequest({ vendor: ctx.vendor, order, input: data, email: data.email, userId: req.user.id });
+  res.status(201).json({ request });
+}
+
+export async function getSignatureRequest(req, res) {
+  const ctx = await context(req);
+  res.json({ request: await signatures.getRequest(ctx.vendor, req.params.id) });
+}
+
+export async function resendSignatureRequest(req, res) {
+  const ctx = await context(req);
+  assertCan(ctx, "order");
+  const email = req.body?.email ? z.string().trim().email("Escribe un correo válido.").max(254).parse(req.body.email) : undefined;
+  res.json({ request: await signatures.resendRequest(ctx.vendor, req.params.id, email) });
+}
+
+export async function cancelSignatureRequest(req, res) {
+  const ctx = await context(req);
+  assertCan(ctx, "order");
+  res.json(await signatures.cancelRequest(ctx.vendor, req.params.id));
+}
+
+// Públicas (sin sesión): el cliente abre el enlace del correo.
+export async function publicSignatureInfo(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await signatures.publicInfo(req.params.token));
+}
+
+export async function publicSignatureSubmit(req, res) {
+  const { signature } = z.object({ signature: z.string().max(500_000) }).parse(req.body ?? {});
+  res.json(await signatures.signPublic(req.params.token, signature, { ip: req.ip, userAgent: req.get("user-agent") }));
 }

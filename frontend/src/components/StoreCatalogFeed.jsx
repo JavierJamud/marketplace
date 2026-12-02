@@ -1,63 +1,18 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { Flame } from "lucide-react";
-import { api } from "../lib/api.js";
-import { formatPrice } from "../lib/format.js";
-import { Chip, ChipRow } from "./ui/Chip.jsx";
-import { AddToCartControl } from "./AddToCartControl.jsx";
-import { ProductCard, PRODUCT_GRID_CLASS } from "./ProductCard.jsx";
+import { PRODUCT_GRID_CLASS, ProductCard } from "./ProductCard.jsx";
+import { ProductShowcase } from "./ProductShowcase.jsx";
+import { SectionHead } from "./SectionHead.jsx";
 
-const FIRST_CHUNK = 4;
-const CHUNK = 8;
-const FEATURED_MIN_PRODUCTS = 6;
+const OFFERED_FIRST = 6;
+const BLOCK = "mt-8 md:mt-11";
 
-function imgUrl(path) {
-  if (!path) return null;
-  return /^https?:\/\//.test(path) ? path : `${api.defaults.baseURL}${path}`;
-}
-
-const onSale = (p) => Number(p.oldPrice) > Number(p.price);
-const discountOf = (p) => (onSale(p) ? Math.round(100 - (Number(p.price) / Number(p.oldPrice)) * 100) : 0);
-const time = (p) => new Date(p.createdAt ?? 0).getTime();
-
-// Producto destacado de la semana: el más vendido, en grande, arriba de la cuadrícula.
-function FeaturedProduct({ product: p, vendor }) {
-  const discount = discountOf(p);
-  return (
-    <div className="mb-6">
-      <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-secondary">Destacado de la semana</p>
-      <div className="overflow-hidden rounded-3xl bg-surface-container-lowest shadow-[0_2px_8px_rgba(27,27,29,0.1)] sm:flex">
-        <Link to={`/producto/${vendor.slug}/${p.slug}`} className="relative block aspect-[16/10] bg-surface-container sm:aspect-auto sm:w-1/2" onClick={() => api.post(`/products/${p.id}/track-click`, { source: "store" }).catch(() => {})}>
-          {p.images?.[0] && <img src={imgUrl(p.images[0])} alt={p.name} className="h-full w-full object-cover" />}
-          <span className="absolute left-3 top-3 flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-bold text-white">
-            <Flame className="h-3.5 w-3.5" aria-hidden="true" /> Más vendido
-          </span>
-          {discount > 0 && <span className="absolute right-3 top-3 rounded-full bg-error px-3 py-1 text-[11px] font-bold text-white">-{discount}%</span>}
-        </Link>
-        <div className="flex flex-1 items-center gap-3 p-4 sm:p-6">
-          <Link to={`/producto/${vendor.slug}/${p.slug}`} className="min-w-0 flex-1">
-            <h3 className="font-display text-[16px] font-bold leading-snug text-on-surface sm:text-[20px]">{p.name}</h3>
-            <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
-              <span className="font-display text-[20px] font-extrabold text-on-surface">{formatPrice(p.price, p.currency)}</span>
-              {onSale(p) && <span className="text-[12.5px] text-outline line-through">{formatPrice(p.oldPrice, p.currency)}</span>}
-            </div>
-          </Link>
-          <div className="flex-shrink-0" onClick={(e) => e.stopPropagation()}>
-            <AddToCartControl product={{ ...p, vendorId: vendor.id, vendor }} size="sm" variant="circle" />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Las ofertas de la tienda se reparten entre los productos: una, a ancho completo, o varias en una fila que se desliza (así
-// diez ofertas ocupan lo mismo que una).
+// Las ofertas de la tienda que no son de un producto (o cuyo producto no está a la vista) se reparten en la cuadrícula: una a
+// ancho completo, o varias en una fila que se desliza (diez ofertas ocupan lo mismo que una).
 function OffersSlot({ offers, vendorName, OfferCoupon }) {
-  if (!offers.length) return null;
-  if (offers.length === 1) return <div className="my-4"><OfferCoupon offer={offers[0]} vendorName={vendorName} /></div>;
+  if (!offers?.length) return null;
+  if (offers.length === 1) return <div className="my-5"><OfferCoupon offer={offers[0]} vendorName={vendorName} /></div>;
   return (
-    <div className="my-4 flex snap-x snap-proximity gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="my-5 flex snap-x snap-proximity gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {offers.map((o) => (
         <div key={o.id} className="w-[min(88%,340px)] flex-shrink-0 snap-start">
           <OfferCoupon offer={o} vendorName={vendorName} />
@@ -67,58 +22,83 @@ function OffersSlot({ offers, vendorName, OfferCoupon }) {
   );
 }
 
-// Catálogo vivo de la tienda: producto destacado, filtros (Para ti, Nuevos, Más vendidos, Ofertas) y ofertas mezcladas entre los
-// productos. "Para ti" respeta el orden del servidor (que ya pone arriba lo nuevo y lo que más se vende).
-export function StoreCatalogFeed({ products, vendor, offers = [], OfferCoupon }) {
-  const [tab, setTab] = useState("foryou");
-  const deals = useMemo(() => products.filter(onSale), [products]);
-  const best = useMemo(() => products.filter((p) => p.isBestSeller), [products]);
-  const featured = tab === "foryou" && products.length >= FEATURED_MIN_PRODUCTS ? best[0] ?? null : null;
+// Productos con oferta propia: cada uno sale con su tarjeta de siempre y, pegada debajo, su oferta (descuento y código). Nunca
+// quedan sueltos entre los demás. Con muchos se muestran los primeros y un botón abre el resto.
+function OfferedProducts({ items, vendor, OfferTag }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, OFFERED_FIRST);
+  const few = items.length < 4;
+  return (
+    <section className={BLOCK} aria-label="Ofertas en productos">
+      <SectionHead title="Ofertas en productos" subtitle={`Descuentos de ${vendor.companyName}: aplica el código en el carrito`} />
+      {/* Con pocas ofertas (menos de 4) la franja ocupa lo que ocupan sus tarjetas, no toda la pantalla (medianas y grandes). */}
+      <div
+        className={`rounded-[26px] bg-primary-container p-3 sm:p-4 ${few ? "md:[max-width:var(--band-md)] lg:[max-width:var(--band-lg)]" : ""}`}
+        style={few ? { "--band-md": `${items.length * 25 + 2}%`, "--band-lg": `${items.length * 20 + 2}%` } : undefined}
+      >
+        <div className={few ? "grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-5 md:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]" : PRODUCT_GRID_CLASS} style={few ? { "--n": items.length } : undefined}>
+          {shown.map(({ product, offer }) => (
+            <div key={offer.id} className="flex flex-col gap-2">
+              <ProductCard product={product} vendor={vendor} hideVendor trackSource="store" />
+              <OfferTag offer={offer} />
+            </div>
+          ))}
+        </div>
+        {items.length > OFFERED_FIRST && (
+          <button
+            type="button"
+            onClick={() => setAll((v) => !v)}
+            className="mx-auto mt-3 flex min-h-11 items-center rounded-xl border-[1.5px] border-white/30 px-5 text-[13.5px] font-bold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            {all ? "Ver menos" : `Ver las ${items.length} ofertas`}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
-  const list = useMemo(() => {
-    if (tab === "new") return [...products].sort((a, b) => time(b) - time(a));
-    if (tab === "best") return [...best, ...products.filter((p) => !p.isBestSeller)];
-    if (tab === "deals") return deals;
-    return featured ? products.filter((p) => p.id !== featured.id) : products;
-  }, [tab, products, best, deals, featured]);
+// Catálogo de la tienda con el mismo diseño de la portada del sitio (ProductShowcase: filas, "Rebajados", "Recién publicados" y
+// "Más productos"). Las ofertas van en dos lugares según de qué son: la de un producto, pegada a ese producto en "Ofertas en
+// productos"; la de toda la tienda, intercalada entre los bloques donde más se ve.
+export function StoreCatalogFeed({ products, vendor, offers = [], OfferCoupon, OfferTag, visitSeed }) {
+  const { offered, rest, general } = useMemo(() => {
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const offeredItems = [];
+    const general = [];
+    for (const offer of offers) {
+      const product = offer.productOnly && offer.product ? byId.get(offer.product.id) : null;
+      if (product && !offeredItems.some((x) => x.product.id === product.id)) offeredItems.push({ product, offer });
+      else general.push(offer);
+    }
+    const taken = new Set(offeredItems.map((x) => x.product.id));
+    return { offered: offeredItems, rest: products.filter((p) => !taken.has(p.id)), general };
+  }, [products, offers]);
 
-  const showOffers = offers.length > 0 && (tab === "foryou" || tab === "deals");
-  // Cortes de la cuadrícula: después de 4 productos y luego cada 8. Con pocos productos, las ofertas van al final.
-  const chunks = [];
-  let from = 0;
-  let size = FIRST_CHUNK;
-  while (from < list.length) {
-    chunks.push(list.slice(from, from + size));
-    from += size;
-    size = CHUNK;
-  }
-  if (!chunks.length) chunks.push([]);
-  const slotCount = showOffers ? Math.min(offers.length, chunks.length) : 0;
-  const slots = Array.from({ length: slotCount }, () => []);
-  if (showOffers) offers.forEach((o, i) => slots[i % slotCount].push(o));
+  const newest = useMemo(() => [...rest].sort((a, b) => new Date(b.createdAt ?? 0) - new Date(a.createdAt ?? 0)), [rest]);
+  const slotKeys = ["afterHead", "afterRecent", "afterSale"];
+  const slots = {};
+  slotKeys.forEach((key, i) => {
+    const mine = general.filter((_, n) => n % slotKeys.length === i);
+    if (mine.length) slots[key] = <OffersSlot offers={mine} vendorName={vendor.companyName} OfferCoupon={OfferCoupon} />;
+  });
 
   return (
     <div>
-      {featured && <FeaturedProduct product={featured} vendor={vendor} />}
-      <ChipRow className="mb-4" label="Ordenar productos">
-        <Chip active={tab === "foryou"} onClick={() => setTab("foryou")}>Para ti</Chip>
-        <Chip active={tab === "new"} onClick={() => setTab("new")}>Nuevos</Chip>
-        <Chip active={tab === "best"} count={best.length || undefined} onClick={() => setTab("best")}>Más vendidos</Chip>
-        {(deals.length > 0 || offers.length > 0) && <Chip active={tab === "deals"} count={deals.length || undefined} onClick={() => setTab("deals")}>Ofertas</Chip>}
-      </ChipRow>
-      {!list.length && <p className="text-body-md text-on-surface-variant">No hay productos en esta lista.</p>}
-      {chunks.map((chunk, i) => (
-        <div key={i}>
-          {chunk.length > 0 && (
-            <div className={PRODUCT_GRID_CLASS}>
-              {chunk.map((p) => (
-                <ProductCard key={p.id} product={p} vendor={vendor} hideVendor trackSource="store" />
-              ))}
-            </div>
-          )}
-          {slots[i] && <OffersSlot offers={slots[i]} vendorName={vendor.companyName} OfferCoupon={OfferCoupon} />}
-        </div>
-      ))}
+      {offered.length > 0 && <OfferedProducts items={offered} vendor={vendor} OfferTag={OfferTag} />}
+      <div className={offered.length ? BLOCK : undefined}>
+        {offered.length > 0 && <SectionHead title="Todos los productos" />}
+        <ProductShowcase
+          products={rest}
+          newest={newest}
+          total={Math.max(0, (vendor.productCount ?? products.length) - offered.length)}
+          stateKey={`${vendor.slug}|${visitSeed}`}
+          trackSource="store"
+          vendor={vendor}
+          scoped
+          slots={slots}
+        />
+      </div>
     </div>
   );
 }

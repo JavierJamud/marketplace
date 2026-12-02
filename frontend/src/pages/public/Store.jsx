@@ -293,6 +293,31 @@ function StoreOfferCoupon({ offer, vendorName }) {
   );
 }
 
+// Oferta de un producto, pegada debajo de su tarjeta: el descuento y el código para copiarlo. Toca para ver el detalle.
+function StoreOfferTag({ offer }) {
+  const [detailOpen, setDetailOpen] = useState(false);
+  function handleCopyCode(e) {
+    e.stopPropagation();
+    copyToClipboard(offer.discountCode.code)
+      .then(() => toast.success(`¡Código "${offer.discountCode.code}" copiado!`))
+      .catch(() => toast.error("No se pudo copiar el código."));
+  }
+  return (
+    <>
+      <div className="flex items-stretch overflow-hidden rounded-xl bg-[#FFF4DF] text-on-surface">
+        <button type="button" onClick={() => setDetailOpen(true)} aria-label={`Ver la oferta: ${offer.title}`} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left">
+          <span className="flex-shrink-0 rounded-md bg-secondary-container px-1.5 py-0.5 font-display text-[12px] font-extrabold text-primary">{discountBadgeLabel(offer.discountCode)}</span>
+          <span className="min-w-0 break-all text-[11.5px] font-bold leading-tight">{offer.discountCode.code}</span>
+        </button>
+        <button type="button" onClick={handleCopyCode} aria-label={`Copiar el código ${offer.discountCode.code}`} className="flex min-h-11 flex-shrink-0 items-center gap-1 px-2.5 text-[12px] font-extrabold text-[#8A4B00] hover:bg-black/5">
+          <Tag className="h-3.5 w-3.5" aria-hidden="true" /> Copiar
+        </button>
+      </div>
+      {detailOpen && <StoreOfferDetailModal offer={offer} onClose={() => setDetailOpen(false)} onCopyCode={handleCopyCode} />}
+    </>
+  );
+}
+
 // Bloque 141 (pedido explícito): extraído de la sección "PRODUCTOS" de
 // abajo para poder reusarlo cuando una tienda-restaurante separa su menú de
 // su catálogo fijo en 2 secciones (ver más abajo, "Productos" splitea en
@@ -800,7 +825,7 @@ export default function Store() {
         <div className="container-app pt-8">
           <h2 className="mb-5 font-display text-title-lg text-on-surface">Productos de {v.companyName}</h2>
           {availableProducts.length ? (
-            <StoreCatalogFeed products={availableProducts} vendor={v} offers={v.storeOffers ?? []} OfferCoupon={StoreOfferCoupon} />
+            <StoreCatalogFeed products={availableProducts} vendor={v} offers={v.storeOffers ?? []} OfferCoupon={StoreOfferCoupon} OfferTag={StoreOfferTag} visitSeed={VISIT_SEED} />
           ) : (
             <p className="text-body-md text-on-surface-variant">
               {outOfStockProducts.length

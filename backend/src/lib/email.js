@@ -39,6 +39,7 @@ import { vendorWinbackEmail } from "../templates/vendorWinback.js";
 import { fraudReportEvidenceRequestedEmail } from "../templates/fraudReportEvidenceRequested.js";
 import { fraudReportDismissedEmail } from "../templates/fraudReportDismissed.js";
 import { fraudReportSuspendedEmail } from "../templates/fraudReportSuspended.js";
+import { invoiceSignatureRequestEmail } from "../templates/invoiceSignatureRequest.js";
 import { agentOrderEmail, vendorStaffInviteEmail, vendorStaffReviewResolvedEmail, staffPayoutRequestEmail, staffPayoutResolvedEmail } from "../templates/vendorStaffInvite.js";
 import { lowStockAlertEmail } from "../templates/lowStockAlert.js";
 import { cashCloseReminderEmail } from "../templates/cashCloseReminder.js";
@@ -319,6 +320,14 @@ export async function sendAgentOrderEmail(user, vendorName, data) {
   const { subject, html } = await agentOrderEmail(user, vendorName, data);
   const result = await sendViaResend({ to: user.email, subject, html });
   await logEmail({ vendorId: null, orderId: null, type: "VENDOR_STAFF_INVITE", to: user.email, subject, result });
+  return result;
+}
+
+// Firma a distancia: el cliente recibe el enlace para firmar el documento de su compra.
+export async function sendInvoiceSignatureRequestEmail({ to, vendorId, ...data }) {
+  const { subject, html } = await invoiceSignatureRequestEmail(data);
+  const result = await sendViaResend({ to, subject, html, fromName: data.vendorName });
+  await logEmail({ vendorId, orderId: null, type: "INVOICE_SIGNATURE_REQUEST", to, subject, result });
   return result;
 }
 

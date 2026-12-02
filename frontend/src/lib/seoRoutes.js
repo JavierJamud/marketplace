@@ -2,7 +2,7 @@
 // (tiendas, productos, comida a domicilio y pago contra entrega en Cuba). Las pantallas de tienda y de producto arman los
 // suyos con sus datos reales (ver Store.jsx y Product.jsx).
 
-export const NOINDEX_PREFIXES = ["/carrito", "/carrito-compartido", "/checkout", "/cuenta", "/vendedor", "/admin", "/socio", "/mesa", "/vender"];
+export const NOINDEX_PREFIXES = ["/carrito", "/carrito-compartido", "/checkout", "/cuenta", "/vendedor", "/admin", "/socio", "/mesa", "/vender", "/firmar"];
 
 export function isNoindexPath(path) {
   return NOINDEX_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));

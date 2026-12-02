@@ -15,6 +15,7 @@ import { computeInvoice, lineAmount } from "../../lib/invoiceMath.js";
 import { InvoiceDetail } from "../../components/vendor/invoices/InvoiceDetail.jsx";
 import { PdfModal } from "../../components/vendor/invoices/PdfModal.jsx";
 import { SignatureModal } from "../../components/vendor/invoices/SignatureModal.jsx";
+import { RemoteSignaturePanel } from "../../components/vendor/invoices/RemoteSignaturePanel.jsx";
 import { ProductPicker } from "../../components/vendor/invoices/ProductPicker.jsx";
 import { EmailSend, WhatsAppSend } from "../../components/vendor/invoices/SendInvoice.jsx";
 import { FRESH, INVOICES_KEY, INVOICE_SETTINGS_KEY, fetchInvoicePdf, invoiceFileName, money, saveBlob, todayInCuba, totalsLabel } from "../../lib/invoices.js";
@@ -69,7 +70,7 @@ function initialForm({ settings, source, editing }) {
     deductStock: editing ? !!src.stockDeducted : false,
     signature: { mode: signatureMode, data: null, save: false, signerName: (editing ? src.signerName : s.signerName) ?? "", signerRole: (editing ? src.signerRole : s.signerRole) ?? "" },
     // La firma del cliente es solo de esta factura: la dibuja en el teléfono al emitir.
-    clientSignature: { mode: editing && src.clientSigned ? "KEEP" : "NONE", data: null },
+    clientSignature: { mode: editing && src.clientSigned ? "KEEP" : "NONE", data: null, requestId: null, snapshot: null, email: "" },
   };
 }
 
@@ -87,6 +88,8 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
   const [previewing, setPreviewing] = useState(false);
   const [signing, setSigning] = useState(false);
   const [clientSigning, setClientSigning] = useState(false);
+  // Cómo firma el cliente: aquí mismo (en este dispositivo) o a distancia (enlace al correo).
+  const [signHow, setSignHow] = useState("here");
   const [sendEmail, setSendEmail] = useState(emailAllowed);
   const [sendWhatsApp, setSendWhatsApp] = useState(false);
   const [clientSearch, setClientSearch] = useState(false);
@@ -167,7 +170,7 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     payment: form.payment,
     delivery: form.delivery,
     signature: form.signature.mode === "DRAWN" ? form.signature : { mode: form.signature.mode, signerName: form.signature.signerName, signerRole: form.signature.signerRole },
-    clientSignature: form.clientSignature.mode === "DRAWN" ? form.clientSignature : { mode: form.clientSignature.mode },
+    clientSignature: form.clientSignature.mode === "DRAWN" ? { mode: "DRAWN", data: form.clientSignature.data } : form.clientSignature.mode === "REMOTE" ? { mode: "REMOTE", requestId: form.clientSignature.requestId } : { mode: form.clientSignature.mode },
     deductStock: deducting,
   });
 
@@ -529,14 +532,44 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
             ) : (
               <p className="mb-3 text-[13px] text-on-surface-variant">Todavía sin firma del cliente.</p>
             )}
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => setClientSigning(true)}>
-                {form.clientSignature.mode === "NONE" ? "Pedir la firma del cliente" : "Firmar de nuevo"}
-              </Button>
-              {form.clientSignature.mode !== "NONE" && (
-                <Button type="button" variant="outline" onClick={() => set({ clientSignature: { mode: "NONE", data: null } })}>Quitar firma</Button>
-              )}
-            </div>
+            {form.clientSignature.mode !== "KEEP" && (
+              <div role="radiogroup" aria-label="Cómo firma el cliente" className="mb-3 grid grid-cols-2 gap-2">
+                {[["here", "Firma aquí", "En este dispositivo"], ["remote", "A distancia", "Enlace al correo"]].map(([id, title, text]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={signHow === id}
+                    onClick={() => setSignHow(id)}
+                    className={`min-h-14 rounded-xl border-2 px-3 py-2 text-left ${signHow === id ? "border-tertiary-accent bg-tertiary-accent/10" : "border-outline-variant hover:bg-surface-container"}`}
+                  >
+                    <span className="block text-[14px] font-bold text-on-surface">{title}</span>
+                    <span className="block text-[12px] text-on-surface-variant">{text}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {signHow === "remote" && form.clientSignature.mode !== "KEEP" && form.clientSignature.mode !== "DRAWN" ? (
+              <RemoteSignaturePanel
+                orderId={orderId ?? existing?.orderId}
+                clientName={form.client.name}
+                clientEmail={form.client.email}
+                snapshot={JSON.stringify([lines.map((l) => [l.description.trim(), l.quantity, l.price, l.currency]), adjustments])}
+                blockedReason={!form.client.name.trim() ? "Primero escribe el nombre del cliente." : !form.client.idNumber.trim() ? "Primero escribe la identificación del cliente." : form.items.length === 0 ? "Primero agrega los productos." : null}
+                requestBody={() => ({ client: payload().client, items: payload().items, adjustments: payload().adjustments })}
+                value={form.clientSignature}
+                onChange={(next) => set({ clientSignature: next })}
+              />
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => { setSignHow("here"); setClientSigning(true); }}>
+                  {form.clientSignature.mode === "NONE" ? "Pedir la firma del cliente" : "Firmar de nuevo"}
+                </Button>
+                {form.clientSignature.mode !== "NONE" && (
+                  <Button type="button" variant="outline" onClick={() => set({ clientSignature: { mode: "NONE", data: null, requestId: null, snapshot: null, email: "" } })}>Quitar firma</Button>
+                )}
+              </div>
+            )}
           </section>
         </div>
 

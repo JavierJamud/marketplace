@@ -23,6 +23,11 @@ router.delete("/settings/signature", ...write, invoices.deleteSignature);
 router.get("/products", ...write, invoices.searchProducts);
 router.get("/clients", ...view, invoices.searchClients);
 router.get("/order/:orderId", ...view, invoices.getOrderInvoice);
+// Firma del cliente a distancia (van antes de las rutas con :id).
+router.post("/signature-requests", ...write, emailLimit, invoices.createSignatureRequest);
+router.get("/signature-requests/:id", ...view, invoices.getSignatureRequest);
+router.post("/signature-requests/:id/resend", ...write, emailLimit, invoices.resendSignatureRequest);
+router.post("/signature-requests/:id/cancel", ...write, invoices.cancelSignatureRequest);
 router.post("/preview", ...write, previewLimit, invoices.previewInvoice);
 router.post("/", ...write, invoices.createInvoice);
 router.get("/:id", ...view, invoices.getInvoice);

@@ -37,6 +37,7 @@ const Faq = lazyRetry(() => import("./pages/public/Faq.jsx"));
 const Ayuda = lazyRetry(() => import("./pages/public/Ayuda.jsx"));
 const Contacto = lazyRetry(() => import("./pages/public/Contacto.jsx"));
 const OrderTracking = lazyRetry(() => import("./pages/public/OrderTracking.jsx"));
+const InvoiceSign = lazyRetry(() => import("./pages/public/InvoiceSign.jsx"));
 const EmailUnsubscribe = lazyRetry(() => import("./pages/public/EmailUnsubscribe.jsx"));
 import NotFound from "./pages/public/NotFound.jsx";
 
@@ -274,6 +275,8 @@ export default function App() {
           Account.jsx), solo cambia el copy y qué vistas ofrece cada una. */}
       <Route path="/vendedor/ingresar" element={<Account mode="vendor" />} />
       {/* Pantallas de la caja (enlace secreto del panel): a pantalla completa, sin cabecera ni pie del sitio. */}
+      {/* Firma del cliente a distancia: el enlace del correo, a pantalla completa y sin sesión. */}
+      <Route path="/firmar/:token" element={<InvoiceSign />} />
       <Route path="/caja/pantalla/:token" element={<PosDisplay />} />
       <Route path="/caja/tablero/:token" element={<PosBoard />} />
       {adminAvailable && <Route path="/admin/ingresar" element={<Account mode="admin" />} />}

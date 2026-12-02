@@ -50,8 +50,9 @@ export function LoyaltyBox({ loyalty, vendorName }) {
       <div className="mb-3 flex gap-2.5 rounded-lg bg-tertiary-accent/[0.07] px-3 py-2.5 text-[12.5px] leading-[18px] text-on-surface">
         <Award className="mt-0.5 h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" />
         <span>
-          {vendorName} tiene programa de fidelidad: con este pedido ganarías {fmtPoints(earn)}.{" "}
-          <Link to="/cuenta" className="font-bold text-tertiary-accent underline">Entra o crea tu cuenta</Link> para ganarlos.
+          Con este pedido acumulas <strong>{fmtPoints(earn)}</strong>
+          {earn > 0 ? <> = <strong>{fmtAmount(pointsValue(program, earn), currency)}</strong> de descuento</> : null}.{" "}
+          <Link to="/cuenta?tab=registro&como=customer" className="font-bold text-tertiary-accent underline">Regístrate</Link> para guardarlos.
         </span>
       </div>
     );
@@ -94,7 +95,11 @@ export function LoyaltyBox({ loyalty, vendorName }) {
               {used !== points && <span className="w-full text-[11.5px] text-outline">Se usarán {fmtPoints(used)} (entre {program.minRedeemPoints} y {max}).</span>}
             </div>
           )}
-          {earn > 0 && <p className="mt-1 text-verified-dark">Al recibir este pedido ganas {fmtPoints(earn)}.</p>}
+          {earn > 0 && (
+            <p className="mt-1 text-verified-dark">
+              Al recibirlo ganas <strong>{fmtPoints(earn)}</strong> = <strong>{fmtAmount(pointsValue(program, earn), currency)}</strong> de descuento.
+            </p>
+          )}
         </div>
       </div>
     </div>

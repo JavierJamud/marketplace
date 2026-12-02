@@ -13,6 +13,7 @@ import { registerPoint, productAtRegister } from "../lib/posPoint.js";
 import { orderWhereAtPoint } from "../lib/staffPoint.js";
 import { channelLabel } from "../lib/catalog.js";
 import { havanaDay } from "../lib/siteTraffic.js";
+import { contentFingerprint } from "../lib/invoiceFingerprint.js";
 
 export const PURGE_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -368,8 +369,14 @@ export function contentChanged(existing, built) {
 // La firma del cliente: la dibuja en el teléfono al emitir y es solo de ESTA factura (no queda guardada para el cliente: la próxima
 // vez firma de nuevo). Con la opción activada en los datos de facturación, sin ella no se emite. Si luego se cambian los montos o
 // los productos, la firma anterior ya no vale y hay que pedirla otra vez.
-export async function resolveClientSignature({ settings, clientSignature, existing = null, changed = false }) {
+export async function resolveClientSignature({ settings, clientSignature, existing = null, changed = false, remote = null }) {
   const mode = clientSignature?.mode ?? "NONE";
+  // Firma pedida a distancia: la que el cliente ya envió desde su enlace (de este pedido y de estos mismos productos y montos).
+  if (mode === "REMOTE" && remote) {
+    const { takeForInvoice } = await import("./invoiceSignatureRequests.service.js");
+    const taken = await takeForInvoice({ vendorId: remote.vendorId, requestId: clientSignature.requestId, orderId: remote.orderId, fingerprint: remote.fingerprint });
+    return { clientSignature: taken.clientSignature, clientSignedAt: taken.clientSignedAt, remoteRequestId: taken.requestId };
+  }
   if (mode === "DRAWN") return { clientSignature: await signatureFromDataUrl(clientSignature.data), clientSignedAt: new Date() };
   if (mode === "KEEP" && existing?.clientSignature && !changed) return { clientSignature: Buffer.from(existing.clientSignature), clientSignedAt: existing.clientSignedAt };
   if (settings.requireClientSignature) {
@@ -405,7 +412,7 @@ const assertOrderFree = async (tx, vendorId, orderId, exceptId) => {
 // Un usuario del equipo (no el dueño) no puede cambiar productos, cantidades, precios ni descuentos de la factura de un pedido: tiene
 // que coincidir con el pedido. Si no coincide se bloquea y se reporta al admin. `orderId` es el pedido de la factura.
 const sameMoney = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
-async function assertMatchesOrder({ vendor, orderId, input, rights }) {
+export async function assertMatchesOrder({ vendor, orderId, input, rights }) {
   if (rights.owner || !orderId) return;
   const order = await prisma.order.findFirst({
     where: { id: orderId, vendorId: vendor.id },
@@ -431,7 +438,10 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
   await assertMatchesOrder({ vendor, orderId: order?.id, input, rights });
   const built = await buildInvoice({ vendor, input, order, point });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing: null, rights });
-  const clientSign = await resolveClientSignature({ settings: built.settings, clientSignature: input.clientSignature });
+  const { remoteRequestId, ...clientSign } = await resolveClientSignature({
+    settings: built.settings, clientSignature: input.clientSignature,
+    remote: order ? { vendorId: vendor.id, orderId: order.id, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
+  });
   // Un pedido ya descontó sus unidades al confirmarse: su factura nunca vuelve a descontar.
   const deduct = !order && !!input.deductStock;
   const extraPoint = point && !point.isMain ? point : null;
@@ -447,6 +457,7 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
         data: { ...built.data, ...sign, ...clientSign, vendorId: vendor.id, number, stockDeducted: deduct, createdByUserId: userId, items: { create: items } },
         include: { items: { orderBy: { position: "asc" } } },
       });
+      if (remoteRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: remoteRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
       // "Guardar esta firma": queda para las próximas.
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
         await tx.vendorInvoiceSettings.update({ where: { vendorId: vendor.id }, data: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });
@@ -482,7 +493,10 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
   const usedPoint = order ? keepPoint : point ?? keepPoint;
   const built = await buildInvoice({ vendor, input, order, point: usedPoint, existing });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing, rights });
-  const clientSign = await resolveClientSignature({ settings: built.settings, clientSignature: input.clientSignature, existing, changed: contentChanged(existing, built) });
+  const { remoteRequestId, ...clientSign } = await resolveClientSignature({
+    settings: built.settings, clientSignature: input.clientSignature, existing, changed: contentChanged(existing, built),
+    remote: existing.orderId ? { vendorId: vendor.id, orderId: existing.orderId, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
+  });
   const deduct = !order && !!input.deductStock;
   const extraPoint = usedPoint && !usedPoint.isMain ? await prisma.salePoint.findFirst({ where: { id: usedPoint.id, vendorId: vendor.id, isMain: false }, select: { id: true, name: true } }) : null;
 
@@ -502,6 +516,7 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
         data: { ...built.data, ...sign, ...clientSign, stockDeducted: deduct, items: { create: items } },
         include: { items: { orderBy: { position: "asc" } } },
       });
+      if (remoteRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: remoteRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
         await tx.vendorInvoiceSettings.upsert({ where: { vendorId: vendor.id }, create: { vendorId: vendor.id, signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole }, update: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });
       }

@@ -26,7 +26,7 @@ import summaryRoutes from "./routes/summary.routes.js";
 import trafficRoutes from "./routes/traffic.routes.js";
 import rateLimit from "express-rate-limit";
 import vendorInvoicesRoutes from "./routes/vendorInvoices.routes.js";
-import { publicInvoice } from "./controllers/vendorInvoices.controller.js";
+import { publicInvoice, publicSignatureInfo, publicSignatureSubmit } from "./controllers/vendorInvoices.controller.js";
 import settingsRoutes from "./routes/settings.routes.js";
 import suggestionsRoutes from "./routes/suggestions.routes.js";
 import aiRoutes from "./routes/ai.routes.js";
@@ -213,6 +213,10 @@ app.use("/uploads/reports", express.static(REPORT_UPLOAD_DIR));
 const publicInvoiceLimit = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: "Demasiadas solicitudes." } });
 // Factura compartida por la tienda con su enlace privado (antes del mantenimiento: el cliente debe poder abrirla).
 app.get("/factura/:token", publicInvoiceLimit, publicInvoice);
+// Firma del cliente a distancia: el enlace del correo abre esta página sin iniciar sesión.
+const publicSignLimit = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: "Demasiados intentos. Espera un momento." } });
+app.get("/firma-factura/:token", publicInvoiceLimit, publicSignatureInfo);
+app.post("/firma-factura/:token", publicSignLimit, publicSignatureSubmit);
 app.get("/og/tienda/:slug", renderStorePage);
 app.get("/og/producto/:vendorSlug/:productSlug", renderProductPage);
 app.get("/sitemap.xml", sitemapXml);

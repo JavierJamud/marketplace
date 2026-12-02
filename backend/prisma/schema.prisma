@@ -202,6 +202,8 @@ enum EmailType {
   // Bloque 183: aviso al usuario de sistema recién creado (ver
   // vendorStaff.controller.js) de que ya tiene una cuenta esperándolo.
   VENDOR_STAFF_INVITE
+  // La tienda pidió la firma de un cliente a distancia (enlace al correo del cliente).
+  INVOICE_SIGNATURE_REQUEST
   // Intento no autorizado de un usuario del equipo: aviso al admin.
   STAFF_SECURITY_ALERT
   // Aviso a la tienda de un pedido que lleva 30 minutos sin confirmar (jobs/orderOverdue.job.js).
@@ -1664,6 +1666,7 @@ model Vendor {
   // Avisos al dueño de lo que hace su equipo con dinero o inventario (pedidos entregados o anulados, productos, facturas, ventas
   // manuales). Todo se registra siempre; esto solo decide si además llega como aviso. Ver lib/staffSupervision.js.
   superviseStaffAlerts Boolean @default(true)
+  invoiceSignatureRequests InvoiceSignatureRequest[]
 }
 
 // Bloque 194 (pedido explícito — "agregar una sección dentro del dashboard
@@ -3435,6 +3438,8 @@ enum VendorNotificationType {
   WALLET_TAMPERED
   // Un cliente compró con el código de un agente: aviso solo de ese agente.
   AGENT_ORDER_RECEIVED
+  // El cliente firmó a distancia el documento de su factura.
+  INVOICE_CLIENT_SIGNED
   // Fase 4: algo que hizo un usuario del equipo con dinero o inventario (supervisión para el dueño).
   STAFF_ACTIVITY
   // Soporte pide entrar al panel con permiso de la tienda (lib/supportAccess.js).
@@ -5391,4 +5396,32 @@ model PlatformKnowledge {
 
   @@index([area, active])
   @@index([kind, active])
+}
+
+// Firma del cliente pedida a distancia para la factura de un pedido. El enlace lleva un código al azar; aquí solo se guarda su
+// huella. contentHash = huella de los productos, montos y descuentos que el cliente vio: si la tienda los cambia después, la
+// firma ya no vale y se pide otra. status: PENDING | SIGNED | CANCELLED. invoiceId: la factura donde ya se usó.
+model InvoiceSignatureRequest {
+  id                String    @id @default(cuid())
+  tokenHash         String    @unique
+  vendorId          String
+  orderId           String
+  requestedByUserId String?
+  clientName        String
+  email             String
+  contentHash       String
+  summary           Json
+  status            String    @default("PENDING")
+  signature         Bytes?
+  signedAt          DateTime?
+  signedIp          String?
+  signedUserAgent   String?
+  expiresAt         DateTime
+  emailSentAt       DateTime?
+  invoiceId         String?
+  createdAt         DateTime  @default(now())
+
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, orderId])
 }

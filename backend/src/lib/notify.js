@@ -149,7 +149,7 @@ const VENDOR_NOTIF_CATEGORY = {
   NEW_ORDER: "orders", ORDER_CANCELLED_BY_CUSTOMER: "orders", ORDER_EDITED_BY_CUSTOMER: "orders", ORDER_OVERDUE: "orders", SUPPORT_CASE: "orders",
   ORDER_REMINDER: "orders", ORDER_CANCEL_WARNING: "orders", ORDER_AUTO_CANCELLED: "orders", ORDER_DELAYED: "orders",
   NEW_CUSTOMER: "customers", NEW_MESSAGE: "messages", LOW_STOCK: "stock", VENDOR_STAFF_OUT_OF_STOCK: "stock",
-  GROWTH_TIP: "growth", AGENT_ORDER_RECEIVED: "orders",
+  GROWTH_TIP: "growth", AGENT_ORDER_RECEIVED: "orders", INVOICE_CLIENT_SIGNED: "orders",
 };
 // Bloque 160: el tipo de WhatsApp de algunos avisos no sale de su categoría (ver whatsapp/outbox.js, vendorNoticeKind).
 const VENDOR_NOTIF_WHATSAPP = { INACTIVITY_WARNING: "VENDOR:inactivity", GROWTH_TIP: "VENDOR:growth" };
@@ -159,7 +159,7 @@ const VENDOR_NOTIF_URL = {
   VENDOR_STAFF_OUT_OF_STOCK: "/vendedor/usuarios", SUPPORT_CASE: "/vendedor/pedidos",
   ORDER_REMINDER: "/vendedor/pedidos", ORDER_CANCEL_WARNING: "/vendedor/pedidos", ORDER_AUTO_CANCELLED: "/vendedor/pedidos", ORDER_DELAYED: "/vendedor/pedidos",
   SUPPORT_ACCESS: "/vendedor", STAFF_REVIEW_REQUEST: "/vendedor/usuarios", STAFF_JOINED: "/vendedor/usuarios", AGENT_ORDER_PENDING: "/vendedor/pedidos", STAFF_PAYOUT_REQUEST: "/vendedor/usuarios",
-  AGENT_ORDER_RECEIVED: "/vendedor/mis-ventas?tab=pedidos",
+  AGENT_ORDER_RECEIVED: "/vendedor/mis-ventas?tab=pedidos", INVOICE_CLIENT_SIGNED: "/vendedor/facturas",
 };
 // refCode de los avisos de cobro de un plan sin insignia (planBilling.service.js): son ADMIN_NOTICE, pero llevan a
 // Suscripción, donde se paga, y comparten etiqueta para que cada aviso de cobro reemplace al anterior en el teléfono.
