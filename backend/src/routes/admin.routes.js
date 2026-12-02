@@ -14,6 +14,7 @@ import { requireActionCode, vendorChangeAction } from "../lib/adminActionCode.js
 import { adminAudit } from "../lib/adminAudit.js";
 import * as aiModelsController from "../controllers/aiModels.controller.js";
 import * as businessAssistantController from "../controllers/businessAssistant.controller.js";
+import * as platformKnowledge from "../controllers/platformKnowledge.controller.js";
 import { assistantRateLimit } from "../middleware/rateLimit.js";
 import * as settingsController from "../controllers/settings.controller.js";
 import * as adminPlans from "../controllers/adminPlans.controller.js";
@@ -408,6 +409,11 @@ router.delete("/announcements/:id", announcementsController.deleteAnnouncement);
 
 // Bloque 43: modelo editable por proveedor de IA (AdminIntegrations.jsx).
 // Bloque 246: asistente de negocio (solo lectura) del admin.
+router.get("/knowledge", platformKnowledge.listAll);
+router.post("/knowledge/learn", platformKnowledge.learnNow);
+router.post("/knowledge", platformKnowledge.createNote);
+router.patch("/knowledge/:id", platformKnowledge.updateEntry);
+router.delete("/knowledge/:id", platformKnowledge.removeNote);
 router.get("/business-assistant", businessAssistantController.getAdminAssistant);
 router.post("/business-assistant", assistantRateLimit, businessAssistantController.askAdminAssistant);
 router.get("/business-assistant/conversations/:id", businessAssistantController.openAdminConversation);

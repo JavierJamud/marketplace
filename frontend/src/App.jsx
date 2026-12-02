@@ -82,6 +82,7 @@ const AdminActivityLog = lazyRetry(() => import("./pages/admin/AdminActivityLog.
 const AdminWhatsapp = lazyRetry(() => import("./pages/admin/AdminWhatsapp.jsx"));
 const AdminVendorNotices = lazyRetry(() => import("./pages/admin/AdminVendorNotices.jsx"));
 const AdminSuggestions = lazyRetry(() => import("./pages/admin/AdminSuggestions.jsx"));
+const AdminKnowledge = lazyRetry(() => import("./pages/admin/AdminKnowledge.jsx"));
 const AdminReviews = lazyRetry(() => import("./pages/admin/AdminReviews.jsx"));
 const AdminCampaigns = lazyRetry(() => import("./pages/admin/AdminCampaigns.jsx"));
 const AdminSubscriptions = lazyRetry(() => import("./pages/admin/AdminSubscriptions.jsx"));
@@ -373,6 +374,7 @@ export default function App() {
         <Route path="whatsapp" element={<AdminWhatsapp />} />
         <Route path="avisos-tiendas" element={<AdminVendorNotices />} />
         <Route path="sugerencias" element={<AdminSuggestions />} />
+        <Route path="conocimiento" element={<AdminKnowledge />} />
         <Route path="comentarios" element={<AdminReviews />} />
         <Route path="mensajes" element={<AdminChat />} />
         <Route path="mensajes/:vendorId" element={<AdminChat />} />

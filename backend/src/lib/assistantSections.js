@@ -33,6 +33,7 @@ const SECTIONS = {
   ADMIN: [
     { re: /suspendid|bloquead|eliminad|en eliminacion/, tools: ["tiendas_por_estado"], exclusive: true },
     { re: /quien es|persona|correo|telefono|responsable|representante|dueno|documento|identidad/, tools: ["buscar_persona", "ficha_del_responsable"], exclusive: true },
+    { re: /publica|publicad|contenido|sube|subio|subid|nuevos productos|productos nuevos|recomiend|recomendac|que debo|que hago|que hacer|mejorar|crecer|estrategia|como va|como van|que esta pasando|aprend|conocimiento/, tools: ["contenido_por_tienda", "base_de_conocimiento", "tiendas_actividad", "tiendas_top", "resumen_plataforma"] },
     { re: /tienda|negocio|vendedor/, tools: ["tiendas_top", "detalle_tienda", "consultar_tienda", "tiendas_actividad", "tiendas_por_estado"] },
     { re: /venta|ingres|factur|vendi|crecimiento|rendimiento/, tools: ["ventas_plataforma", "resumen_plataforma", "tiendas_top", "productos_top_plataforma"] },
     { re: /producto|articulo|catalogo/, tools: ["resumen_productos", "productos_top_plataforma"] },

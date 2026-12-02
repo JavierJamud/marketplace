@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, Link, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Trash2, LayoutDashboard, Store, ShieldCheck, ShieldAlert, Users, Megaphone, Plug, MessageSquare, MessageCircle, Globe2, Tags, Menu, Settings, Star, Bot, AlertTriangle, CreditCard, Image, UserCog, Search, Bell, X, FileText, Tag, Package, HelpCircle, Mail, LifeBuoy, Percent, Gift, Activity, LogOut, Zap, Wallet, Radar, Smartphone } from "lucide-react";
+import { Trash2, LayoutDashboard, Store, ShieldCheck, ShieldAlert, Users, Megaphone, Plug, MessageSquare, MessageCircle, Globe2, Tags, Menu, Settings, Star, Bot, AlertTriangle, CreditCard, Image, UserCog, Search, Bell, X, FileText, Tag, Package, HelpCircle, Mail, LifeBuoy, Percent, Gift, Activity, LogOut, Zap, Wallet, Radar, Smartphone, Brain } from "lucide-react";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
 import { api } from "../../lib/api.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
@@ -43,6 +43,7 @@ const NAV = [
   { to: "/admin/contacto", label: "Contacto", icon: Mail, group: "contenido" },
   { to: "/admin/configuracion", label: "Configuración", icon: Settings, group: "sistema" },
   { to: "/admin/asistente", label: "Asistente del marketplace", icon: Bot, group: "sistema" },
+  { to: "/admin/conocimiento", label: "Conocimiento del asistente", icon: Brain, group: "sistema" },
   { to: "/admin/whatsapp", label: "WhatsApp", icon: Smartphone, group: "sistema" },
   { to: "/admin/ubicaciones", label: "Países y provincias", icon: Globe2, badge: "locationSuggestionsCount", group: "sistema" },
   { to: "/admin/socios-api", label: "Socios de la API", icon: Plug, group: "sistema" },

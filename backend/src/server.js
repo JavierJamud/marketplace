@@ -25,6 +25,7 @@ import { startWeeklyVendorSummaryJob } from "./jobs/weeklyVendorSummary.job.js";
 import { startVendorMotivationJob } from "./jobs/vendorMotivation.job.js";
 import { startVendorPeakHourJob } from "./jobs/vendorPeakHour.job.js";
 import { startVendorGrowthJob } from "./jobs/vendorGrowth.job.js";
+import { startPlatformKnowledgeJob } from "./jobs/platformKnowledge.job.js";
 import { startCustomerInterestJob } from "./jobs/customerInterest.job.js";
 import { startWhatsappWatchJob } from "./jobs/whatsappWatch.job.js";
 import { startTableReminderJob } from "./jobs/tableReminder.job.js";
@@ -153,6 +154,7 @@ startVendorMotivationJob();
 startVendorPeakHourJob();
 // Bloque 160: ideas para vender más (productos sin actualizar) y avisos de lo que le interesa al cliente.
 startVendorGrowthJob();
+startPlatformKnowledgeJob();
 startCustomerInterestJob();
 // WhatsApp de la plataforma: avisa al admin si se cae o se desvincula, y limpia el historial viejo.
 startWhatsappWatchJob();

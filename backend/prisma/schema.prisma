@@ -5149,3 +5149,25 @@ model InvoiceRevision {
 
   @@index([invoiceId])
 }
+
+// Base de conocimiento del asistente del admin: lo que la plataforma "aprende" de sí misma (publicaciones, ventas,
+// búsquedas, clientes) y las notas que el admin le enseña a mano. AUTO se recalcula solo (services/platformKnowledge.service.js);
+// MANUAL solo la cambia el admin. El asistente la lee con la herramienta base_de_conocimiento para recomendar.
+model PlatformKnowledge {
+  id             String   @id @default(cuid())
+  key            String   @unique
+  kind           String   @default("AUTO")
+  area           String
+  title          String
+  summary        String
+  recommendation String?
+  metrics        Json?
+  importance     Int      @default(2)
+  active         Boolean  @default(true)
+  learnedAt      DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([area, active])
+  @@index([kind, active])
+}

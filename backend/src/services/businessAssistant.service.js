@@ -82,6 +82,7 @@ const CAPABILITIES = {
     "Pendientes: verificaciones, pagos por confirmar, reportes de fraude, anomalías del ranking, ubicaciones nuevas y errores.",
     "Suscripciones y planes, vencimientos, agentes de ventas, ventas rápidas, inicios de sesión y estado de las IA.",
     "Algoritmo del catálogo y base de datos: puede consultar cualquier tabla y explicar cómo se posiciona cada tienda.",
+    "Conocimiento: aprende de la plataforma (quién publica, mejor día de ventas, qué buscan los clientes y no hay) y recomienda qué hacer; lo ves y lo completas en Admin → Conocimiento.",
     "Mejoras: qué atender primero y qué cambiar para que la plataforma crezca, con el enlace a la pantalla exacta.",
   ],
 };
@@ -120,7 +121,7 @@ function buildPrompt({ scope, siteName, who, history, message, observations, mus
     "- ENUMERACIONES: cada elemento en su propia línea (salto de línea) con '- ' o '1. '; nunca varios elementos seguidos en una misma línea. Para comparar datos usa 'tabla'.",
     "- Cifras con su moneda y periodo. Nombra tiendas, productos y personas por su NOMBRE legible (nunca slug ni id).",
     scope === "ADMIN"
-      ? "- Atajos: tiendas suspendidas/bloqueadas/eliminadas -> tiendas_por_estado; datos de una persona -> buscar_persona; agentes de ventas -> agentes_de_ventas; ventas rápidas -> ventas_rapidas; cliente concreto -> detalle_de_cliente; responsable o representante de una tienda -> ficha_del_responsable (con el enlace fichaCompletaConFotos en 'links'). Cuenta con el total que devuelve la herramienta y menciona el desglose por motivo. Perfil de persona o tienda: 'tabla' de dos columnas (Dato, Valor)."
+      ? "- Atajos: qué tienda publica más / quién no publica -> contenido_por_tienda; recomendaciones, qué hacer, cómo mejorar o cómo va la plataforma -> base_de_conocimiento; tiendas suspendidas/bloqueadas/eliminadas -> tiendas_por_estado; datos de una persona -> buscar_persona; agentes de ventas -> agentes_de_ventas; ventas rápidas -> ventas_rapidas; cliente concreto -> detalle_de_cliente; responsable o representante de una tienda -> ficha_del_responsable (con el enlace fichaCompletaConFotos en 'links'). Cuenta con el total que devuelve la herramienta y menciona el desglose por motivo. Perfil de persona o tienda: 'tabla' de dos columnas (Dato, Valor)."
       : "- Atajos: agentes de ventas o meseros -> agentes_de_ventas; un cliente de tu tienda -> detalle_de_cliente; qué producto llama la atención -> interes_de_clientes y productos_mas_vendidos.",
     "- Listas (tiendas, productos, pedidos, clientes, errores, pagos) van en 'tabla' (máx. 6 columnas y 15 filas; si la respuesta es 'hay N', la tabla trae esas N filas) y en el texto solo un resumen de una frase. Productos concretos: 'productos' con máximo 4 ids copiados de los datos.",
     ...(CAPABILITIES_INTENT.test(message)
@@ -453,6 +454,7 @@ export async function runAssistant({ scope, userId, vendorId = null, who, messag
   let formatRetries = 0;
   let ungroundedRetries = 0;
   let verifyRetries = 0;
+  let giveUpRetries = 0;
 
   for (let call = 0; call < MAX_MODEL_CALLS && !final; call++) {
     // Bloque 284: tope de tiempo total; pasado el plazo ya no se piden más datos.
@@ -499,6 +501,14 @@ export async function runAssistant({ scope, userId, vendorId = null, who, messag
           observations.push({ tool: "formato", output: JSON.stringify({ error: `Estas cifras de tu respuesta NO aparecen en los datos consultados: ${missing.join(", ")}. Corrígela usando SOLO lo que devolvieron las herramientas (consulta la que falte). Si un dato es 0 o no existe, dilo así; no afirmes cosas que los datos no muestran.` }) });
           continue;
         }
+      }
+      // El admin siempre debe recibir una respuesta útil: un "no tengo los datos" sin haber agotado las
+      // herramientas generales se devuelve a buscar (una sola vez).
+      if (scope === "ADMIN" && !mustFinish && giveUpRetries < 1 && /no tengo (los )?datos|no (cuento|dispongo) (con|de)|no (puedo|logro) (responder|encontrar)|no s[eé] /i.test(parsed.final)) {
+        giveUpRetries++;
+        discardStreamed();
+        observations.push({ tool: "formato", output: JSON.stringify({ error: "Como administrador siempre hay datos. No te rindas: usa contenido_por_tienda (quién publica), base_de_conocimiento (recomendaciones y patrones) o consultar_datos sobre la tabla que corresponda (tiendas, productos, pedidos, usuarios), y responde con lo que devuelvan. Si de verdad no existe, di qué sí encontraste y qué dato exacto falta." }) });
+        continue;
       }
       const table = cleanTable(parsed.tabla);
       if (table) table.rows = await Promise.all(table.rows.map((row) => Promise.all(row.map((cell) => humanizeIdentifiers(cell)))));

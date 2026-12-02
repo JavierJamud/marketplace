@@ -17,6 +17,7 @@ import {
 import { makeQueryTool } from "./assistantQuery.js";
 import { storesByState, findPerson, salesAgents, quickSales, customerDetail, representativeSummary } from "./assistantPeople.js";
 import { getPaidPlanKeys } from "./planConfig.js";
+import { ensureFreshKnowledge, listKnowledge, KNOWLEDGE_AREAS } from "../services/platformKnowledge.service.js";
 
 // Bloque 246 (pedido explícito — asistente de negocio con IA que "lee toda la
 // base de datos, estadísticas y algoritmos" y solo recomienda): registro de
@@ -559,6 +560,49 @@ const ADMIN_TOOLS = {
     schema: z.object({ dias: z.number().int().min(7).max(180).default(30), filtro: z.enum(["sin_actividad", "todas"]).default("sin_actividad"), limite: limitSchema(15, 12) }),
     run: ({ dias, filtro, limite }) => storesActivity({ days: dias, filter: filtro, limit: limite }),
   },
+  contenido_por_tienda: {
+    description: "Qué tienda publica más contenido: productos nuevos publicados por cada tienda en un periodo (con su NOMBRE), ofertas activas y total de productos, más las tiendas que no publicaron nada. Úsala SIEMPRE para 'qué tienda publica más', 'quién sube más productos', 'cuál tiene más contenido', 'quién no publica'.",
+    args: '{ "periodo": "7dias"|"30dias"|"90dias", "limite": 1-15 }',
+    schema: z.object({ periodo: z.enum(["7dias", "30dias", "90dias"]).default("30dias"), limite: limitSchema(15, 10) }),
+    async run({ periodo, limite }) {
+      const since = new Date(Date.now() - PERIOD_DAYS[periodo] * DAY_MS);
+      const stores = await prisma.vendor.findMany({
+        where: { deletedAt: null, status: "ACTIVE", isBlocked: false },
+        select: { id: true, companyName: true, planType: true, _count: { select: { products: { where: { isActive: true } } } } },
+      });
+      const [fresh, offers] = await Promise.all([
+        prisma.product.groupBy({ by: ["vendorId"], where: { createdAt: { gte: since } }, _count: { _all: true }, _max: { createdAt: true } }),
+        prisma.storeOffer.groupBy({ by: ["vendorId"], where: { active: true }, _count: { _all: true } }),
+      ]);
+      const freshBy = new Map(fresh.map((f) => [f.vendorId, f]));
+      const offersBy = new Map(offers.map((o) => [o.vendorId, o._count._all]));
+      const rows = stores
+        .map((v) => ({ tienda: v.companyName, plan: v.planType, productosNuevos: freshBy.get(v.id)?._count._all ?? 0, ultimaPublicacion: freshBy.get(v.id)?._max.createdAt?.toISOString().slice(0, 10) ?? null, productosActivos: v._count.products, ofertasActivas: offersBy.get(v.id) ?? 0 }))
+        .sort((a, b) => b.productosNuevos - a.productosNuevos || b.productosActivos - a.productosActivos);
+      const silent = rows.filter((r) => r.productosNuevos === 0).map((r) => r.tienda);
+      return {
+        periodo,
+        tiendasActivas: rows.length,
+        productosNuevosEnElPeriodo: rows.reduce((s, r) => s + r.productosNuevos, 0),
+        masPublican: rows.slice(0, limite),
+        tiendasQueNoPublicaron: { total: silent.length, nombres: silent.slice(0, 15) },
+      };
+    },
+  },
+  base_de_conocimiento: {
+    description: "Lo que la plataforma ha aprendido de sí misma (Admin → Conocimiento): cómo funciona, quién publica, ritmo de publicación, mejor día de ventas, qué buscan los clientes y no hay, clientes, tiendas y planes, con la recomendación de cada tema y las notas que el admin escribió. Úsala SIEMPRE para 'qué recomiendas', 'qué debo hacer', 'cómo mejorar', 'qué contenido crear', 'qué está pasando en la plataforma' y para cualquier pregunta general sobre cómo va el negocio.",
+    args: '{ "area": "general"|"contenido"|"ventas"|"demanda"|"clientes"|"tiendas"|"venta_rapida" (opcional) }',
+    schema: z.object({ area: z.enum(Object.keys(KNOWLEDGE_AREAS)).optional() }),
+    async run({ area }) {
+      await ensureFreshKnowledge();
+      const rows = await listKnowledge({ area: area ?? null, onlyActive: true });
+      return {
+        nota: "Entradas AUTO se recalculan solas con datos reales; las MANUAL las escribió el admin. Basa tus recomendaciones en ellas.",
+        actualizado: rows.filter((r) => r.kind === "AUTO")[0]?.learnedAt.toISOString().slice(0, 10) ?? null,
+        entradas: rows.slice(0, 14).map((r) => ({ area: KNOWLEDGE_AREAS[r.area] ?? r.area, tema: r.title, origen: r.kind === "MANUAL" ? "nota del admin" : "aprendido de los datos", resumen: clip(r.summary, 700), recomendacion: clip(r.recommendation, 400), importancia: r.importance })),
+      };
+    },
+  },
   suscripciones_plataforma: {
     description: "Suscripciones de TODA la plataforma: tiendas por plan y estado de verificación, vencimientos de los próximos 14 días, cancelaciones programadas, pruebas gratuitas activas, pagos por confirmar y pagos confirmados en 30 días.",
     args: "{}",
@@ -797,6 +841,7 @@ export const LINKS_BY_SCOPE = {
     "/admin/ofertas-tienda": "Ofertas de tienda",
     "/admin/anuncios": "Anuncios",
     "/admin/asistente": "Asistente del marketplace (entrenar al bot público)",
+    "/admin/conocimiento": "Conocimiento del asistente (lo que aprende de la plataforma)",
   },
   VENDOR: {
     "/vendedor": "Dashboard",
