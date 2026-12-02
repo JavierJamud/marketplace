@@ -168,6 +168,13 @@ const EMPTY_FORM = {
   shippingPerUnit: false,
 };
 
+// Formas de ordenar la lista de productos. "recent" es el orden de siempre (los últimos agregados primero).
+const PRODUCT_SORTS = [
+  { id: "recent", label: "Últimos agregados" },
+  { id: "oldest", label: "Más antiguos primero" },
+  { id: "name", label: "Nombre (A a Z)" },
+];
+
 const MIN_DESCRIPTION = 10; // el mismo mínimo que exige el servidor
 
 // Los datos obligatorios que todavía faltan, cada uno con el bloque del formulario donde se completa. Categoría y stock solo
@@ -845,8 +852,6 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             )}
           </div>
 
-          <ProductDocumentsEditor savedProduct={savedProduct} setSavedProduct={setSavedProduct} pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
-
           <div id="producto-nombre">
             <Input label="Nombre" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </div>
@@ -1194,6 +1199,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             )}
           </div>
 
+          {/* Al final: lo principal y de uso constante va arriba. */}
+          <ProductDocumentsEditor savedProduct={savedProduct} setSavedProduct={setSavedProduct} pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
+
           <div className="flex gap-3 pt-2">
             <Button
               type="button"
@@ -1257,6 +1265,22 @@ export default function VendorProducts() {
   const [legendOpenAtStart] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches);
   const [stockFilter, setStockFilter] = useState(() => (["top", "low", "out", "paused", "over-quota"].includes(searchParams.get("filtro")) ? searchParams.get("filtro") : "all"));
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
+  // Cómo prefiere la tienda ver su lista: se recuerda en este navegador, por tienda, y vuelve igual la próxima vez.
+  const sortKey = vendor?.id ? `baznova_products_sort_${vendor.id}` : null;
+  const [sortBy, setSortBy] = useState("recent");
+  useEffect(() => {
+    if (!sortKey) return;
+    try {
+      const saved = localStorage.getItem(sortKey);
+      if (PRODUCT_SORTS.some((o) => o.id === saved)) setSortBy(saved);
+    } catch { /* sin almacenamiento: queda el orden por defecto */ }
+  }, [sortKey]);
+  function chooseSort(next) {
+    setSortBy(next);
+    try {
+      if (sortKey) localStorage.setItem(sortKey, next);
+    } catch { /* idem */ }
+  }
   const [requestSortDesc, setRequestSortDesc] = useState(true);
 
   const { data, isLoading } = useQuery({
@@ -1402,13 +1426,18 @@ export default function VendorProducts() {
   // El conteo de solicitudes solo importa (y solo se muestra como columna)
   // mirando la pestaña "Sin stock" — ahí es donde el vendedor decide qué
   // reponer primero.
+  const byChosenOrder = [...filteredProducts].sort((a, b) =>
+    sortBy === "oldest" ? new Date(a.createdAt) - new Date(b.createdAt)
+    : sortBy === "name" ? a.name.localeCompare(b.name, "es", { sensitivity: "base" })
+    : new Date(b.createdAt) - new Date(a.createdAt)
+  );
   const visibleProducts =
     stockFilter === "out"
       ? [...filteredProducts].sort((a, b) => {
           const diff = (a._count?.requests ?? 0) - (b._count?.requests ?? 0);
           return requestSortDesc ? -diff : diff;
         })
-      : filteredProducts;
+      : byChosenOrder;
 
   // Columnas de la tabla desde md; en el celular cada producto es una tarjeta de dos líneas (ver renderRow).
   const gridCols = stockFilter === "out" ? "md:grid-cols-[2.1fr_0.9fr_0.9fr_1fr_1fr_0.8fr]" : "md:grid-cols-[2.4fr_1fr_1fr_1fr_0.8fr]";
@@ -1504,6 +1533,20 @@ export default function VendorProducts() {
         placeholder="Buscar por nombre, descripción, etiqueta o código de barras"
         resultText={search.trim() ? `${filteredProducts.length} de ${products.length} productos` : undefined}
       />
+
+      <div className="mb-3 flex items-center gap-2">
+        <label htmlFor="productos-orden" className="flex-shrink-0 text-[13px] font-semibold text-on-surface-variant">Ordenar por</label>
+        <select
+          id="productos-orden"
+          value={sortBy}
+          onChange={(e) => chooseSort(e.target.value)}
+          className="min-h-11 min-w-0 flex-1 rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-[13.5px] text-on-surface outline-none focus:border-primary-container sm:max-w-[260px] sm:flex-none"
+        >
+          {PRODUCT_SORTS.map((o) => (
+            <option key={o.id} value={o.id}>{o.label}</option>
+          ))}
+        </select>
+      </div>
 
       <ChipRow className="mb-4">
         {TABS.map((t) => (
