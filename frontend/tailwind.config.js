@@ -145,6 +145,12 @@ export default {
         content: "1280px",
       },
       keyframes: {
+        // Un producto cae dentro del carrito y se encoge (aviso de "agregado", SharedCart.jsx).
+        "drop-in-cart": {
+          "0%": { transform: "translateY(-90px) scale(1.15) rotate(-6deg)", opacity: "0" },
+          "30%": { opacity: "1" },
+          "100%": { transform: "translateY(18px) scale(0.3) rotate(4deg)", opacity: "0" },
+        },
         "cart-bump": {
           "0%": { transform: "scale(1)" },
           "35%": { transform: "scale(1.35) rotate(-8deg)" },
@@ -218,6 +224,7 @@ export default {
         },
       },
       animation: {
+        "drop-in-cart": "drop-in-cart 1s ease-in both",
         "cart-bump": "cart-bump 0.45s ease-out",
         "badge-pop": "badge-pop 0.35s ease-out",
         "kyc-scan": "kyc-scan 2.2s ease-in-out infinite",

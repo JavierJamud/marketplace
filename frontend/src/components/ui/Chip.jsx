@@ -25,7 +25,20 @@ export function Chip({ active = false, count, size = "md", className, children, 
   );
 }
 
-// Fila de Chips: baja de renglón cuando no caben.
+// Fila de Chips. En el celular es una sola línea que se desliza de lado (con un borde que se desvanece para mostrar que hay más):
+// antes bajaba de renglón y tres filtros juntos ocupaban media pantalla. Desde sm vuelve a bajar de renglón.
 export function ChipRow({ className, children }) {
-  return <div className={clsx("flex flex-wrap gap-2", className)}>{children}</div>;
+  return (
+    <div
+      className={clsx(
+        "-mx-1 flex snap-x snap-proximity gap-2 overflow-x-auto px-1 pb-1.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0",
+        "[&>*]:snap-start",
+        className
+      )}
+      role="group"
+    >
+      {children}
+    </div>
+  );
 }

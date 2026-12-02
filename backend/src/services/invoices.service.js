@@ -402,7 +402,33 @@ const assertOrderFree = async (tx, vendorId, orderId, exceptId) => {
   if (other) throw new AppError(`Este pedido ya tiene la factura ${other.number}. Ábrela para cambiarla.`, 409, { invoiceId: other.id });
 };
 
+// Un usuario del equipo (no el dueño) no puede cambiar productos, cantidades, precios ni descuentos de la factura de un pedido: tiene
+// que coincidir con el pedido. Si no coincide se bloquea y se reporta al admin. `orderId` es el pedido de la factura.
+const sameMoney = (a, b) => Math.abs(Number(a) - Number(b)) < 0.005;
+async function assertMatchesOrder({ vendor, orderId, input, rights }) {
+  if (rights.owner || !orderId) return;
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, vendorId: vendor.id },
+    include: { items: { include: { product: { select: { barcode: true } } } }, discountCode: { select: { code: true, currency: true } }, vendor: { select: { currency: true } } },
+  });
+  if (!order) throw new AppError("Pedido no encontrado.", 404);
+  const draft = await draftFromOrder(order);
+  const items = input.items ?? [];
+  const adjustments = input.adjustments ?? [];
+  const itemsOk =
+    items.length === draft.items.length &&
+    draft.items.every((d, i) => items[i].productId === d.productId && sameMoney(items[i].quantity, d.quantity) && sameMoney(items[i].price, d.price) && items[i].currency === d.currency);
+  const adjOk =
+    adjustments.length === draft.adjustments.length &&
+    draft.adjustments.every((d, i) => adjustments[i].kind === d.kind && adjustments[i].mode === d.mode && sameMoney(adjustments[i].value, d.value) && (adjustments[i].currency ?? null) === (d.currency ?? null));
+  if (itemsOk && adjOk) return;
+  const { reportStaffViolation } = await import("../lib/staffSecurity.js");
+  void reportStaffViolation({ userId: rights.userId, kind: "INVOICE_TAMPER", detail: `pedido ${order.code}`, path: "factura de pedido" });
+  throw new AppError("La factura de un pedido debe coincidir con el pedido: no puedes cambiar productos, cantidades, precios ni descuentos. El intento quedó registrado y se avisó al administrador.", 403);
+}
+
 export async function createInvoice({ vendor, input, order, point, rights, userId }) {
+  await assertMatchesOrder({ vendor, orderId: order?.id, input, rights });
   const built = await buildInvoice({ vendor, input, order, point });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing: null, rights });
   const clientSign = await resolveClientSignature({ settings: built.settings, clientSignature: input.clientSignature });
@@ -451,6 +477,7 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
   if (input.version !== undefined && input.version !== existing.version) throw new AppError("Alguien cambió esta factura mientras la editabas. Ábrela de nuevo.", 409);
   const keepPoint = existing.pointId ? { id: existing.pointId, name: existing.pointName } : null;
   const order = existing.orderId ? { id: existing.orderId, code: existing.orderCode } : null;
+  await assertMatchesOrder({ vendor, orderId: existing.orderId, input, rights });
   // El punto solo se puede cambiar en una factura sin pedido.
   const usedPoint = order ? keepPoint : point ?? keepPoint;
   const built = await buildInvoice({ vendor, input, order, point: usedPoint, existing });

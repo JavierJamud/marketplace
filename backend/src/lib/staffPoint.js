@@ -24,8 +24,9 @@ export const orderIsAtPoint = (order, point) => (point.isMain ? !order.pointId |
 // restricción (dueño, admin y el resto del equipo). Nada de lo demás de la tienda se le muestra: ni lista, ni facturas, ni búsqueda.
 export async function ownOrdersAgentId(user) {
   if (user?.role !== "VENDOR_STAFF") return null;
-  const staff = await prisma.vendorStaff.findUnique({ where: { userId: user.id }, select: { id: true, ordersOnlyOwn: true } });
-  return staff?.ordersOnlyOwn ? staff.id : null;
+  const staff = await prisma.vendorStaff.findUnique({ where: { userId: user.id }, select: { id: true, ordersOnlyOwn: true, staffType: true } });
+  // Todo agente de ventas ve solo los pedidos con su código, también los viejos.
+  return staff && (staff.ordersOnlyOwn || staff.staffType === "SALES_AGENT") ? staff.id : null;
 }
 
 // Rutas /orders/:id: un pedido de otro punto, o de otro agente, se responde como si no existiera.

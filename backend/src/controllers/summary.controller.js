@@ -1,5 +1,6 @@
 import { currencyLabel } from "../lib/catalog.js";
 import { prisma } from "../lib/prisma.js";
+import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { lowSomewhereWhere } from "../lib/stockAlerts.js";
 import { computeVendorHealthScore, bestSellingWeekday } from "./vendors.controller.js";
@@ -252,6 +253,15 @@ async function customerSummary(userId) {
 
 export async function getWeeklySummary(req, res) {
   const { id, role } = req.user;
+  // El resumen trae las ventas de toda la tienda: un usuario del equipo solo lo ve con acceso al Dashboard.
+  if (role === "VENDOR_STAFF") {
+    const staff = await prisma.vendorStaff.findUnique({ where: { userId: id }, select: { isActive: true, allowedSections: true } });
+    if (!staff?.isActive || !staff.allowedSections.includes("resumen")) {
+      const { reportStaffViolation } = await import("../lib/staffSecurity.js");
+      void reportStaffViolation({ userId: id, kind: "DATA_DENIED", detail: "resumen de ventas de la tienda", path: "GET /summary/weekly", ip: req.ip });
+      throw new AppError("No tienes permiso para ver el resumen de la tienda. El intento quedó registrado y se avisó al administrador.", 403);
+    }
+  }
   const summary = role === "ADMIN" ? await adminSummary() : role === "VENDOR" || role === "VENDOR_STAFF" ? await vendorSummary(id) : await customerSummary(id);
   res.json({ ...summary, from: windows().week, to: new Date() });
 }

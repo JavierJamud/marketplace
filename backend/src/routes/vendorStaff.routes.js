@@ -27,6 +27,7 @@ const staffSelf = [authenticate, requireRole("VENDOR_STAFF")];
 router.get("/me/onboarding", ...staffSelf, vendorStaffController.getMyOnboarding);
 router.post("/me/photo", ...staffSelf, staffPhotoUpload.single("photo"), vendorStaffController.uploadMyOwnPhoto);
 router.post("/me/confirm", ...staffSelf, vendorStaffController.confirmMyProfile);
+router.post("/me/terms", ...staffSelf, vendorStaffController.acceptMyTerms);
 router.post("/me/review", ...staffSelf, vendorStaffController.requestMyReview);
 router.put("/me/signature", ...staffSelf, vendorStaffController.saveMyOwnSignature);
 router.delete("/me/signature", ...staffSelf, vendorStaffController.deleteMyOwnSignature);

@@ -1,6 +1,15 @@
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { planAllows, getPlanConfig } from "../lib/planConfig.js";
+import { STAFF_TERMS_VERSION } from "../constants/staffTerms.js";
+
+// Un intento no autorizado de un usuario del equipo se bloquea y se reporta (lib/staffSecurity.js). Import tardío: esa librería
+// usa correo y avisos, que a su vez importan controladores.
+async function reportDenied(req, staff, kind, sections) {
+  if (!staff?.isActive) return;
+  const { reportStaffViolation } = await import("../lib/staffSecurity.js");
+  void reportStaffViolation({ userId: req.user.id, kind, detail: sections.length ? `sección ${sections.join(" / ")}` : "", path: `${req.method} ${String(req.originalUrl ?? "").split("?")[0]}`, ip: req.ip });
+}
 
 // Usuarios del equipo: son del plan de pago. Si la tienda bajó de plan, las cuentas se conservan pero no entran hasta que vuelva.
 // Lo mismo con el tope de usuarios (maxStaffUsers): si la tienda pasa a un plan con menos usuarios que los activos, entran
@@ -53,6 +62,10 @@ function assertProfileConfirmed(staff) {
   if (staff?.isActive && !staff.profileConfirmedAt) {
     throw new AppError("Antes de empezar, tómate una foto y confirma tus datos.", 403, { staffState: "PROFILE_PENDING" });
   }
+  // Sin aceptar la versión vigente de los términos de uso del equipo no se abre ninguna sección.
+  if (staff?.isActive && staff.termsVersion !== STAFF_TERMS_VERSION) {
+    throw new AppError("Antes de seguir, lee y acepta los términos de uso.", 403, { staffState: "TERMS_PENDING" });
+  }
 }
 
 // Bloque 183 (pedido explícito — "solo le va a salir la sección de pedidos
@@ -97,7 +110,11 @@ export function requireVendorAccess(...sections) {
       }
     }
 
-    throw new AppError("No tienes permiso para esta sección.", 403);
+    if (req.user.role === "VENDOR_STAFF") {
+      const staff = await prisma.vendorStaff.findUnique({ where: { userId: req.user.id }, select: { isActive: true } });
+      await reportDenied(req, staff, "SECTION_DENIED", sections);
+    }
+    throw new AppError("No tienes permiso para esta sección. El intento quedó registrado y se avisó al administrador.", 403);
   };
 }
 
@@ -143,6 +160,10 @@ export function requireVendorWrite(...sections) {
       }
     }
 
-    throw new AppError("Tienes acceso de solo lectura a esta sección: no puedes modificarla.", 403);
+    if (req.user.role === "VENDOR_STAFF") {
+      const staff = await prisma.vendorStaff.findUnique({ where: { userId: req.user.id }, select: { isActive: true } });
+      await reportDenied(req, staff, "WRITE_DENIED", sections);
+    }
+    throw new AppError("Tienes acceso de solo lectura a esta sección: no puedes modificarla. El intento quedó registrado y se avisó al administrador.", 403);
   };
 }

@@ -147,19 +147,11 @@ function StaffPhoneFields({ isRestaurant, phone, onPhone, whatsappOn, onWhatsapp
 
 // Agente que solo ve los pedidos que llevan su código: el servidor le oculta los demás (lista, facturas, buscador y avisos).
 // Los avisos de sus pedidos le llegan por pantalla y por WhatsApp; si el WhatsApp no sale, por correo.
-function OwnOrdersOnlyToggle({ checked, onChange }) {
+function OwnOrdersOnlyToggle() {
   return (
-    <div className="flex flex-col gap-1.5 rounded-2xl border border-outline-variant px-3 py-2.5">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[13px] font-semibold text-on-surface">Solo ve los pedidos con su código</span>
-        <ToggleSwitch isActive={checked} label="Solo ve los pedidos con su código" onToggle={() => onChange(!checked)} />
-      </div>
-      <p className="text-[11.5px] text-outline">
-        {checked
-          ? "No ve los demás pedidos de la tienda. Cuando un cliente compra con su código, le llega el aviso por pantalla y por WhatsApp (si no llega, por correo). Para que no vea datos de la tienda, no le des Dashboard, Clientes ni Reportes."
-          : "Ve todos los pedidos de las secciones que le des."}
-      </p>
-    </div>
+    <p className="rounded-2xl border border-outline-variant px-3 py-2.5 text-[12.5px] leading-5 text-on-surface-variant">
+      <span className="font-semibold text-on-surface">Un agente de ventas solo ve los pedidos con su código</span>, también los anteriores, y le llegan avisos por pantalla, WhatsApp y correo. Para que no vea datos de la tienda, no le des Dashboard, Clientes ni Reportes.
+    </p>
   );
 }
 
@@ -393,7 +385,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
           />
           <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
-          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle checked={ordersOnlyOwn} onChange={setOrdersOnlyOwn} />}
+          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle />}
 
           <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
 
@@ -554,7 +546,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
             legacyHint={showLegacyNotifHint}
           />
           <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
-          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle checked={ordersOnlyOwn} onChange={setOrdersOnlyOwn} />}
+          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle />}
 
           <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
 

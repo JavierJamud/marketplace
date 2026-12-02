@@ -6,6 +6,7 @@ import toast from "../../lib/toast.jsx";
 import { Button } from "../ui/Button.jsx";
 import { Input } from "../ui/Input.jsx";
 import { SimplePhotoCapture } from "./SimplePhotoCapture.jsx";
+import { AcceptTermsCheck, StaffTermsText } from "./StaffTerms.jsx";
 
 const FIELDS = [
   { key: "fullName", label: "Nombre y apellido" },
@@ -31,6 +32,7 @@ export function StaffOnboarding({ onConfirmed, onLogout }) {
   const [reporting, setReporting] = useState(false);
   const [reason, setReason] = useState("");
   const [fixes, setFixes] = useState({});
+  const [terms, setTerms] = useState(false);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["my-staff-onboarding"] });
 
@@ -50,7 +52,7 @@ export function StaffOnboarding({ onConfirmed, onLogout }) {
   });
 
   const confirm = useMutation({
-    mutationFn: async () => (await api.post("/vendor-staff/me/confirm")).data,
+    mutationFn: async () => (await api.post("/vendor-staff/me/confirm", { acceptTerms: true })).data,
     onSuccess: () => {
       toast.success("¡Listo! Ya puedes empezar a trabajar.");
       onConfirmed();
@@ -96,7 +98,7 @@ export function StaffOnboarding({ onConfirmed, onLogout }) {
 
   const pending = data.review?.status === "PENDING";
   const firstName = data.fullName.trim().split(/\s+/)[0];
-  const canConfirm = !!data.photoUrl && !pending;
+  const canConfirm = !!data.photoUrl && !pending && terms;
 
   return shell(
     <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
@@ -187,11 +189,22 @@ export function StaffOnboarding({ onConfirmed, onLogout }) {
       </section>
 
       {!pending && !reporting && (
-        <div className="mt-6 flex flex-col gap-2.5">
+        <section className="mt-6" aria-label="Términos de uso">
+          <h2 className="mb-2 text-[14px] font-bold text-on-surface">3. Términos de uso</h2>
+          <StaffTermsText />
+          <div className="mt-2">
+            <AcceptTermsCheck checked={terms} onChange={setTerms} />
+          </div>
+        </section>
+      )}
+
+      {!pending && !reporting && (
+        <div className="mt-4 flex flex-col gap-2.5">
           <Button disabled={!canConfirm || confirm.isPending} onClick={() => confirm.mutate()}>
             {confirm.isPending ? "Confirmando..." : "Todo está bien, empezar"}
           </Button>
           {!data.photoUrl && <p className="text-center text-[12.5px] text-outline">Primero guarda tu foto para poder confirmar.</p>}
+          {data.photoUrl && !terms && <p className="text-center text-[12.5px] text-outline">Acepta los términos de uso para empezar.</p>}
           <button type="button" onClick={() => setReporting(true)} className="min-h-11 text-[13.5px] font-bold text-tertiary-accent">
             Hay algo mal en mis datos
           </button>

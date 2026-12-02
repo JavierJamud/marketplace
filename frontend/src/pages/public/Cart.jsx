@@ -125,12 +125,16 @@ export default function Cart() {
         <div>
           {/* Vendedor */}
           <div className="mb-3.5 flex items-center gap-2.5 rounded-md border border-surface-container-high bg-surface-container-lowest px-[18px] py-3.5">
-            <div
-              className="flex h-[38px] w-[38px] flex-shrink-0 items-center justify-center rounded-full font-display text-[15px] font-bold text-white"
-              style={{ background: color }}
-            >
-              {vendorName?.[0]}
-            </div>
+            {vendor?.logoUrl ? (
+              <img src={imgUrl(vendor.logoUrl)} alt="" className="h-[38px] w-[38px] flex-shrink-0 rounded-full border border-surface-container-high bg-white object-cover" />
+            ) : (
+              <div
+                className="flex h-[38px] w-[38px] flex-shrink-0 items-center justify-center rounded-full font-display text-[15px] font-bold text-white"
+                style={{ background: color }}
+              >
+                {vendorName?.[0]}
+              </div>
+            )}
             <div className="flex-1">
               <div className="text-label-md font-bold text-on-surface">{vendorName}</div>
               {point && <div className="text-label-sm text-on-surface-variant">Pedido desde {point.name}</div>}

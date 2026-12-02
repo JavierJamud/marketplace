@@ -153,12 +153,17 @@ export function CartDrawer() {
                   (`justify-between` en el contenedor), sin ambigüedad de a
                   qué pertenece cada ícono. */}
               <div className="flex min-w-0 items-center gap-2.5">
-                <div
-                  className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full font-display text-[13px] font-bold text-white shadow-sm"
-                  style={{ background: vendorColor ?? "#232F3E" }}
-                >
-                  {vendorName?.[0]}
-                </div>
+                {/* Foto de la tienda; si no subió una, la inicial sobre su color. */}
+                {vendor?.logoUrl ? (
+                  <img src={imgUrl(vendor.logoUrl)} alt="" className="h-8 w-8 flex-shrink-0 rounded-full border border-surface-container-high bg-white object-cover shadow-sm" />
+                ) : (
+                  <div
+                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full font-display text-[13px] font-bold text-white shadow-sm"
+                    style={{ background: vendorColor ?? "#232F3E" }}
+                  >
+                    {vendorName?.[0]}
+                  </div>
+                )}
                 <div className="flex min-w-0 items-center gap-1">
                   <span className="truncate text-label-sm font-bold text-on-surface">{vendorName}{point ? `, ${point.name}` : ""}</span>
                   {isVerified && <VerifiedBadge size="sm" className="flex-shrink-0" />}

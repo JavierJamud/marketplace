@@ -353,14 +353,6 @@ export default function Home() {
                   Ver tiendas
                 </Link>
               </div>
-              {/* Acceso directo para quien ya vende: muchas tiendas no volvían porque no encontraban por dónde entrar. */}
-              <Link to={storeAccess.to} className="mt-3 flex min-h-11 w-fit items-center gap-1.5 text-[13.5px] text-white/80 hover:text-white">
-                <Store className="h-4 w-4 flex-shrink-0 text-secondary-container" aria-hidden="true" />
-                <span>
-                  {storeAccess.hasStore ? "" : "¿Ya tienes tienda? "}
-                  <span className="font-bold text-secondary-container underline">{storeAccess.label}</span>
-                </span>
-              </Link>
             </div>
 
             {isLargeScreen && showHeroSlot && (settingsLoading ? <div className="h-[368px] lg:h-[388px]" aria-hidden="true" /> : <HeroImageSlider images={heroImages} alt={settings?.siteName || "Baznova"} />)}

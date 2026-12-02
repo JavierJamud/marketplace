@@ -34,6 +34,7 @@ import { isSupportMode, supportCanOpen } from "../../lib/supportSession.js";
 import { SupportAccessBanner, SupportModeBar, SupportRequestPopup } from "../../components/vendor/SupportAccess.jsx";
 import { SupportScreenShare } from "../../components/vendor/SupportScreenShare.jsx";
 import { StaffOnboarding } from "../../components/vendor/StaffOnboarding.jsx";
+import { StaffTermsGate } from "../../components/vendor/StaffTerms.jsx";
 import { StaffFundCard } from "../../components/vendor/StaffFundCard.jsx";
 import { AppShellSkeleton } from "../../components/ui/Skeleton.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
@@ -584,6 +585,18 @@ export default function VendorLayout() {
       />
     );
   }
+  // Ya confirmó sus datos pero no aceptó la versión vigente de los términos de uso.
+  if (isStaff && staffProfile && staffProfile.profileConfirmed && staffProfile.termsAccepted === false) {
+    return (
+      <StaffTermsGate
+        onLogout={handleLogout}
+        onAccepted={() => {
+          refetchStaffProfile();
+          refetchVendor();
+        }}
+      />
+    );
+  }
   if (isStaff && !staffProfile && !staffProfileFailed && staffProfileFetchStatus !== "paused") return <AppShellSkeleton />;
 
   if (vendorLoading) return <AppShellSkeleton />;
@@ -825,11 +838,11 @@ export default function VendorLayout() {
                 {vendor?.isVerified && <VerifiedBadge size="sm" />}
               </div>
               <div className="text-[11px] font-semibold text-secondary-container">
-                {vendor?.isRestaurant ? "Restaurante · " : ""}
+                {!isStaff && vendor?.isRestaurant ? "Restaurante · " : ""}
                 {/* El plan con el nombre que le puso el admin (cualquier plan, también uno nuevo); sin pagar o sin la insignia que
                     pide, se muestra el plan por defecto. La prueba gratis se marca con los días que quedan. Mientras /settings no
                     responde no se pinta nada, para no mostrar la clave interna del plan. */}
-                {vendor && defaultPlanKey ? (() => {
+                {isStaff ? "Usuario autorizado" : vendor && defaultPlanKey ? (() => {
                   const plan = vendorPlanStatus(vendor, planNames, defaultPlanKey);
                   return `Plan ${plan.label}${plan.daysLabel ? ` · ${plan.daysLabel.toLowerCase()}` : ""}`;
                 })() : null}

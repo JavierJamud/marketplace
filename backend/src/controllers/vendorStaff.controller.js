@@ -21,6 +21,7 @@ import { assertPlanAllows, getPlanLimit } from "../lib/planConfig.js";
 import { plansOffering, plansSentence } from "../lib/planUpsell.js";
 import { deleteUploadedImages } from "../lib/uploadFiles.js";
 import { normalizePhone, samePhone } from "../whatsapp/phone.js";
+import { STAFF_TERMS_VERSION } from "../constants/staffTerms.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const STAFF_PHOTO_UPLOAD_DIR = join(__dirname, "..", "..", "uploads", "vendor-staff");
@@ -269,7 +270,7 @@ export async function createMyStaff(req, res) {
         canCreateOrders: data.canCreateOrders,
         staffType: data.staffType,
         receivesOrderNotifications,
-        ordersOnlyOwn: data.staffType === "SALES_AGENT" && data.ordersOnlyOwn,
+        ordersOnlyOwn: data.staffType === "SALES_AGENT",
         whatsappTables: data.whatsappTables,
         pointId: data.pointId,
         createdByUserId: req.user.id,
@@ -397,7 +398,8 @@ export async function updateMyStaff(req, res) {
         ...(data.phone !== undefined ? { phone: data.phone?.trim() || null } : {}),
         ...(data.staffType !== undefined ? { staffType: data.staffType } : {}),
         ...(data.receivesOrderNotifications !== undefined ? { receivesOrderNotifications: data.receivesOrderNotifications } : {}),
-        ...(data.ordersOnlyOwn !== undefined ? { ordersOnlyOwn: data.ordersOnlyOwn } : {}),
+        // El agente de ventas siempre ve solo lo suyo; quien deja de serlo, vuelve a ver lo de sus secciones.
+        ...(data.staffType !== undefined ? { ordersOnlyOwn: data.staffType === "SALES_AGENT" } : {}),
         ...(data.whatsappTables !== undefined ? { whatsappTables: data.whatsappTables } : {}),
         ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
         ...(data.canCreateOrders !== undefined ? { canCreateOrders: data.canCreateOrders } : {}),
@@ -531,6 +533,9 @@ export async function getMyStaffProfile(req, res) {
   res.json({
     // Fase 1 de agentes: falso mientras la persona no se haya tomado la foto y confirmado sus datos (el panel le queda cerrado).
     profileConfirmed: !!staff.profileConfirmedAt,
+    // Términos de uso del equipo: falso mientras no haya aceptado la versión vigente (el panel le queda cerrado).
+    termsAccepted: staff.termsVersion === STAFF_TERMS_VERSION,
+    termsVersion: STAFF_TERMS_VERSION,
     // Su firma digital (la que va en las facturas que él emite): solo la ve él.
     signature: signatureDataUrl(staff.signature),
     signatureUpdatedAt: staff.signatureUpdatedAt,
@@ -593,6 +598,8 @@ export async function getMyOnboarding(req, res) {
   const last = await prisma.vendorStaffReview.findFirst({ where: { vendorStaffId: staff.id }, orderBy: { createdAt: "desc" } });
   res.json({
     confirmed: !!staff.profileConfirmedAt,
+    termsAccepted: staff.termsVersion === STAFF_TERMS_VERSION,
+    termsVersion: STAFF_TERMS_VERSION,
     vendorName: staff.vendor.companyName,
     vendorLogoUrl: staff.vendor.logoUrl,
     photoUrl: staff.photoUrl,
@@ -618,13 +625,23 @@ export async function uploadMyOwnPhoto(req, res) {
 }
 
 // "Todo está bien": con foto y sin una revisión pendiente, la persona queda confirmada y el panel se abre.
+// Acepta la versión vigente de los términos de uso del equipo. Queda la fecha y la versión.
+export async function acceptMyTerms(req, res) {
+  const staff = await myStaffRow(req);
+  if (req.body?.accept !== true) throw new AppError("Para seguir tienes que aceptar los términos de uso.", 400);
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { termsAcceptedAt: new Date(), termsVersion: STAFF_TERMS_VERSION } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "staff_terms_accepted", description: `${staff.user.fullName} aceptó los términos de uso (versión ${STAFF_TERMS_VERSION})`, meta: { version: STAFF_TERMS_VERSION } });
+  res.json({ termsAccepted: true });
+}
+
 export async function confirmMyProfile(req, res) {
   const staff = await myStaffRow(req);
   if (staff.profileConfirmedAt) return res.json({ confirmed: true });
+  if (req.body?.acceptTerms !== true) throw new AppError("Para empezar tienes que aceptar los términos de uso.", 400);
   if (!staff.photoUrl) throw new AppError("Tómate una foto antes de confirmar tus datos.", 400);
   const pending = await prisma.vendorStaffReview.count({ where: { vendorStaffId: staff.id, status: "PENDING" } });
   if (pending) throw new AppError("Tu solicitud de revisión sigue pendiente: espera la respuesta de la tienda.", 409);
-  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { profileConfirmedAt: new Date() } });
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { profileConfirmedAt: new Date(), termsAcceptedAt: new Date(), termsVersion: STAFF_TERMS_VERSION } });
   logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "vendor_staff_confirmed", description: `${staff.user.fullName} confirmó sus datos y ya puede trabajar`, meta: { staffUserId: staff.userId } });
   await prisma.vendorNotification
     .create({ data: { vendorId: staff.vendorId, type: "STAFF_JOINED", title: "Tu usuario ya puede trabajar", body: `${staff.user.fullName} confirmó sus datos y ya puede entrar al panel.` } })

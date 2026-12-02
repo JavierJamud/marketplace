@@ -202,6 +202,8 @@ enum EmailType {
   // Bloque 183: aviso al usuario de sistema recién creado (ver
   // vendorStaff.controller.js) de que ya tiene una cuenta esperándolo.
   VENDOR_STAFF_INVITE
+  // Intento no autorizado de un usuario del equipo: aviso al admin.
+  STAFF_SECURITY_ALERT
   // Aviso a la tienda de un pedido que lleva 30 minutos sin confirmar (jobs/orderOverdue.job.js).
   ORDER_OVERDUE_VENDOR
   // Aviso al cliente de que la tienda o la plataforma respondió a su comentario.
@@ -1827,6 +1829,9 @@ model VendorStaff {
   // Solo ve los pedidos que llevan SU código de agente: ni la lista, ni los avisos, ni las facturas, ni el buscador muestran los
   // demás pedidos de la tienda. Si la tienda lo marca, sus avisos de pedido nuevo son solo de esos pedidos.
   ordersOnlyOwn   Boolean  @default(false)
+  // Términos de uso del equipo: cuándo los aceptó y de qué versión. Sin aceptar la versión vigente, el panel le queda cerrado.
+  termsAcceptedAt DateTime?
+  termsVersion    String?
   orderAlerts     AgentOrderAlert[]
   agentOrders     Order[]
   orderDrafts     AgentOrderDraft[]
