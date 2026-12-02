@@ -106,7 +106,7 @@ export default function VendorInvoices() {
                       <span className="whitespace-nowrap">{i.number}</span> · <span className="whitespace-nowrap">{dayLabel(i.issueDate)}</span>
                     </span>
                     <span className="mt-1 flex flex-wrap gap-1">
-                      {[i.orderCode && `Pedido ${i.orderCode}`, i.pointName, i.version > 1 && "Modificada", i.signed && "Firmada", i.lastSentAt && "Enviada por correo"].filter(Boolean).map((tag) => (
+                      {[i.orderCode && `Pedido ${i.orderCode}`, i.pointName, i.version > 1 && "Modificada", i.signed && "Firmada", i.clientSigned && "Firmó el cliente", i.lastSentAt && "Enviada por correo"].filter(Boolean).map((tag) => (
                         <span key={tag} className="rounded-full bg-surface-container px-2 py-0.5 text-[11px] font-semibold text-on-surface-variant">{tag}</span>
                       ))}
                       {i.orderCancelled && <span className="rounded-full bg-error/10 px-2 py-0.5 text-[11px] font-bold text-error">Pedido anulado</span>}

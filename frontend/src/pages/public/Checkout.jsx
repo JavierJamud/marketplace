@@ -22,6 +22,7 @@ import { PhoneInput } from "../../components/ui/PhoneInput.jsx";
 import { ID_TYPES, ID_TYPE_LABEL, idError, isValidId } from "../../lib/idDocument.js";
 import { ComboSelect } from "../../components/ui/ComboSelect.jsx";
 import { LoyaltyBox, useCheckoutLoyalty } from "../../components/checkout/LoyaltyBox.jsx";
+import { AgentCodeField } from "../../components/checkout/AgentCodeField.jsx";
 import { clientInfo } from "../../lib/clientInfo.js";
 import { shareOrigin } from "../../lib/seo.js";
 
@@ -111,6 +112,8 @@ export default function Checkout() {
   const [codeInput, setCodeInput] = useState("");
   const queryClient = useQueryClient();
   const loyalty = useCheckoutLoyalty({ vendorId, items, discountAmount: discount?.amount ?? 0, user });
+  // Agente de ventas que atendió al cliente (código ya comprobado); no cambia el precio.
+  const [agent, setAgent] = useState(null);
   const [form, setForm] = useState({
     customerName: user?.fullName ?? "",
     customerPhone: user?.phone ?? "",
@@ -370,6 +373,7 @@ export default function Checkout() {
           shippingAddress: pickup ? undefined : [form.municipalityId ? selectedMunicipalityName : form.cityOther, form.address].filter(Boolean).join(", ") || undefined,
           items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, selectedOptions: i.selectedOptions, size: i.size ?? undefined })),
           discountCode: discount?.code ?? undefined,
+          agentCode: agent?.code ?? undefined,
           loyaltyPoints: loyalty.used || undefined,
           clientInfo: clientInfo(),
         })
@@ -979,6 +983,7 @@ export default function Checkout() {
                 cliente que llega directo a /checkout también pueda aplicar
                 un código sin tener que volver a la página del carrito. */}
             <CartOfferList className="mb-3" />
+            <AgentCodeField vendorId={vendorId} value={agent} onChange={setAgent} className="mb-3" />
             {(discount || discountSubtotal != null) &&
               (discount ? (
                 <div className="mb-3 flex items-center justify-between rounded-md bg-verified/10 px-3 py-2 text-[12.5px] font-semibold text-verified-dark">

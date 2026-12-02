@@ -19,6 +19,10 @@ export const PRIVATE_PRODUCT_FIELDS = [
   "priceDropFrom",
   "priceDroppedAt",
   "priceDropNotifiedAt",
+  // Comisión del agente: es un acuerdo interno de la tienda, el público no la ve.
+  "commissionMode",
+  "commissionValue",
+  "commissionCurrency",
 ];
 
 // Columnas revisadas que sí ve el público. Una columna nueva que no esté en ninguna de las dos listas no sale.

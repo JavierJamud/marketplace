@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma.js";
 import { digitsOf, normalizePhone, samePhone } from "./phone.js";
 import {
   adminNewVendorText, adminNoticeText, adminWeeklyText, broadcastText, customerNoticeText, customerPromoText, motivationText,
-  peakHourText, tableAccountText, tableReminderText, vendorInactivityText, vendorAccessText, vendorNoticeText, weeklySummaryText,
+  peakHourText, staffInviteText, tableAccountText, tableReminderText, vendorInactivityText, vendorAccessText, vendorNoticeText, weeklySummaryText,
 } from "./templates.js";
 
 // Cola de mensajes de WhatsApp. La API solo deja filas aquí; el proceso de WhatsApp (worker.js) las envía.
@@ -171,6 +171,42 @@ export async function enqueueVendorNotice(vendorId, payload) {
     phone, kind, audience: "VENDOR", vendorId, refCode: payload.detail?.code ?? null,
     render: (ref) => vendorNoticeText(payload, ref),
   });
+}
+
+// Invitación al WhatsApp de un usuario nuevo, solo si ya confirmó ese número. Devuelve la llave o null.
+export async function enqueueStaffInvite({ userId, vendorId, phone, verifiedPhone, name, storeName, url, agentCode }) {
+  if (!phone || !verifiedPhone || !samePhone(phone, verifiedPhone)) return null;
+  return enqueueNotice({
+    phone, kind: "VENDOR:account", audience: "VENDOR", userId, vendorId,
+    render: (ref) => staffInviteText({ name, storeName, url, agentCode }, ref), ttlMs: 24 * 60 * 60 * 1000,
+  });
+}
+
+// Pedido nuevo al WhatsApp de los usuarios del equipo a quienes la tienda les marcó "recibe avisos de pedidos nuevos". Solo
+// llega al número que esa persona confirmó con el código (y que sigue siendo el suyo), si ya confirmó sus datos y su cuenta
+// sigue activa. El personal de un punto de venta solo recibe los pedidos de su punto. Devuelve cuántos mensajes quedaron.
+export async function enqueueStaffOrderNotices(vendorId, payload, orderPointId) {
+  if (!vendorId || payload?.type !== "NEW_ORDER" || !payload.title) return 0;
+  const kind = "VENDOR:orders";
+  if (!KIND_KEYS.has(kind)) return 0;
+  const staff = await prisma.vendorStaff.findMany({
+    where: {
+      vendorId, isActive: true, receivesOrderNotifications: true, profileConfirmedAt: { not: null },
+      phone: { not: null }, whatsappVerifiedPhone: { not: null }, user: { isSuspended: false },
+    },
+    select: { userId: true, phone: true, whatsappVerifiedPhone: true, pointId: true, point: { select: { isMain: true } } },
+  });
+  let queued = 0;
+  for (const s of staff) {
+    if (!samePhone(s.whatsappVerifiedPhone, s.phone)) continue;
+    if (s.pointId && orderPointId !== undefined && !(s.pointId === orderPointId || (s.point?.isMain && !orderPointId))) continue;
+    const key = await enqueueNotice({
+      phone: s.phone, kind, audience: "VENDOR", userId: s.userId, vendorId, refCode: payload.detail?.code ?? null,
+      render: (ref) => vendorNoticeText(payload, ref),
+    });
+    if (key) queued += 1;
+  }
+  return queued;
 }
 
 // Aviso de una mesa a quienes la tienda eligió (services/tableNotify.service.js decide a quién). `data` alimenta la plantilla;

@@ -11,13 +11,13 @@ import { Button } from "../ui/Button.jsx";
 // scripts (el marco va con sandbox sin allow-scripts) ni reciben clics.
 const MESSAGE = {
   empty: "Todavía no hay pantalla. La tienda tiene que abrir su panel: pídele que lo abra y deje a la vista donde le falla.",
-  hidden: "La tienda está en una pantalla privada (cuenta, documentos o equipo). Cuando vuelva a otra se muestra aquí.",
+  hidden: "La tienda dejó su pantalla en pausa. Cuando vuelva a abrir su panel se muestra aquí.",
   stopped: "La tienda dejó de mostrar su pantalla.",
 };
 
 export function SupportScreenViewer({ vendorId, accessId, onClose, onEnterPanel }) {
   const [phase, setPhase] = useState({ kind: "starting" }); // starting | error | over | ready
-  const [info, setInfo] = useState({ state: "empty", updatedAt: null, path: null });
+  const [info, setInfo] = useState({ state: "empty", updatedAt: null, path: null, private: false });
   const [tick, setTick] = useState(0);
   const boxRef = useRef(null);
   const rootRef = useRef(null);
@@ -91,7 +91,7 @@ export function SupportScreenViewer({ vendorId, accessId, onClose, onEnterPanel 
       try {
         const { data } = await api.get(`${base}/screen`, { params: { gen, after }, headers: { "x-view-token": token } });
         if (dead) return;
-        setInfo({ state: data.state, updatedAt: data.updatedAt, path: data.path });
+        setInfo({ state: data.state, updatedAt: data.updatedAt, path: data.path, private: !!data.private });
         if (data.state === "live") {
           if (data.reset || !replayer) {
             if (data.events.length >= 2) {
@@ -172,6 +172,11 @@ export function SupportScreenViewer({ vendorId, accessId, onClose, onEnterPanel 
         </button>
       </div>
 
+      {live && info.private && (
+        <p role="status" className="mb-3 rounded-xl bg-[#fff1d6] px-3.5 py-2.5 text-[13px] font-semibold text-[#4a3000]">
+          Esta es una sección privada de la tienda (cuenta, documentos, equipo o avisos personales). La puedes ver para ayudarle, pero respeta sus datos y no los uses para nada más.
+        </p>
+      )}
       <div ref={boxRef} className="relative flex min-h-0 flex-1 items-start justify-center overflow-auto rounded-2xl bg-black/40 p-1">
         <div className={`relative overflow-hidden rounded-lg bg-white ${live ? "" : "hidden"}`}>
           <div ref={rootRef} className="pointer-events-none origin-top-left" />

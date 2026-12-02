@@ -603,11 +603,24 @@ export function broadcastText({ companyName, message, url }, ref) {
 
 // ── Mensajes sueltos ──────────────────────────────────────────────────────────────────────────────────────
 
+// Invitación al panel de una tienda para alguien cuyo número ya confirmó. `url`: la página para entrar.
+export function staffInviteText({ name, storeName, url, agentCode }, ref) {
+  return withFooter([
+    heading("👋", "Te agregaron a una tienda"),
+    `Hola ${clean(name, 40)}, ${clean(storeName, 60)} te dio acceso a su panel en Baznova.`,
+    "Entra con tu correo, crea tu contraseña, tómate una foto y confirma tus datos para empezar.",
+    agentCode ? `Tu código de agente: *${agentCode}*` : null,
+    url ? link(url) : null,
+  ], ref);
+}
+
 // Respuestas a quien verifica su número (services/whatsappVerify.service.js). La persona escribió primero: son cortas.
 export function verifiedReplyText({ target, storeName }) {
   const what = target === "STAFF"
     ? `Desde ahora te llegan aquí los avisos de las mesas${storeName ? ` de ${clean(storeName, 60)}` : ""}.`
-    : "Desde ahora tus avisos pueden llegarte aquí.";
+    : target === "STAFF_INVITE"
+      ? `Tu número quedó confirmado${storeName ? ` para trabajar con ${clean(storeName, 60)}` : ""}. Cuando te den acceso, aquí te llegan los avisos de pedidos nuevos.`
+      : "Desde ahora tus avisos pueden llegarte aquí.";
   return [heading("✅", "WhatsApp verificado"), what, "Vuelve a Baznova para continuar. Guarda este número en tus contactos.", "", "_Responde BAJA cuando quieras para dejar de recibir avisos._"].join("\n");
 }
 

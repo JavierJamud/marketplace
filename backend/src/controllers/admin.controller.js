@@ -1395,9 +1395,11 @@ export async function getVendorTableOrders(req, res) {
 // req.user — un admin puede tocar los usuarios de CUALQUIER tienda. -------
 
 function publicStaffAdmin(staff) {
-  const { user, vendor, ...rest } = staff;
+  // La firma (imagen) y el código de agente de cada usuario no salen en este listado.
+  const { user, vendor, signature, ...rest } = staff;
   return {
     ...rest,
+    hasSignature: !!signature,
     email: user.email,
     fullName: user.fullName,
     isSuspended: user.isSuspended,

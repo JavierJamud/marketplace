@@ -3,7 +3,8 @@ import { requestContext } from "./requestContext.js";
 import { refreshUsers, sendToUser, connectedCount } from "./realtime.js";
 import { pushToUsers } from "./push.js";
 import { orderNoticeDetail } from "./orderSummary.js";
-import { enqueueAdminNotice, enqueueCustomerNotice, enqueueVendorNotice } from "../whatsapp/outbox.js";
+import { OWNER_ONLY_NOTIFICATION_TYPES } from "./staffSupervision.js";
+import { enqueueAdminNotice, enqueueCustomerNotice, enqueueStaffOrderNotices, enqueueVendorNotice } from "../whatsapp/outbox.js";
 
 // Un solo lugar para avisar a las personas. Cada aviso llega por tres vías según lo que tengan abierto:
 //  1. En vivo (canal SSE): las pantallas abiertas se actualizan y, si hay una abierta, muestra el aviso.
@@ -87,6 +88,8 @@ export async function notifyAdmins({ whatsapp = true, ...payload }) {
 export async function notifyVendor(vendorId, payload) {
   // WhatsApp: un mensaje al WhatsApp que la tienda confirmó (o que el admin le activó), tenga o no el panel abierto.
   void enqueueVendorNotice(vendorId, payload).catch((err) => console.error("[whatsapp] aviso a tienda:", err.message));
+  // Un pedido nuevo también llega al WhatsApp del personal que tiene activados esos avisos (y confirmó su número).
+  void enqueueStaffOrderNotices(vendorId, payload, payload.orderPointId).catch((err) => console.error("[whatsapp] aviso al personal:", err.message));
   const { orderPointId, ...rest } = payload;
   const ids = await vendorUserIds(vendorId);
   await notifyUsers(orderPointId === undefined ? ids : await withoutOtherPoints(ids, vendorId, orderPointId), rest);
@@ -153,7 +156,7 @@ const VENDOR_NOTIF_URL = {
   ORDER_OVERDUE: "/vendedor/pedidos", NEW_CUSTOMER: "/vendedor/clientes", NEW_MESSAGE: "/vendedor/mensajes", LOW_STOCK: "/vendedor/productos",
   VENDOR_STAFF_OUT_OF_STOCK: "/vendedor/usuarios", SUPPORT_CASE: "/vendedor/pedidos",
   ORDER_REMINDER: "/vendedor/pedidos", ORDER_CANCEL_WARNING: "/vendedor/pedidos", ORDER_AUTO_CANCELLED: "/vendedor/pedidos", ORDER_DELAYED: "/vendedor/pedidos",
-  SUPPORT_ACCESS: "/vendedor",
+  SUPPORT_ACCESS: "/vendedor", STAFF_REVIEW_REQUEST: "/vendedor/usuarios", STAFF_JOINED: "/vendedor/usuarios", AGENT_ORDER_PENDING: "/vendedor/pedidos", STAFF_PAYOUT_REQUEST: "/vendedor/usuarios",
 };
 // refCode de los avisos de cobro de un plan sin insignia (planBilling.service.js): son ADMIN_NOTICE, pero llevan a
 // Suscripción, donde se paga, y comparten etiqueta para que cada aviso de cobro reemplace al anterior en el teléfono.
@@ -193,6 +196,13 @@ async function onCreated({ model, args, result }) {
       // GROWTH_TIP lleva en refCode la ruta que abre (el producto para compartir, Productos...).
       const growthPath = result.type === "GROWTH_TIP" && String(result.refCode ?? "").startsWith("/") ? result.refCode : null;
       const link = growthPath ?? (followUp && result.refCode ? `/vendedor/pedidos?buscar=${encodeURIComponent(result.refCode)}` : url);
+      // Avisos del equipo y de su dinero: solo al dueño (ni al teléfono ni a la campana de los demás usuarios).
+      if (OWNER_ONLY_NOTIFICATION_TYPES.includes(result.type)) {
+        const owner = await prisma.vendor.findUnique({ where: { id: result.vendorId }, select: { userId: true } });
+        const payload = { category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: "normal", type: result.type };
+        if (result.type !== "STAFF_ACTIVITY") void enqueueVendorNotice(result.vendorId, payload).catch((err) => console.error("[whatsapp] aviso a tienda:", err.message));
+        return owner ? notifyUsers([owner.userId], { ...payload, whatsapp: false }) : undefined;
+      }
       return notifyVendor(result.vendorId, { ...(about ? { orderPointId: about.pointId } : {}), category: cat, app: "VENDOR", title: result.title, body: result.body, url: link, tag, urgency: cat === "orders" ? "high" : "normal", detail, image, type: result.type, ...(planBilling ? { whatsappKind: "VENDOR:subscription" } : VENDOR_NOTIF_WHATSAPP[result.type] ? { whatsappKind: VENDOR_NOTIF_WHATSAPP[result.type] } : {}) });
     }
     case "Vendor": {

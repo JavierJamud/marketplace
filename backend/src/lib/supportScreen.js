@@ -25,7 +25,7 @@ export function pushScreen(accessId, input) {
   const now = Date.now();
   const prev = screens.get(accessId);
   const watching = prev ? now - prev.watchedAt < WATCH_MS : false;
-  const base = { gen: (prev?.gen ?? 0) + 1, events: [], bytes: 0, stream: null, path: input.path ?? null, updatedAt: now, watchedAt: prev?.watchedAt ?? 0 };
+  const base = { gen: (prev?.gen ?? 0) + 1, events: [], bytes: 0, stream: null, path: input.path ?? null, private: !!input.private, updatedAt: now, watchedAt: prev?.watchedAt ?? 0 };
 
   if (input.stop) {
     screens.set(accessId, { ...base, state: "stopped" });
@@ -53,6 +53,7 @@ export function pushScreen(accessId, input) {
   prev.events.push(...events);
   prev.bytes += bytesOf(events);
   prev.path = input.path ?? prev.path;
+  prev.private = !!input.private;
   prev.updatedAt = now;
   return { watching, needSnapshot: prev.bytes > MAX_BYTES };
 }
@@ -67,6 +68,7 @@ export function readScreen(accessId, { gen = 0, after = 0 } = {}) {
     state: s.state,
     gen: s.gen,
     path: s.path,
+    private: !!s.private,
     updatedAt: s.updatedAt,
     reset: !same,
     events: same ? s.events.slice(after) : s.events,

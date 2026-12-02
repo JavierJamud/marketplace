@@ -507,6 +507,11 @@ model Product {
   images      String[] @default([])
   // Fichas técnicas, manuales y otros PDF del producto (se abren solo cuando el cliente los pide).
   documents   ProductDocument[]
+  // Comisión que gana el agente por cada venta de este producto (solo tiendas con usuarios). null = sin comisión. PERCENT: un
+  // % del importe de la línea, en la moneda del producto. FIXED: un monto por unidad, en `commissionCurrency`.
+  commissionMode     String?
+  commissionValue    Decimal? @db.Decimal(12, 2)
+  commissionCurrency String?
   badge       String?
   // Estado del producto: NEW, OPEN_BOX, LIKE_NEW, USED ("De uso") o REFURBISHED (ver constants/productCondition.js). Un
   // producto que no es nuevo nunca lleva la etiqueta automática "Nuevo": la tarjeta muestra su estado en ese lugar.
@@ -1654,6 +1659,9 @@ model Vendor {
   @@index([planType, createdAt])
   @@index([adminDeletionRequestedAt])
   @@index([partnerId])
+  // Avisos al dueño de lo que hace su equipo con dinero o inventario (pedidos entregados o anulados, productos, facturas, ventas
+  // manuales). Todo se registra siempre; esto solo decide si además llega como aviso. Ver lib/staffSupervision.js.
+  superviseStaffAlerts Boolean @default(true)
 }
 
 // Bloque 194 (pedido explícito — "agregar una sección dentro del dashboard
@@ -1803,6 +1811,23 @@ model VendorStaff {
   whatsappTables        Boolean   @default(false)
   whatsappVerifiedPhone String?
   whatsappVerifiedAt    DateTime?
+  // Fase 1 de agentes: el usuario entra por invitación, crea su contraseña y, antes de hacer nada, se toma una foto y confirma
+  // sus datos. `profileConfirmedAt` nulo = todavía no lo hizo (el panel le queda cerrado). Los usuarios que ya existían se
+  // marcaron como confirmados en la migración. `inviteSentAt` = última vez que se le envió la invitación.
+  profileConfirmedAt DateTime?
+  inviteSentAt       DateTime?
+  reviews            VendorStaffReview[]
+  // Fase 2 de agentes: código único (AG-XXXXXX) con el que el cliente dice quién lo atendió al comprar. No da descuento: solo
+  // ata el pedido a este usuario. `canCreateOrders`: la tienda le dio permiso de proponer pedidos (los aprueba la tienda).
+  agentCode       String?  @unique
+  canCreateOrders Boolean  @default(false)
+  // Firma digital propia (PNG), que el usuario registra una vez en su perfil. Va en las facturas que él emite. Privada.
+  signature          Bytes?
+  signatureUpdatedAt DateTime?
+  agentOrders     Order[]
+  orderDrafts     AgentOrderDraft[]
+  walletEntries   StaffWalletEntry[]
+  payoutRequests  StaffPayoutRequest[]
   createdByUserId String
   // Desactivar en vez de borrar — el historial de ActivityLog/Session de
   // este usuario tiene que sobrevivir siempre (auditoría real, no se pierde
@@ -1835,6 +1860,28 @@ model VendorStaff {
 // del Product.stock real, nunca un stock aparte. El "pool sin reclamar" de
 // un producto = Product.stock − SUMA(remainingQty de todas sus filas), se
 // calcula al vuelo (nunca se guarda), ver claimAllocation en el controller.
+// Solicitud de revisión de datos: al entrar por primera vez, el usuario ve sus datos y, si algo está mal, lo dice con el motivo y
+// el valor correcto. La tienda la aplica o la rechaza; nada se borra, queda el historial de cada solicitud y quién la resolvió.
+// `changes`: [{ field: "fullName"|"email"|"phone", current, proposed }].
+model VendorStaffReview {
+  id            String    @id @default(cuid())
+  vendorStaffId String
+  vendorId      String
+  reason        String
+  changes       Json      @default("[]")
+  // PENDING | APPLIED | REJECTED
+  status        String    @default("PENDING")
+  resolutionNote String?
+  resolvedById  String?
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  vendorStaff VendorStaff @relation(fields: [vendorStaffId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, status])
+  @@index([vendorStaffId, createdAt])
+}
+
 model VendorStaffAllocation {
   id            String   @id @default(cuid())
   vendorStaffId String
@@ -2105,6 +2152,16 @@ model Order {
   shippingSource     String?
   shippingZone       String?
 
+  // Fase 2 de agentes: quién atendió la venta. `agentCode` y `agentName` se guardan tal como eran al hacer el pedido (sobreviven
+  // aunque el usuario se desactive). source: WEB (el cliente compró), MANUAL (la tienda lo registró: llamada, WhatsApp...) o
+  // AGENT (lo propuso un agente y la tienda lo aprobó).
+  agentId   String?
+  agentCode String?
+  agentName String?
+  source    String  @default("WEB")
+  createdByUserId String?
+  agent     VendorStaff? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
   // Seguimiento de un pedido que la tienda no responde (jobs/orderOverdue.job.js). Cada marca es la fecha del aviso enviado.
   // autoCancelledAt: lo cerró el sistema (la tienda puede reactivarlo). reactivatedAt: la tienda lo retomó; el plazo vuelve a
   // contar desde ahí.
@@ -2129,7 +2186,88 @@ model Order {
   // pedidos de 30 días en las listas del admin y el asistente).
   @@index([vendorId, createdAt])
   @@index([status, createdAt])
+  @@index([agentId, createdAt])
   @@unique([partnerId, idempotencyKey])
+}
+
+// Billetera de un agente: un libro de movimientos, nunca un saldo guardado (el saldo es la suma por moneda, así no se desajusta).
+// kind: COMMISSION (gana, +), REVERSAL (se anuló el pedido, -), PAYOUT (la tienda le pagó, -) o ADJUSTMENT (corrección de la tienda,
+// con nota). `amount` lleva el signo. Del pedido se guardan copias (código, producto, cliente) para que el movimiento se pueda
+// localizar aunque el pedido o el producto cambien después. Nada se borra.
+model StaffWalletEntry {
+  id              String   @id @default(cuid())
+  vendorStaffId   String
+  vendorId        String
+  kind            String
+  currency        String
+  amount          Decimal  @db.Decimal(12, 2)
+  orderId         String?
+  orderItemId     String?
+  orderCode       String?
+  productName     String?
+  quantity        Int?
+  customerName    String?
+  note            String?
+  payoutRequestId String?
+  createdById     String?
+  createdAt       DateTime @default(now())
+  // Firma (HMAC con la clave del servidor) de los datos del movimiento. Si alguien cambia un monto directo en la base, la firma
+  // deja de coincidir y la billetera se bloquea y avisa (lib/agentWallet.js). Además la base impide modificar o borrar movimientos.
+  signature       String?
+
+  vendorStaff VendorStaff @relation(fields: [vendorStaffId], references: [id], onDelete: Cascade)
+  orderItem   OrderItem?  @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+
+  // Una comisión (y su reversa) por línea de pedido: acreditar dos veces es imposible.
+  @@unique([orderItemId, kind])
+  @@index([vendorStaffId, createdAt])
+  @@index([vendorId, createdAt])
+}
+
+// Pedido de pago del agente por una moneda. Reserva ese monto de su saldo mientras está pendiente. status: PENDING | PAID |
+// REJECTED | CANCELLED. Al pagarse se escribe el movimiento PAYOUT en su billetera.
+model StaffPayoutRequest {
+  id            String    @id @default(cuid())
+  vendorStaffId String
+  vendorId      String
+  currency      String
+  amount        Decimal   @db.Decimal(12, 2)
+  status        String    @default("PENDING")
+  note          String?
+  // Un mismo botón pide el fondo de todas las monedas: esas solicitudes comparten batchId y la tienda las paga o rechaza juntas.
+  batchId       String?
+  resolvedById  String?
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  vendorStaff VendorStaff @relation(fields: [vendorStaffId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, status])
+  @@index([vendorStaffId, createdAt])
+  @@index([batchId])
+}
+
+// Pedido que un agente propone (llamada, WhatsApp, venta en persona). No es un pedido todavía: no toca stock, ventas ni
+// estadísticas hasta que la tienda lo aprueba; entonces se crea el pedido de verdad con las mismas reglas de siempre.
+// `payload`: los datos del pedido tal como se mandarían a placeOrder. status: PENDING | APPROVED | REJECTED | CANCELLED.
+model AgentOrderDraft {
+  id            String    @id @default(cuid())
+  vendorId      String
+  vendorStaffId String
+  payload       Json
+  customerName  String
+  summary       String
+  status        String    @default("PENDING")
+  rejectReason  String?
+  orderCode     String?
+  resolvedById  String?
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  vendorStaff VendorStaff @relation(fields: [vendorStaffId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, status])
+  @@index([vendorStaffId, createdAt])
 }
 
 // Cómo llegó un pedido: la IP, el navegador y el dispositivo, para que el admin pueda dar soporte o revisar un pedido
@@ -2328,6 +2466,10 @@ model OrderItem {
   shippingMode     ShippingMode?
   shippingAmount   Decimal?         @db.Decimal(12, 2)
   shippingCurrency String?
+  // Regla de comisión del producto tal como estaba al hacer el pedido ({ mode, value, currency }); solo si lo atendió un agente.
+  // Cambiar la comisión del producto después no cambia lo que ya se vendió.
+  commissionRule   Json?
+  walletEntries    StaffWalletEntry[]
 
   order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
@@ -3273,6 +3415,17 @@ model VendorMessage {
 // VendorMessage.readAt: se marca leída cuando el vendedor abre el dropdown,
 // no cuando se crea la fila).
 enum VendorNotificationType {
+  // Fase 1 de agentes: un usuario pide revisar sus datos / terminó de confirmarlos y ya puede trabajar.
+  STAFF_REVIEW_REQUEST
+  STAFF_JOINED
+  // Fase 2 de agentes: un agente propuso un pedido y espera la aprobación de la tienda.
+  AGENT_ORDER_PENDING
+  // Fase 3 de agentes: un usuario pidió que le paguen lo que ganó.
+  STAFF_PAYOUT_REQUEST
+  // Fase 3: la firma de un movimiento de la billetera no coincide (alguien lo cambió fuera del sistema).
+  WALLET_TAMPERED
+  // Fase 4: algo que hizo un usuario del equipo con dinero o inventario (supervisión para el dueño).
+  STAFF_ACTIVITY
   // Soporte pide entrar al panel con permiso de la tienda (lib/supportAccess.js).
   SUPPORT_ACCESS
   VERIFICATION_DOCS_APPROVED
@@ -5086,6 +5239,8 @@ model VendorInvoiceSettings {
   signature            Bytes?
   signatureUpdatedAt   DateTime?
   staffCanUseSignature Boolean   @default(false)
+  // La factura no se puede emitir sin la firma del cliente (la dibuja en el teléfono).
+  requireClientSignature Boolean @default(false)
   updatedAt            DateTime  @updatedAt
 
   vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
@@ -5113,6 +5268,9 @@ model Invoice {
   signature           Bytes?
   signerName          String?
   signerRole          String?
+  // Firma del cliente en el teléfono al emitir (PNG). Es de ESTA factura: no se guarda para el cliente ni se reutiliza.
+  clientSignature     Bytes?
+  clientSignedAt      DateTime?
   stockDeducted       Boolean   @default(false)
   version             Int       @default(1)
   createdByUserId     String?

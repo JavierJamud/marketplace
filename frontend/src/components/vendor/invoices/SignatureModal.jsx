@@ -7,7 +7,7 @@ import ToggleSwitch from "../../admin/ToggleSwitch.jsx";
 
 // Dibujar la firma con el dedo, un lápiz o el ratón (librería signature_pad). `askSave`: ofrece guardarla para las
 // próximas facturas. `onUse({ data, save, signerName, signerRole })`.
-export function SignatureModal({ title = "Tu firma", askSave = false, signerName = "", signerRole = "", useLabel = "Usar esta firma", busy = false, onUse, onClose }) {
+export function SignatureModal({ title = "Tu firma", hint = "Firma dentro del recuadro con el dedo, un lápiz o el ratón.", showSigner = true, askSave = false, signerName = "", signerRole = "", useLabel = "Usar esta firma", busy = false, onUse, onClose }) {
   const canvasRef = useRef(null);
   const padRef = useRef(null);
   const [empty, setEmpty] = useState(true);
@@ -64,15 +64,17 @@ export function SignatureModal({ title = "Tu firma", askSave = false, signerName
         </>
       }
     >
-      <p className="mb-2 text-[13px] text-on-surface-variant">Firma dentro del recuadro con el dedo, un lápiz o el ratón.</p>
+      <p className="mb-2 text-[13px] text-on-surface-variant">{hint}</p>
       <div className="relative rounded-xl border-2 border-dashed border-outline-variant bg-white">
         <canvas ref={canvasRef} aria-label="Recuadro para firmar" role="img" className="block h-[200px] w-full touch-none rounded-xl sm:h-[220px]" />
         <span aria-hidden="true" className="pointer-events-none absolute inset-x-6 bottom-10 border-b border-outline-variant" />
       </div>
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Input label="Nombre de quien firma" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-        <Input label="Cargo" maxLength={60} value={role} onChange={(e) => setRole(e.target.value)} placeholder="Ej.: Propietario" />
-      </div>
+      {showSigner && (
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input label="Nombre de quien firma" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+          <Input label="Cargo" maxLength={60} value={role} onChange={(e) => setRole(e.target.value)} placeholder="Ej.: Propietario" />
+        </div>
+      )}
       {askSave && (
         <div className="mt-3 flex items-center justify-between gap-3">
           <span className="text-[13.5px] font-semibold text-on-surface">Guardar esta firma para las próximas facturas</span>

@@ -47,6 +47,14 @@ async function assertVendorUsable(req, staff, { strict }) {
   }
 }
 
+// Un usuario del equipo que todavía no se tomó la foto ni confirmó sus datos no puede usar el panel. Los usuarios que ya
+// existían antes de este paso quedaron confirmados al migrar.
+function assertProfileConfirmed(staff) {
+  if (staff?.isActive && !staff.profileConfirmedAt) {
+    throw new AppError("Antes de empezar, tómate una foto y confirma tus datos.", 403, { staffState: "PROFILE_PENDING" });
+  }
+}
+
 // Bloque 183 (pedido explícito — "solo le va a salir la sección de pedidos
 // o la que él designe... las demás secciones él no las verá"): reemplaza
 // requireRole("VENDOR","ADMIN") en las rutas del panel de vendedor que
@@ -79,6 +87,8 @@ export function requireVendorAccess(...sections) {
     if (req.user.role === "VENDOR_STAFF") {
       const staff = await prisma.vendorStaff.findUnique({ where: { userId: req.user.id } });
       const hasAccess = sections.length === 0 || sections.some((s) => staff?.allowedSections.includes(s));
+      // Hasta que no se tome la foto y confirme sus datos, el panel está cerrado (ver confirmMyProfile en vendorStaff.controller.js).
+      assertProfileConfirmed(staff);
       if (staff?.isActive && hasAccess) {
         await assertVendorUsable(req, staff, { strict: sections.length > 0 });
         await assertStaffPlan(staff);
@@ -120,6 +130,7 @@ export function requireVendorWrite(...sections) {
 
     if (req.user.role === "VENDOR_STAFF") {
       const staff = await prisma.vendorStaff.findUnique({ where: { userId: req.user.id } });
+      assertProfileConfirmed(staff);
       if (staff?.isActive) await assertVendorUsable(req, staff, { strict: true });
       const hasWriteAccess =
         sections.length === 0

@@ -3,7 +3,7 @@ import { orderTotalLabel, orderPointText } from "../../lib/shipping.js";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
-import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock } from "lucide-react";
+import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock, Plus } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
@@ -27,6 +27,9 @@ import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { channelLabel } from "../../lib/catalog.js";
 import { canWriteSection } from "../../lib/vendorSections.js";
 import { Chip, ChipRow } from "../../components/ui/Chip.jsx";
+import { isSupportMode } from "../../lib/supportSession.js";
+import { ManualOrderModal } from "../../components/vendor/ManualOrderModal.jsx";
+import { AgentDraftsPanel } from "../../components/vendor/AgentDraftsPanel.jsx";
 
 // Bloque 29: NEW pasa a mostrarse como "Pendiente" (todavía no se descontó
 // stock real, ver orders.controller.js) y PREPARING como "Vendido" (recién
@@ -169,8 +172,11 @@ export default function VendorOrders() {
   // Personal con "solo ver" en Pedidos: cada acción de esta lista pide requireVendorWrite("pedidos") (orders.routes.js y
   // tables.routes.js) y volvía con 403. Se ocultan; Ver pedido, Factura y Garantía (descarga) siguen, son de lectura.
   // Dueño y admin llegan con permisos null y siempre pueden (canWriteSection).
-  const { staffSectionPermissions } = useOutletContext() ?? {};
+  const { staffSectionPermissions, isStaff } = useOutletContext() ?? {};
   const canManage = canWriteSection(staffSectionPermissions ?? null, "pedidos");
+  // Registrar un pedido manual y aprobar los de los agentes es solo del dueño de la tienda (el servidor lo exige igual).
+  const isOwner = !isStaff && !isSupportMode;
+  const [registering, setRegistering] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [channelFilter, setChannelFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -499,6 +505,11 @@ export default function VendorOrders() {
             <p className="text-[13.5px] text-outline">Gestiona pedidos de WhatsApp, contra entrega y de mesa (cocina).</p>
           </div>
         </div>
+        {isOwner && (
+          <Button onClick={() => setRegistering(true)}>
+            <Plus className="h-4 w-4" aria-hidden="true" /> Registrar pedido
+          </Button>
+        )}
         {/* Bloque 224 (pedido explícito, con captura — "eso de Emails
             manuales: ilimitado (Business) está por gusto ahí"): con Plan
             Business no hay ningún límite que vigilar, así que un badge fijo
@@ -526,6 +537,8 @@ export default function VendorOrders() {
           necesitas, pídele permiso a tu administrador.
         </p>
       )}
+
+      {isOwner && <AgentDraftsPanel />}
 
       <SearchBox
         className="mb-3 max-w-[520px]"
@@ -595,6 +608,14 @@ export default function VendorOrders() {
                   >
                     {channelLabel(o.channel)}
                   </span>
+                  {!o.isTable && o.raw?.agentName && (
+                    <span className="rounded-full bg-tertiary-accent/10 px-2.5 py-0.5 text-[10.5px] font-bold text-tertiary-accent" title={`Atendió ${o.raw.agentName} (${o.raw.agentCode})`}>
+                      Agente · {o.raw.agentName.trim().split(/\s+/)[0]}
+                    </span>
+                  )}
+                  {!o.isTable && o.raw?.source === "MANUAL" && (
+                    <span className="rounded-full bg-surface-container px-2.5 py-0.5 text-[10.5px] font-bold text-on-surface-variant">Manual</span>
+                  )}
                   {o.pos && (
                     <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[10.5px] font-bold text-primary" title="Venta cobrada en la caja">
                       Caja · {o.pos.code}
@@ -1001,6 +1022,8 @@ export default function VendorOrders() {
           onCancel={() => setReactivateTarget(null)}
         />
       )}
+
+      {registering && <ManualOrderModal mode="owner" onClose={() => setRegistering(false)} onDone={() => setRegistering(false)} />}
     </div>
   );
 }

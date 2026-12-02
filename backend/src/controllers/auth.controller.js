@@ -1,3 +1,4 @@
+import { logActivity } from "../lib/activityLog.js";
 import { logVendorLifecycle, LIFECYCLE_ACTIONS } from "../lib/vendorLifecycle.js";
 import { assertPhoneFree } from "../lib/phoneUniqueness.js";
 import { CODE_TTL_MINUTES } from "../lib/codeTtl.js";
@@ -97,6 +98,12 @@ async function createSession(user, browserId, userAgent = null) {
   });
 
   const accessToken = jwt.sign({ sub: user.id, role: user.role, sid: session.id }, env.jwtSecret, { expiresIn: "1h" });
+  // Cada entrada de un usuario del equipo queda registrada (dónde y cuándo), para que el dueño pueda supervisarla.
+  if (user.role === "VENDOR_STAFF") {
+    void prisma.vendorStaff.findUnique({ where: { userId: user.id }, select: { vendorId: true } }).then((staff) => {
+      if (staff) logActivity({ actorId: user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "staff_login", description: `${user.fullName ?? "Un usuario"} entró al panel`, meta: { userAgent: userAgent ? String(userAgent).slice(0, 120) : null } });
+    }).catch(() => {});
+  }
   return { accessToken, refreshToken };
 }
 

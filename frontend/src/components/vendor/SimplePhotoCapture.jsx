@@ -10,7 +10,9 @@ import { Camera, RotateCcw, Upload } from "lucide-react";
 // ninguna de esas piezas que acá no hacen falta. También acepta subir un
 // archivo (por si la cámara del dispositivo no anda o el vendedor prefiere
 // una foto que ya tiene).
-export function SimplePhotoCapture({ onCaptured }) {
+// `cameraOnly`: la foto tiene que tomarse en el momento (selfie de un usuario nuevo): sin subir archivos de la galería, salvo que
+// la cámara del navegador no se pueda usar; ahí se abre la cámara del teléfono directamente.
+export function SimplePhotoCapture({ onCaptured, cameraOnly = false, label = "Foto del usuario" }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -97,7 +99,7 @@ export function SimplePhotoCapture({ onCaptured }) {
         {phase === "requesting" && <p className="text-[13px] text-white/70">Solicitando acceso a la cámara...</p>}
         {phase === "denied" && (
           <div className="flex max-w-[240px] flex-col items-center gap-2 text-center">
-            <p className="text-[12.5px] text-white/85">No pudimos acceder a la cámara. Puedes subir una foto en su lugar.</p>
+            <p className="text-[12.5px] text-white/85">{cameraOnly ? "No pudimos acceder a la cámara. Revisa el permiso del navegador o usa la cámara de tu teléfono." : "No pudimos acceder a la cámara. Puedes subir una foto en su lugar."}</p>
             <button type="button" onClick={startCamera} className="text-[12.5px] font-bold text-secondary-container">
               Reintentar cámara
             </button>
@@ -110,7 +112,7 @@ export function SimplePhotoCapture({ onCaptured }) {
 
       <div className="flex items-center justify-between gap-3 bg-surface-container-lowest px-3.5 py-2.5">
         <span className="text-[11.5px] font-semibold text-outline">
-          Foto del usuario{phase === "done" && " · ✓ Capturada"}
+          {label}{phase === "done" && " · ✓ Capturada"}
         </span>
         <div className="flex items-center gap-2">
           {phase === "live" && (
@@ -123,16 +125,16 @@ export function SimplePhotoCapture({ onCaptured }) {
               <RotateCcw className="h-3.5 w-3.5" /> Volver a tomar
             </button>
           )}
-          {phase !== "done" && (
+          {phase !== "done" && (!cameraOnly || phase === "denied") && (
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex items-center gap-1 text-[12px] font-semibold text-outline hover:text-on-surface"
             >
-              <Upload className="h-3.5 w-3.5" /> Subir foto
+              <Upload className="h-3.5 w-3.5" /> {cameraOnly ? "Abrir la cámara del teléfono" : "Subir foto"}
             </button>
           )}
-          <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+          <input ref={fileInputRef} type="file" accept="image/*" {...(cameraOnly ? { capture: "user" } : {})} className="hidden" onChange={handleFile} />
         </div>
       </div>
     </div>

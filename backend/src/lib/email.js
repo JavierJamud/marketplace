@@ -39,7 +39,7 @@ import { vendorWinbackEmail } from "../templates/vendorWinback.js";
 import { fraudReportEvidenceRequestedEmail } from "../templates/fraudReportEvidenceRequested.js";
 import { fraudReportDismissedEmail } from "../templates/fraudReportDismissed.js";
 import { fraudReportSuspendedEmail } from "../templates/fraudReportSuspended.js";
-import { vendorStaffInviteEmail } from "../templates/vendorStaffInvite.js";
+import { vendorStaffInviteEmail, vendorStaffReviewResolvedEmail, staffPayoutRequestEmail, staffPayoutResolvedEmail } from "../templates/vendorStaffInvite.js";
 import { lowStockAlertEmail } from "../templates/lowStockAlert.js";
 import { cashCloseReminderEmail } from "../templates/cashCloseReminder.js";
 import { accountDeletionEmail } from "../templates/accountDeletion.js";
@@ -307,8 +307,35 @@ export async function sendManualOrderEmail({ order, vendorName, subject, message
 // haber leído este correo (la propia pantalla de login lo guía si hace
 // falta crear la contraseña), así que un fallo acá nunca debe bloquear la
 // creación del usuario en createMyStaff.
-export async function sendVendorStaffInviteEmail(user, vendorName) {
-  const { subject, html } = await vendorStaffInviteEmail(user, vendorName);
+export async function sendVendorStaffInviteEmail(user, vendorName, extra = {}) {
+  const { subject, html } = await vendorStaffInviteEmail(user, vendorName, extra);
+  const result = await sendViaResend({ to: user.email, subject, html });
+  await logEmail({ vendorId: null, orderId: null, type: "VENDOR_STAFF_INVITE", to: user.email, subject, result });
+  return result;
+}
+
+// Solicitud de pago de un usuario del equipo: va al correo de la tienda, siempre (es dinero, no se puede apagar).
+export async function sendStaffPayoutRequestEmail({ vendorId, staffName, amountLabel }) {
+  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { companyName: true, email: true, user: { select: { email: true } } } });
+  const to = vendor?.email || vendor?.user?.email;
+  if (!to) return { ok: false, error: "La tienda no tiene correo" };
+  const { subject, html } = await staffPayoutRequestEmail({ vendorName: vendor.companyName, staffName, amountLabel });
+  const result = await sendViaResend({ to, subject, html });
+  await logEmail({ vendorId, orderId: null, type: "VENDOR_STAFF_INVITE", to, subject, result });
+  return result;
+}
+
+// La tienda pagó o rechazó la solicitud: se le avisa a la persona.
+export async function sendStaffPayoutResolvedEmail(user, vendorName, outcome) {
+  const { subject, html } = await staffPayoutResolvedEmail(user, vendorName, outcome);
+  const result = await sendViaResend({ to: user.email, subject, html });
+  await logEmail({ vendorId: null, orderId: null, type: "VENDOR_STAFF_INVITE", to: user.email, subject, result });
+  return result;
+}
+
+// La tienda respondió a la solicitud de revisión de datos de un usuario de su equipo.
+export async function sendVendorStaffReviewResolvedEmail(user, vendorName, outcome) {
+  const { subject, html } = await vendorStaffReviewResolvedEmail(user, vendorName, outcome);
   const result = await sendViaResend({ to: user.email, subject, html });
   await logEmail({ vendorId: null, orderId: null, type: "VENDOR_STAFF_INVITE", to: user.email, subject, result });
   return result;

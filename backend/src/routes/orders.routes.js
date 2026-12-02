@@ -6,6 +6,8 @@ import { authenticate } from "../middleware/auth.js";
 import { requireVendorAccess, requireVendorWrite } from "../middleware/requireVendorAccess.js";
 import { ordersRateLimit, shippingQuoteRateLimit, trackOrderRateLimit } from "../middleware/rateLimit.js";
 import { trackOrder } from "../controllers/orderTracking.controller.js";
+import { requireRole } from "../middleware/requireRole.js";
+import * as agentOrders from "../controllers/agentOrders.controller.js";
 
 const router = Router();
 
@@ -18,6 +20,15 @@ router.post("/shipping-quote", shippingQuoteRateLimit, ordersController.quoteShi
 // Panel de vendedor — Bloque 183: sección "pedidos" (ver tables.routes.js,
 // mismo criterio). Bloque 185: listar/ver es solo acceso a la sección; el
 // resto (cambiar estado, editar, borrar, mandar factura) exige "manage".
+// Código de agente: ¿la tienda tiene agentes? y ¿el código escrito existe? (públicas, para el carrito)
+router.get("/agent-code/status", ordersRateLimit, agentOrders.agentCodeStatus);
+router.post("/agent-code/check", ordersRateLimit, agentOrders.checkAgentCode);
+// Pedidos manuales y propuestas de pedido de los agentes: solo el dueño de la tienda los registra y los aprueba.
+router.get("/manual/catalog", authenticate, requireRole("VENDOR"), agentOrders.getManualCatalog);
+router.post("/manual", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.createManualOrder);
+router.get("/agent-drafts", authenticate, requireRole("VENDOR"), agentOrders.listAgentDrafts);
+router.post("/agent-drafts/:draftId/approve", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.approveAgentDraft);
+router.post("/agent-drafts/:draftId/reject", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.rejectAgentDraft);
 router.get("/me", authenticate, requireVendorAccess("pedidos"), ordersController.listMyOrders);
 router.get("/me/email-usage", authenticate, requireVendorAccess("pedidos"), ordersController.getEmailUsage);
 router.patch("/:id/status", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.updateOrderStatus);

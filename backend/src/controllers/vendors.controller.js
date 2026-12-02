@@ -56,6 +56,7 @@ import { bumpVendorStat, isBotRequest } from "../lib/vendorDailyStats.js";
 import { notifyAdminsNewVendor } from "../services/adminReports.service.js";
 import { sendVendorAccessGuideEmail } from "../lib/email.js";
 import { assertSupportVendorChanges, withoutEmptyProtected } from "../lib/supportAccess.js";
+import { OWNER_ONLY_NOTIFICATION_TYPES } from "../lib/staffSupervision.js";
 
 // E.164 laxo (+5355512345) — el frontend siempre arma el string completo con
 // PhoneInput/toE164(), esto es solo una validación de forma del lado servidor.
@@ -1912,11 +1913,13 @@ export async function markMyMessagesRead(req, res) {
 
 export async function listMyNotifications(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
+  // Los avisos de supervisión, de pagos de comisiones y de datos del equipo son solo del dueño.
+  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
 
   const [notifications, unreadCount] = await Promise.all([
     // Solo las pendientes: las ya atendidas (abiertas o resueltas) no se muestran.
-    prisma.vendorNotification.findMany({ where: { vendorId: vendor.id, resolvedAt: null }, orderBy: { createdAt: "desc" }, take: 50 }),
-    prisma.vendorNotification.count({ where: { vendorId: vendor.id, readAt: null, resolvedAt: null } }),
+    prisma.vendorNotification.findMany({ where: { vendorId: vendor.id, resolvedAt: null, ...forThisUser }, orderBy: { createdAt: "desc" }, take: 50 }),
+    prisma.vendorNotification.count({ where: { vendorId: vendor.id, readAt: null, resolvedAt: null, ...forThisUser } }),
   ]);
   // Personal asignado a un punto: sin los avisos de pedidos de otros puntos.
   const point = await staffPointOfRequest(req);
@@ -1936,20 +1939,23 @@ const isOrderNotice = (type) => type === "NEW_ORDER" || String(type).startsWith(
 export async function markMyNotificationsRead(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
 
-  await prisma.vendorNotification.updateMany({ where: { vendorId: vendor.id, readAt: null }, data: { readAt: new Date() } });
+  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  await prisma.vendorNotification.updateMany({ where: { vendorId: vendor.id, readAt: null, ...forThisUser }, data: { readAt: new Date() } });
   res.status(204).end();
 }
 
 // La notificación se da por atendida cuando el vendedor la abre; deja de mostrarse en la campanita.
 export async function resolveMyNotification(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  await prisma.vendorNotification.updateMany({ where: { id: req.params.id, vendorId: vendor.id, resolvedAt: null }, data: { resolvedAt: new Date(), readAt: new Date() } });
+  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  await prisma.vendorNotification.updateMany({ where: { id: req.params.id, vendorId: vendor.id, resolvedAt: null, ...forThisUser }, data: { resolvedAt: new Date(), readAt: new Date() } });
   res.status(204).end();
 }
 
 export async function resolveAllMyNotifications(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  await prisma.vendorNotification.updateMany({ where: { vendorId: vendor.id, resolvedAt: null }, data: { resolvedAt: new Date(), readAt: new Date() } });
+  const forThisUser = req.user.role === "VENDOR_STAFF" ? { type: { notIn: OWNER_ONLY_NOTIFICATION_TYPES } } : {};
+  await prisma.vendorNotification.updateMany({ where: { vendorId: vendor.id, resolvedAt: null, ...forThisUser }, data: { resolvedAt: new Date(), readAt: new Date() } });
   res.status(204).end();
 }
 

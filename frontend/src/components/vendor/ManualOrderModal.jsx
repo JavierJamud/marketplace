@@ -1,0 +1,207 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus, Trash2, X } from "lucide-react";
+import { api } from "../../lib/api.js";
+import toast from "../../lib/toast.jsx";
+import { formatPrice } from "../../lib/format.js";
+import { checkoutLabel } from "../../lib/catalog.js";
+import { Button } from "../ui/Button.jsx";
+import { Input } from "../ui/Input.jsx";
+import { Select } from "../ui/Select.jsx";
+import { PhoneInput } from "../ui/PhoneInput.jsx";
+
+// Registrar un pedido que no llegó por el carrito (llamada, WhatsApp, venta en persona).
+// mode "owner": la tienda lo registra y se crea de una vez (puede decir qué agente atendió la venta).
+// mode "agent": un agente con permiso lo propone y la tienda lo aprueba antes de que sea un pedido.
+export function ManualOrderModal({ mode, onClose, onDone }) {
+  const queryClient = useQueryClient();
+  const isAgent = mode === "agent";
+  const { data: catalog, isLoading, isError } = useQuery({
+    queryKey: ["manual-order-catalog", mode],
+    queryFn: async () => (await api.get(isAgent ? "/vendor-staff/me/agent/catalog" : "/orders/manual/catalog")).data,
+    staleTime: 60 * 1000,
+  });
+  const { data: provinces } = useQuery({ queryKey: ["provinces"], queryFn: async () => (await api.get("/locations/provinces")).data.provinces });
+
+  const [form, setForm] = useState({ customerName: "", customerPhone: "", customerEmail: "", provinceId: "", municipalityId: "", address: "", channel: "", agentId: "" });
+  const [lines, setLines] = useState([{ productId: "", quantity: 1, size: "" }]);
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+
+  const { data: municipalities = [] } = useQuery({
+    queryKey: ["municipalities-for-province", form.provinceId],
+    queryFn: async () => (await api.get(`/locations/provinces/${form.provinceId}/municipalities`)).data.municipalities,
+    enabled: !!form.provinceId,
+  });
+
+  const productOf = (id) => catalog?.products.find((p) => p.id === id);
+  const channel = form.channel || catalog?.paymentOptions?.[0] || "";
+  const municipalityName = municipalities.find((m) => m.id === form.municipalityId)?.name;
+
+  function setLine(i, patch) {
+    setLines((ls) => ls.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+  }
+
+  const totalsLabel = (() => {
+    const totals = {};
+    for (const l of lines) {
+      const p = productOf(l.productId);
+      if (p) totals[p.currency] = (totals[p.currency] ?? 0) + Number(p.price) * Number(l.quantity || 0);
+    }
+    const parts = Object.entries(totals).map(([cur, amount]) => formatPrice(amount, cur));
+    return parts.length ? `${parts.join(" + ")} (sin envío ni descuentos)` : "";
+  })();
+
+  const submit = useMutation({
+    mutationFn: async () => {
+      const body = {
+        channel,
+        customerName: form.customerName.trim(),
+        customerPhone: form.customerPhone,
+        customerEmail: form.customerEmail.trim() || undefined,
+        shippingProvinceId: form.provinceId || undefined,
+        shippingMunicipalityId: form.municipalityId || undefined,
+        shippingAddress: [municipalityName, form.address.trim()].filter(Boolean).join(", ") || undefined,
+        items: lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), size: l.size || undefined })),
+        ...(!isAgent && form.agentId ? { agentId: form.agentId } : {}),
+      };
+      return (await api.post(isAgent ? "/vendor-staff/me/agent/orders" : "/orders/manual", body)).data;
+    },
+    onSuccess: (data) => {
+      toast.success(isAgent ? "Enviamos tu pedido a la tienda para que lo apruebe." : `Pedido ${data.order.code} registrado.`);
+      queryClient.invalidateQueries({ queryKey: ["my-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["my-agent-panel"] });
+      queryClient.invalidateQueries({ queryKey: ["agent-drafts"] });
+      onDone?.();
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo registrar el pedido."),
+  });
+
+  const lineErrors = lines.some((l) => l.productId && (productOf(l.productId)?.sizes?.length ?? 0) > 0 && !l.size);
+  const ready =
+    form.customerName.trim().length > 1 && /^\+\d{7,15}$/.test(form.customerPhone) && !!channel && !!form.provinceId && form.address.trim().length > 2 &&
+    lines.some((l) => l.productId) && !lineErrors && Number(lines.find((l) => l.productId)?.quantity) > 0;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-inverse-surface/40 p-4" onClick={onClose}>
+      <div className="modal-panel-6 max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-lg bg-surface-container-lowest p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-title-lg font-bold text-on-surface">{isAgent ? "Proponer un pedido" : "Registrar un pedido manual"}</h3>
+            <p className="mt-0.5 text-[12.5px] text-on-surface-variant">
+              {isAgent
+                ? "Para ventas por llamada, WhatsApp o en persona. No es un pedido hasta que la tienda lo aprueba."
+                : "Para ventas por llamada, WhatsApp o en persona. Se crea como un pedido normal, con su stock y su factura."}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {isLoading && <p className="py-6 text-center text-[13px] text-on-surface-variant">Cargando productos...</p>}
+        {isError && <p className="py-6 text-center text-[13px] font-semibold text-error">No se pudo cargar. Cierra y vuelve a abrir.</p>}
+
+        {catalog && (
+          <div className="flex flex-col gap-3.5">
+            <Input label="Nombre del cliente" value={form.customerName} onChange={(e) => set({ customerName: e.target.value })} />
+            <PhoneInput label="Teléfono del cliente" value={form.customerPhone} onChange={(v) => set({ customerPhone: v })} anyCountry />
+            <Input label="Correo del cliente (opcional)" type="email" value={form.customerEmail} onChange={(e) => set({ customerEmail: e.target.value })} />
+
+            <fieldset className="flex flex-col gap-2.5 rounded-xl border border-surface-container-high p-3">
+              <legend className="px-1 text-[13px] font-bold text-on-surface">Productos</legend>
+              {lines.map((l, i) => {
+                const p = productOf(l.productId);
+                return (
+                  <div key={i} className="flex flex-col gap-2 rounded-lg bg-surface-container/40 p-2.5">
+                    <Select aria-label="Producto" value={l.productId} onChange={(e) => setLine(i, { productId: e.target.value, size: "" })}>
+                      <option value="">Elige un producto</option>
+                      {catalog.products.map((pr) => (
+                        <option key={pr.id} value={pr.id}>
+                          {pr.name} · {formatPrice(pr.price, pr.currency)}
+                        </option>
+                      ))}
+                    </Select>
+                    <div className="flex items-center gap-2">
+                      {p?.sizes?.length > 0 && (
+                        <Select aria-label="Talla" value={l.size} onChange={(e) => setLine(i, { size: e.target.value })}>
+                          <option value="">Talla</option>
+                          {p.sizes.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                      <input
+                        type="number"
+                        min="1"
+                        max="9999"
+                        inputMode="numeric"
+                        aria-label="Cantidad"
+                        value={l.quantity}
+                        onChange={(e) => setLine(i, { quantity: e.target.value })}
+                        className="h-11 w-24 rounded border border-outline-variant bg-surface-container-lowest px-3 text-[14px] outline-none focus:border-primary-container"
+                      />
+                      {lines.length > 1 && (
+                        <button type="button" onClick={() => setLines((ls) => ls.filter((_, idx) => idx !== i))} aria-label="Quitar producto" className="flex h-11 w-11 items-center justify-center rounded-full text-error hover:bg-error/10">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <button type="button" onClick={() => setLines((ls) => [...ls, { productId: "", quantity: 1, size: "" }])} className="flex min-h-11 items-center gap-1.5 self-start px-1 text-[13px] font-bold text-tertiary-accent">
+                <Plus className="h-4 w-4" /> Agregar otro producto
+              </button>
+              {totalsLabel && <p className="text-[12.5px] font-semibold text-on-surface">Total aproximado: {totalsLabel}</p>}
+            </fieldset>
+
+            <Select label="Provincia de entrega" value={form.provinceId} onChange={(e) => set({ provinceId: e.target.value, municipalityId: "" })}>
+              <option value="">Elige la provincia</option>
+              {(provinces ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+            {municipalities.length > 0 && (
+              <Select label="Municipio" value={form.municipalityId} onChange={(e) => set({ municipalityId: e.target.value })}>
+                <option value="">Elige el municipio</option>
+                {municipalities.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Input label="Dirección" value={form.address} onChange={(e) => set({ address: e.target.value })} placeholder="Calle, número, entre calles" />
+
+            <Select label="Forma de pago" value={channel} onChange={(e) => set({ channel: e.target.value })}>
+              {catalog.paymentOptions.map((c) => (
+                <option key={c} value={c}>
+                  {checkoutLabel(c)}
+                </option>
+              ))}
+            </Select>
+
+            {!isAgent && catalog.agents?.length > 0 && (
+              <Select label="Agente que atendió la venta (opcional)" value={form.agentId} onChange={(e) => set({ agentId: e.target.value })}>
+                <option value="">Ninguno</option>
+                {catalog.agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {a.agentCode}
+                  </option>
+                ))}
+              </Select>
+            )}
+
+            <Button className="mt-1 w-full" disabled={!ready || submit.isPending} onClick={() => submit.mutate()}>
+              {submit.isPending ? "Enviando..." : isAgent ? "Enviar a la tienda" : "Registrar pedido"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -20,6 +20,7 @@ import { generateInvoiceDocument } from "../lib/invoicePdf.js";
 import * as service from "../services/invoices.service.js";
 
 const text = (max) => z.string().trim().max(max).nullish();
+const STAFF_ROLE_LABEL = { SALES_AGENT: "Agente de ventas", WAITER: "Mesero" };
 const required = (max, message) => z.string({ required_error: message }).trim().min(1, message).max(max);
 
 const itemSchema = z.object({
@@ -64,6 +65,8 @@ const invoiceSchema = z.object({
   payment: z.object({ method: text(80), terms: text(600), bankDetails: text(1000), notes: text(1000) }).default({}),
   delivery: z.object({ deliveredByName: text(100), deliveredById: text(40), deliveredByRole: text(60), receivedByName: text(100), receivedById: text(40), receivedByRole: text(60) }).default({}),
   signature: z.object({ mode: z.enum(["NONE", "SAVED", "DRAWN", "KEEP"]), data: z.string().max(500_000).optional(), save: z.boolean().optional(), signerName: text(100), signerRole: text(60) }).default({ mode: "NONE" }),
+  // Firma del cliente en el teléfono (solo de esta factura). KEEP: la que ya tenía, si no cambió nada.
+  clientSignature: z.object({ mode: z.enum(["NONE", "DRAWN", "KEEP"]), data: z.string().max(500_000).optional() }).default({ mode: "NONE" }),
   deductStock: z.boolean().default(false),
 });
 
@@ -81,6 +84,7 @@ const settingsSchema = z.object({
   signerName: text(100),
   signerRole: text(60),
   staffCanUseSignature: z.boolean().optional(),
+  requireClientSignature: z.boolean().optional(),
 });
 
 // Qué puede hacer quien hace la petición.
@@ -93,6 +97,9 @@ async function context(req) {
   const point = await staffPointOfRequest(req);
   const settings = await service.getSettingsRow(vendor.id);
   const ordersOnly = !owner && !sections.includes("facturas");
+  // Un usuario del equipo con su propia firma registrada: firma las facturas con ella y con su nombre y cargo.
+  const me = staff ? await prisma.user.findUnique({ where: { id: req.user.id }, select: { fullName: true } }) : null;
+  const own = staff?.signature ? { signature: Buffer.from(staff.signature), name: me?.fullName ?? "Usuario del equipo", role: STAFF_ROLE_LABEL[staff.staffType] ?? "Usuario del equipo" } : null;
   return {
     vendor,
     owner,
@@ -102,7 +109,8 @@ async function context(req) {
     // Facturas sueltas (sin pedido) y facturas de pedido.
     canManual: owner || manage("facturas"),
     canOrder: owner || manage("facturas") || manage("pedidos"),
-    rights: { owner, useSaved: owner || !!settings.staffCanUseSignature },
+    own,
+    rights: { owner, userId: req.user.id, own, staffCanUseOwner: !!settings.staffCanUseSignature, useSaved: owner || !!settings.staffCanUseSignature || !!own },
     // Filtro de lo que puede ver.
     where: {
       vendorId: vendor.id,
@@ -158,6 +166,8 @@ const row = (i) => ({
   pointName: i.pointName,
   version: i.version,
   signed: !!i.signature,
+  clientSigned: !!i.clientSignature,
+  clientSignedAt: i.clientSignedAt,
   lastSentAt: i.lastSentAt,
   lastSentTo: i.lastSentTo,
   lastSharedAt: i.lastSharedAt,
@@ -211,9 +221,11 @@ export async function getSettings(req, res) {
   res.json({
     settings,
     store: { companyName: ctx.vendor.companyName, address: ctx.vendor.companyAddress, taxId: ctx.vendor.companyTaxId, phone: ctx.vendor.whatsapp, email: ctx.vendor.email, currency: ctx.vendor.currency },
-    hasSignature: !!signature,
-    signature: ctx.rights.useSaved ? service.signatureDataUrl(signature) : null,
-    permissions: { owner: ctx.owner, manual: ctx.canManual, order: ctx.canOrder, useSignature: ctx.rights.useSaved },
+    // Quien tiene su propia firma ve esa; el resto, la del dueño si puede usarla.
+    hasSignature: ctx.own ? true : !!signature,
+    signature: ctx.own ? service.signatureDataUrl(ctx.own.signature) : ctx.rights.useSaved ? service.signatureDataUrl(signature) : null,
+    signer: ctx.own ? { name: ctx.own.name, role: ctx.own.role } : null,
+    permissions: { owner: ctx.owner, manual: ctx.canManual, order: ctx.canOrder, useSignature: ctx.rights.useSaved, ownSignature: !!ctx.own, requireClientSignature: !!ctx.settings.requireClientSignature },
     emailAllowed,
     points: ctx.point ? [] : points,
     staffPoint: ctx.point ? { id: ctx.point.id, name: ctx.point.name } : null,
@@ -373,28 +385,42 @@ export async function downloadInvoice(req, res) {
 
 export async function emailInvoice(req, res) {
   const ctx = await context(req);
-  const { to } = z.object({ to: z.string().trim().email("Ingresa un correo válido.").max(254) }).parse(req.body);
+  const { to, cc } = z
+    .object({
+      to: z.string().trim().email("Ingresa un correo válido.").max(254),
+      // Copias para que otras personas la tengan también (el cliente y alguien más, por ejemplo).
+      cc: z.array(z.string().trim().email("Uno de los correos de copia no es válido.").max(254)).max(3, "Hasta 3 correos de copia.").default([]),
+    })
+    .parse(req.body);
+  const recipients = [...new Set([to, ...cc].map((e) => e.toLowerCase()))];
   const invoice = await findInvoice(ctx, req.params.id);
   assertCan(ctx, invoice.orderId);
   if (invoice.deletionRequestedAt) throw new AppError("Esta factura está suspendida: no se puede enviar.", 409);
   await assertPlanAllowsWithUpsell(ctx.vendor, "allowCustomerEmails", { lead: "Enviar la factura por correo no está en tu plan.", action: "Mientras tanto, envíala por WhatsApp o descárgala.", fallback: "Envíala por WhatsApp o descárgala." });
   const { subject, html } = await vendorInvoiceEmail({ vendor: ctx.vendor, invoice });
-  const result = await sendDocumentEmail({
-    to,
-    vendorId: ctx.vendor.id,
-    orderId: invoice.orderId,
-    vendorName: ctx.vendor.companyName,
-    subject,
-    html,
-    // El nombre que pidió la plataforma: factura_nombre de la tienda.pdf
-    filename: service.invoiceFileName(ctx.vendor.companyName),
-    pdfBuffer: await pdfOf(invoice),
-  });
-  if (!result.ok) throw new AppError(`No se pudo enviar el correo: ${result.error}`, 502);
-  await prisma.invoice.update({ where: { id: invoice.id }, data: { lastSentAt: new Date(), lastSentTo: to } });
-  if (invoice.orderId) await recordOrderEvent(invoice.orderId, "INVOICE_SENT", to);
-  log(req, ctx, "invoice_sent", invoice, `Envió a ${to} la factura`);
-  res.status(201).json({ invoice: detail(ctx, await findInvoice(ctx, invoice.id)) });
+  const pdfBuffer = await pdfOf(invoice);
+  const sent = [];
+  const failed = [];
+  for (const address of recipients) {
+    const result = await sendDocumentEmail({
+      to: address,
+      vendorId: ctx.vendor.id,
+      orderId: invoice.orderId,
+      vendorName: ctx.vendor.companyName,
+      subject,
+      html,
+      // El nombre que pidió la plataforma: factura_nombre de la tienda.pdf
+      filename: service.invoiceFileName(ctx.vendor.companyName),
+      pdfBuffer,
+    });
+    (result.ok ? sent : failed).push(result.ok ? address : `${address} (${result.error})`);
+  }
+  if (!sent.length) throw new AppError(`No se pudo enviar el correo: ${failed.join("; ")}`, 502);
+  const sentTo = sent.join(", ");
+  await prisma.invoice.update({ where: { id: invoice.id }, data: { lastSentAt: new Date(), lastSentTo: sentTo.slice(0, 250) } });
+  if (invoice.orderId) await recordOrderEvent(invoice.orderId, "INVOICE_SENT", sentTo);
+  log(req, ctx, "invoice_sent", invoice, `Envió a ${sentTo} la factura`);
+  res.status(201).json({ invoice: detail(ctx, await findInvoice(ctx, invoice.id)), sent, failed });
 }
 
 // Enlace privado para WhatsApp. Lo manda la tienda desde su propio WhatsApp.

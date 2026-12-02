@@ -65,6 +65,7 @@ export function InvoiceDetail({ invoice, storeName, emailAllowed, canWrite, purg
           ["Pedido", invoice.orderCode],
           ["Punto de venta", invoice.pointName],
           ["Firma", invoice.signed ? `Firmada${invoice.signerName ? ` por ${invoice.signerName}` : ""}` : "Sin firma digital"],
+          ["Firma del cliente", invoice.clientSigned ? `Firmó${invoice.clientSignedAt ? ` el ${new Date(invoice.clientSignedAt).toLocaleDateString("es-CU")}` : ""}` : "Sin firma del cliente"],
           ["Enviada por correo", invoice.lastSentAt ? `${momentLabel(invoice.lastSentAt)} a ${invoice.lastSentTo}` : null],
           ["Preparada para WhatsApp", invoice.lastSharedAt ? momentLabel(invoice.lastSharedAt) : null],
         ]

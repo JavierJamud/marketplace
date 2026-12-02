@@ -167,6 +167,7 @@ export async function postMyScreen(req, res) {
       reset: z.boolean().optional(),
       stop: z.boolean().optional(),
       hidden: z.boolean().optional(),
+      private: z.boolean().optional(),
       path: z.string().max(200).optional(),
       events: z.array(z.any()).optional(),
     })

@@ -1,5 +1,6 @@
 import { prisma } from "./prisma.js";
 import { currentSupport } from "./supportContext.js";
+import { superviseStaffAction } from "./staffSupervision.js";
 
 // Bloque 70 (pedido explícito): best-effort, igual que notifyAdminActionNeeded
 // — nunca debe romper la acción real del vendedor/cliente si el registro de
@@ -10,7 +11,9 @@ export async function logActivity({ actorId, actorRole, vendorId, action, descri
   const who = support
     ? { actorId: support.adminId, actorRole: "ADMIN", description: `Soporte: ${description}`, meta: { ...(meta ?? {}), support: support.accessId } }
     : { actorId, actorRole, description, meta: meta ?? undefined };
-  await prisma.activityLog.create({ data: { ...who, vendorId: vendorId ?? null, action } }).catch(() => {});
+  const saved = await prisma.activityLog.create({ data: { ...who, vendorId: vendorId ?? null, action } }).catch(() => null);
+  // Un usuario del equipo (no soporte, no el dueño): lo que mueve dinero o inventario también le avisa al dueño.
+  if (saved && !support && who.actorRole === "VENDOR_STAFF") void superviseStaffAction({ actorId: who.actorId, vendorId, action, description: who.description, meta });
 }
 
 // Bloque 183 (pedido explícito — "si un usuario hace clic en aceptar el

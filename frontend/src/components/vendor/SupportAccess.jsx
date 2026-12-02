@@ -10,7 +10,7 @@ import { Button } from "../ui/Button.jsx";
 const KEY = ["my-support-access"];
 // Lo mismo que hace cumplir el servidor (backend/src/lib/supportAccess.js), dicho antes de autorizar.
 const SCOPE =
-  "Soporte podrá ver tu panel y su pantalla en vivo (productos, pedidos con los datos de quien compra, ofertas, caja, mesas, facturas y reseñas) y corregir tus productos y ajustes. No ve tu contraseña, tus documentos de identidad, tus mensajes ni la sección Clientes. No cambia tu plan, tus pagos, tu equipo ni tus datos de contacto, y no puede borrar tus productos ni tu tienda. Puedes dejar de mostrar tu pantalla o quitar el acceso cuando quieras.";
+  "Soporte podrá ver tu pantalla en vivo, incluidas las secciones privadas (cuenta, documentos, equipo, clientes y mensajes), porque ahí también pueden pasar errores; las contraseñas que escribas siempre se tapan y el visor le recuerda respetar tus datos. Podrá abrir tu panel (productos, pedidos con los datos de quien compra, ofertas, caja, mesas, facturas y reseñas) y corregir tus productos y ajustes. No abre por su cuenta tus documentos de identidad, mensajes ni la sección Clientes. No cambia tu plan, tus pagos, tu equipo ni tus datos de contacto, y no puede borrar tus productos ni tu tienda. Puedes dejar de mostrar tu pantalla o quitar el acceso cuando quieras.";
 
 // "Decidir más tarde" en la ventana de la solicitud: se recuerda mientras dure esta pestaña, y la solicitud sigue en el aviso
 // de arriba del panel.

@@ -26,6 +26,8 @@ import { assertPlanAllowsWithUpsell, plansOffering, plansSentence } from "../lib
 import { getOrderFollowUpPolicy } from "./settings.controller.js";
 import { projectedAutoCancelAt, reactivateBlocker, reactivateAutoCancelledOrder, resolveOrderNotices } from "../services/orderFollowUp.service.js";
 import { assertVendorAcceptsOrders } from "../services/planBilling.service.js";
+import { findAgentByCode } from "../lib/agentCode.js";
+import { ruleFromProduct, syncOrderCommissions } from "../lib/agentWallet.js";
 
 // Transiciones válidas de estado de pedido — no se puede saltar pasos
 // (ej. de NEW directo a DELIVERED) ni revivir un pedido terminal.
@@ -99,6 +101,8 @@ export const createOrderSchema = z.object({
   // opcional, se revalida por completo acá (nunca se confía en el monto que
   // pudo haber mostrado el preview de /discount-codes/validate).
   discountCode: z.string().trim().max(60).optional(),
+  // Código del agente de ventas que atendió al cliente (opcional). No da descuento: solo ata el pedido a ese agente.
+  agentCode: z.string().trim().max(30).optional(),
   // Puntos del programa de la tienda que el cliente quiere usar. Solo la cantidad: el valor y los topes los calcula el servidor.
   loyaltyPoints: z.number().int().min(1).max(10_000_000).optional(),
   // Zona horaria, pantalla e idioma que informa el navegador; solo lo ve el admin (lib/orderRequestInfo.js).
@@ -138,7 +142,9 @@ export async function createOrder(req, res) {
   const customerId = sessionUser?.id;
 
   const order = await placeOrder(data, { customerId, requestInfo: captureOrderRequest(req, data.clientInfo, "WEB") });
-  res.status(201).json({ order });
+  // Al cliente no se le manda quién registró el pedido ni el id interno del agente.
+  const { createdByUserId: _by, agentId: _agent, ...publicOrder } = order;
+  res.status(201).json({ order: publicOrder });
 }
 
 // Bloque 300: el registro del pedido vive aquí para que la web de Baznova y la API de socios
@@ -216,9 +222,17 @@ export async function quoteShipping(req, res) {
 }
 
 // requestInfo: IP y dispositivo de la solicitud (captureOrderRequest), guardados aparte para el admin.
-export async function placeOrder(data, { customerId, partnerId = null, idempotencyKey = null, requestInfo = null } = {}) {
+// `source`: WEB (compra del cliente), MANUAL (la tienda lo registró) o AGENT (lo propuso un agente y la tienda lo aprobó). Los dos
+// últimos no avisan a la tienda de un pedido nuevo: quien los crea o aprueba ya lo sabe. `agentOverride`: el agente que atendió
+// la venta cuando lo decide la tienda; si no, se usa el código que escribió el cliente (`data.agentCode`).
+export async function placeOrder(data, { customerId, partnerId = null, idempotencyKey = null, requestInfo = null, source = "WEB", createdByUserId = null, agentOverride = null } = {}) {
   const vendor = await prisma.vendor.findUnique({ where: { id: data.vendorId } });
   if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE") throw new AppError("Tienda no encontrada.", 404);
+  let agent = agentOverride;
+  if (!agent && data.agentCode?.trim()) {
+    agent = await findAgentByCode(data.vendorId, data.agentCode);
+    if (!agent) throw new AppError("Ese código de agente no existe en esta tienda. Revísalo o déjalo en blanco.", 400, { agentCode: "invalid" });
+  }
   // Cobro del plan atrasado: la tienda se ve, pero no recibe pedidos nuevos hasta pagar (planBilling.service.js).
   await assertVendorAcceptsOrders(vendor);
 
@@ -370,6 +384,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
       quantity: i.quantity,
       selectedOptions: i.selectedOptions ?? null,
       size: i.size ?? null,
+      // Con agente, la comisión del producto tal como está hoy queda guardada en la línea: cambiarla después no toca esta venta.
+      ...(agent && ruleFromProduct(product) ? { commissionRule: ruleFromProduct(product) } : {}),
     };
   });
   const subtotal = orderItems.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);
@@ -449,6 +465,11 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         tableNumber: data.tableNumber,
         partnerId,
         idempotencyKey,
+        source,
+        createdByUserId,
+        agentId: agent?.id ?? null,
+        agentCode: agent?.code ?? null,
+        agentName: agent?.name ?? null,
         ...(requestInfo ? { requestInfo: { create: requestInfo } } : {}),
         total,
         discountCodeId,
@@ -487,7 +508,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   // Aviso a la tienda y al cliente con el mismo resumen (total en la moneda del pedido, productos, quién recibe y dónde).
   // Las líneas se separan con saltos: el aviso del teléfono las muestra una debajo de otra.
   const notice = await orderNoticeDetail(order);
-  await prisma.vendorNotification.create({
+  // Un pedido registrado por la tienda o aprobado por ella no le avisa a la propia tienda de que llegó un pedido nuevo.
+  if (source === "WEB") await prisma.vendorNotification.create({
     data: {
       vendorId: order.vendorId,
       type: "NEW_ORDER",
@@ -518,7 +540,7 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   // Aviso por correo a la TIENDA (no al administrador): llega al correo de la tienda si ella lo tiene activado
   // en su configuración. Best-effort, nunca bloquea ni revierte el pedido.
   const partner = partnerId ? await prisma.partner.findUnique({ where: { id: partnerId }, select: { name: true } }) : null;
-  await sendNewOrderVendorEmail(order, { partnerName: partner?.name }).catch(() => {});
+  if (source === "WEB") await sendNewOrderVendorEmail(order, { partnerName: partner?.name }).catch(() => {});
 
   // Solo se registra si el pedido se hizo logueado — un pedido de invitado no
   // tiene ningún User al que atarle la fila de ActivityLog.
@@ -885,6 +907,8 @@ export async function updateOrderStatus(req, res) {
   });
 
   await recordOrderEvent(id, status, status === "CANCELLED" ? reason.trim() : null);
+  // Comisión del agente: entregado la acredita, anulado la devuelve.
+  if (status === "DELIVERED" || status === "CANCELLED") await syncOrderCommissions(id);
   await resolveNewOrderNotices(vendor.id, order.code);
   await syncPosSaleFromOrder(order, status, req.user.id).catch((err) => console.error("[pos] no se pudo sincronizar la venta de caja", order.code, err));
   // Los puntos del programa se ganan al entregar. Si falla, el pedido igual queda entregado; se registra el error.

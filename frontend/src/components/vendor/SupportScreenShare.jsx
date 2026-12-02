@@ -7,15 +7,16 @@ import { supportCanOpen } from "../../lib/supportSession.js";
 import { useMySupportAccess } from "./SupportAccess.jsx";
 
 // Mientras la tienda tiene un permiso de soporte vigente, su navegador manda los cambios de su pantalla (grabación de la
-// página con rrweb, no es video) para que soporte la vea en vivo o la encuentre como la dejó. Lo que ve soporte es lo mismo
-// que puede abrir en modo soporte: las pantallas privadas no se mandan y las tarjetas marcadas con data-support-private
-// (contraseña, documentos, buscador, asistente) salen en gris. La tienda puede dejar de mostrarla cuando quiera.
+// página con rrweb, no es video) para que soporte la vea en vivo o la encuentre como la dejó. Soporte ve TODAS las pantallas
+// de la tienda, también las privadas (cuenta, documentos, equipo): una tienda puede tener errores justo ahí. Lo único que
+// cambia es que el visor avisa "sección privada" para que se respeten los datos. Las contraseñas escritas siempre se tapan.
+// La tienda puede dejar de mostrarla cuando quiera.
 const PRIVATE = "[data-support-private]";
 const OFF_KEY = (id) => `zeudin_support_screen_off_${id}`;
 const STREAM_ID = (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `s-${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/-/g, "");
 
-// Pantallas que no se muestran aunque esté permitido: las mismas que soporte no abre más la seguridad y el equipo.
-export function screenHidden(pathname, search) {
+// Pantallas privadas: las que soporte no puede abrir por su cuenta, más la seguridad y el equipo. Se muestran igual, con aviso.
+export function screenIsPrivate(pathname, search) {
   const path = (pathname || "/").replace(/\/+$/, "").toLowerCase() || "/";
   if (!supportCanOpen(path)) return true;
   if (path === "/vendedor/configuracion") {
@@ -45,7 +46,9 @@ export function SupportScreenShare() {
   const queryClient = useQueryClient();
   const [off, setOff] = useState(false);
   const [watching, setWatching] = useState(false);
-  const hidden = screenHidden(pathname, search);
+  const isPrivate = screenIsPrivate(pathname, search);
+  const privateRef = useRef(isPrivate);
+  privateRef.current = isPrivate;
   const where = `${pathname}${search}`.slice(0, 200);
   const whereRef = useRef(where);
   whereRef.current = where;
@@ -60,14 +63,8 @@ export function SupportScreenShare() {
     return (await api.post(`/vendors/me/support-access/${id}/screen`, body, { headers: { "Content-Type": "application/octet-stream" } })).data;
   };
 
-  // Pantalla privada: se avisa una vez y no se manda nada hasta volver a una permitida.
   useEffect(() => {
-    if (!accessId || off || !hidden) return;
-    post(accessId, { stream: STREAM_ID, hidden: true, path: where.split("?")[0] }).catch(() => {});
-  }, [accessId, off, hidden, where]);
-
-  useEffect(() => {
-    if (!accessId || off || hidden) return undefined;
+    if (!accessId || off) return undefined;
     let dead = false;
     let stopRecording = null;
     let record = null;
@@ -92,7 +89,7 @@ export function SupportScreenShare() {
       busy = true;
       lastSent = Date.now();
       try {
-        const out = await post(id, { stream: STREAM_ID, reset: batchReset || undefined, path: whereRef.current.split("?")[0], events: batch });
+        const out = await post(id, { stream: STREAM_ID, reset: batchReset || undefined, path: whereRef.current.split("?")[0], private: privateRef.current || !!document.querySelector(PRIVATE), events: batch });
         isWatching = !!out.watching;
         setWatching(isWatching);
         if (out.needSnapshot) record.takeFullSnapshot(true);
@@ -131,7 +128,6 @@ export function SupportScreenShare() {
             buffer.push(event);
           }
         },
-        blockSelector: PRIVATE,
         maskInputOptions: { password: true },
         sampling: { mousemove: 120, scroll: 150, input: "last" },
         checkoutEveryNms: 5 * 60 * 1000,
@@ -149,7 +145,7 @@ export function SupportScreenShare() {
       document.removeEventListener("visibilitychange", onVisibility);
       stopRecording?.();
     };
-  }, [accessId, off, hidden, queryClient]);
+  }, [accessId, off, queryClient]);
 
   if (!accessId) return null;
 

@@ -62,6 +62,7 @@ export async function saveSettings(vendorId, data) {
   if (data.prefix !== undefined) values.prefix = clean(data.prefix)?.toUpperCase() ?? "F";
   if (data.nextNumber !== undefined) values.nextNumber = data.nextNumber;
   if (data.staffCanUseSignature !== undefined) values.staffCanUseSignature = data.staffCanUseSignature;
+  if (data.requireClientSignature !== undefined) values.requireClientSignature = data.requireClientSignature;
   return prisma.vendorInvoiceSettings.upsert({ where: { vendorId }, create: { vendorId, ...values }, update: values });
 }
 
@@ -325,20 +326,60 @@ export async function buildInvoice({ vendor, input, order = null, point = null, 
 
 // Qué firma lleva la factura. `signature.mode`: NONE, SAVED (la guardada), DRAWN (dibujada ahora), KEEP (la que ya tenía).
 // `rights`: { owner, useSaved }. Quien no puede usar la firma del dueño no la pone ni la conserva al cambiar la factura.
+// `rights.own`: la firma propia de un usuario del equipo ({ signature, name, role }); la registra él en su perfil y es la única que
+// puede poner (con su nombre y cargo, que no se pueden cambiar a mano). Así cada firma en una factura es de quien la emitió.
 export async function resolveSignature({ settings, signature, existing, rights }) {
-  const none = { signature: null, signerName: clean(signature?.signerName) ?? settings.signerName ?? null, signerRole: clean(signature?.signerRole) ?? settings.signerRole ?? null };
+  const own = rights.own ?? null;
+  const signerName = own ? own.name : clean(signature?.signerName) ?? settings.signerName ?? null;
+  const signerRole = own ? own.role : clean(signature?.signerRole) ?? settings.signerRole ?? null;
+  const none = { signature: null, signerName, signerRole };
   const mode = signature?.mode ?? "NONE";
   if (mode === "NONE") return none;
   if (mode === "DRAWN") {
-    if (!rights.owner) throw new AppError("Solo el dueño de la tienda puede firmar las facturas.", 403);
+    if (!rights.owner) throw new AppError("Solo el dueño de la tienda dibuja la firma en la factura. Registra la tuya una vez en Mi perfil y úsala desde aquí.", 403);
     return { ...none, signature: await signatureFromDataUrl(signature.data) };
   }
-  if (!rights.useSaved) throw new AppError("Solo el dueño de la tienda puede usar la firma guardada. Quítala o pídele que emita la factura.", 403);
   if (mode === "KEEP") {
+    // Conserva la firma que ya tenía: la del dueño o la de quien emitió esa factura; nunca la ajena.
+    const allowed = rights.owner || rights.staffCanUseOwner || (own && existing?.createdByUserId === rights.userId);
+    if (!allowed) throw new AppError("Esta factura la firmó otra persona. Quita la firma o pídele que la modifique.", 403);
     return existing?.signature ? { signature: Buffer.from(existing.signature), signerName: existing.signerName, signerRole: existing.signerRole } : none;
   }
+  if (own) return { ...none, signature: Buffer.from(own.signature) };
+  if (!rights.useSaved) throw new AppError("Solo el dueño de la tienda puede usar la firma guardada. Registra la tuya en Mi perfil o pídele que emita la factura.", 403);
   if (!settings.signature) throw new AppError("Todavía no hay una firma guardada.", 400);
   return { ...none, signature: Buffer.from(settings.signature) };
+}
+
+// ¿Cambió lo que el cliente firmó? Productos, cantidades, precios, cargos o totales. Si cambió, su firma ya no vale.
+export function contentChanged(existing, built) {
+  const lines = (items) => items.map((i) => [String(i.description).trim(), Number(i.quantity), Number(i.price), i.currency]);
+  const totals = (t) => (t ?? []).map((x) => [x.currency, Number(x.total)]).sort((p, q) => String(p[0]).localeCompare(String(q[0])));
+  const adjustments = (a) => (a ?? []).map((x) => [x.kind, String(x.label).trim(), x.mode, Number(x.value), x.currency ?? null]);
+  return (
+    JSON.stringify(lines(existing.items)) !== JSON.stringify(lines(built.items)) ||
+    JSON.stringify(totals(existing.totals)) !== JSON.stringify(totals(built.data.totals)) ||
+    JSON.stringify(adjustments(existing.adjustments)) !== JSON.stringify(adjustments(built.data.adjustments))
+  );
+}
+
+// La firma del cliente: la dibuja en el teléfono al emitir y es solo de ESTA factura (no queda guardada para el cliente: la próxima
+// vez firma de nuevo). Con la opción activada en los datos de facturación, sin ella no se emite. Si luego se cambian los montos o
+// los productos, la firma anterior ya no vale y hay que pedirla otra vez.
+export async function resolveClientSignature({ settings, clientSignature, existing = null, changed = false }) {
+  const mode = clientSignature?.mode ?? "NONE";
+  if (mode === "DRAWN") return { clientSignature: await signatureFromDataUrl(clientSignature.data), clientSignedAt: new Date() };
+  if (mode === "KEEP" && existing?.clientSignature && !changed) return { clientSignature: Buffer.from(existing.clientSignature), clientSignedAt: existing.clientSignedAt };
+  if (settings.requireClientSignature) {
+    throw new AppError(
+      existing?.clientSignature && changed
+        ? "Cambiaste productos o montos: el cliente tiene que firmar de nuevo."
+        : "Falta la firma del cliente. Pásale el teléfono para que firme antes de emitir la factura.",
+      400,
+      { reason: "CLIENT_SIGNATURE_REQUIRED" }
+    );
+  }
+  return { clientSignature: null, clientSignedAt: null };
 }
 
 async function nextNumber(tx, vendorId, issueDate) {
@@ -362,6 +403,7 @@ const assertOrderFree = async (tx, vendorId, orderId, exceptId) => {
 export async function createInvoice({ vendor, input, order, point, rights, userId }) {
   const built = await buildInvoice({ vendor, input, order, point });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing: null, rights });
+  const clientSign = await resolveClientSignature({ settings: built.settings, clientSignature: input.clientSignature });
   // Un pedido ya descontó sus unidades al confirmarse: su factura nunca vuelve a descontar.
   const deduct = !order && !!input.deductStock;
   const extraPoint = point && !point.isMain ? point : null;
@@ -374,7 +416,7 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
       const items = [];
       for (const item of built.items) items.push({ ...item, stockTaken: deduct ? await takeStock(tx, vendor.id, extraPoint, item) : 0 });
       const invoice = await tx.invoice.create({
-        data: { ...built.data, ...sign, vendorId: vendor.id, number, stockDeducted: deduct, createdByUserId: userId, items: { create: items } },
+        data: { ...built.data, ...sign, ...clientSign, vendorId: vendor.id, number, stockDeducted: deduct, createdByUserId: userId, items: { create: items } },
         include: { items: { orderBy: { position: "asc" } } },
       });
       // "Guardar esta firma": queda para las próximas.
@@ -411,6 +453,7 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
   const usedPoint = order ? keepPoint : point ?? keepPoint;
   const built = await buildInvoice({ vendor, input, order, point: usedPoint, existing });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing, rights });
+  const clientSign = await resolveClientSignature({ settings: built.settings, clientSignature: input.clientSignature, existing, changed: contentChanged(existing, built) });
   const deduct = !order && !!input.deductStock;
   const extraPoint = usedPoint && !usedPoint.isMain ? await prisma.salePoint.findFirst({ where: { id: usedPoint.id, vendorId: vendor.id, isMain: false }, select: { id: true, name: true } }) : null;
 
@@ -427,7 +470,7 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
       for (const item of built.items) items.push({ ...item, stockTaken: deduct ? await takeStock(tx, vendor.id, extraPoint, item) : 0 });
       const invoice = await tx.invoice.update({
         where: { id: existing.id },
-        data: { ...built.data, ...sign, stockDeducted: deduct, items: { create: items } },
+        data: { ...built.data, ...sign, ...clientSign, stockDeducted: deduct, items: { create: items } },
         include: { items: { orderBy: { position: "asc" } } },
       });
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {

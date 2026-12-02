@@ -4,6 +4,8 @@ import { AppError } from "../utils/AppError.js";
 import { canSendNow, getSession, isOptedOut, kindEnabled } from "../whatsapp/outbox.js";
 import { normalizePhone, samePhone } from "../whatsapp/phone.js";
 import { CODE_MINUTES, hashCode, newCode } from "../services/whatsappVerify.service.js";
+import { assertPhoneFree, assertStaffPhoneFree } from "../lib/phoneUniqueness.js";
+import { assertNotBlacklisted } from "../lib/blacklist.js";
 
 // Verificación del WhatsApp de una cuenta (su teléfono), de una tienda (su WhatsApp) o de un usuario del equipo. Un número solo
 // recibe avisos después de que su dueño nos envía, desde ese mismo número, el código que se le enseña aquí
@@ -12,11 +14,18 @@ import { CODE_MINUTES, hashCode, newCode } from "../services/whatsappVerify.serv
 // Códigos que puede pedir una cuenta por hora (generarlos no envía nada; el tope evita llenar la tabla).
 const PER_ACCOUNT_HOURLY = 15;
 
-const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff"]), staffId: z.string().max(40).optional() });
+// "staff-invite": el número de alguien a quien la tienda va a dar de alta (todavía no es usuario); lo pide el dueño con `phone`.
+const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff", "staff-invite"]), staffId: z.string().max(40).optional(), phone: z.string().max(30).optional() });
 
 
 // A quién se le confirma el número: la cuenta que hizo la solicitud, o la tienda de la que esa cuenta es dueña.
-async function subjectOf(req, target, staffId) {
+async function subjectOf(req, target, staffId, phone) {
+  if (target === "staff-invite") {
+    if (req.user.role !== "VENDOR") throw new AppError("Solo el dueño de la tienda puede verificar el número de un usuario nuevo.", 403);
+    const vendor = await prisma.vendor.findUnique({ where: { userId: req.user.id }, select: { id: true, deletedAt: true } });
+    if (!vendor || vendor.deletedAt) throw new AppError("Tienda no encontrada.", 404);
+    return { target: "STAFF_INVITE", userId: req.user.id, vendorId: vendor.id, phone: normalizePhone(phone), verifiedPhone: null, verifiedAt: null, save: async () => {} };
+  }
   if (target === "staff") {
     // El personal solo puede el suyo (se ignora staffId); el dueño, el de su propio equipo.
     const where = req.user.role === "VENDOR_STAFF" ? { userId: req.user.id } : { id: staffId ?? "", vendor: { userId: req.user.id } };
@@ -65,8 +74,8 @@ export async function getAvailability(req, res) {
 }
 
 export async function getStatus(req, res) {
-  const { target, staffId } = targetSchema.parse(req.query);
-  const subject = await subjectOf(req, target, staffId);
+  const { target, staffId, phone } = targetSchema.parse(req.query);
+  const subject = await subjectOf(req, target, staffId, phone);
   const verified = Boolean(subject.phone && subject.verifiedPhone && samePhone(subject.verifiedPhone, subject.phone));
   const optedOut = subject.phone ? await isOptedOut(subject.phone) : false;
   res.json({
@@ -85,9 +94,15 @@ export async function getStatus(req, res) {
 }
 
 export async function startVerification(req, res) {
-  const { target, staffId } = targetSchema.parse(req.body);
-  const subject = await subjectOf(req, target, staffId);
+  const { target, staffId, phone } = targetSchema.parse(req.body);
+  const subject = await subjectOf(req, target, staffId, phone);
   if (!subject.phone) throw new AppError("Primero guarda un número de teléfono.", 400);
+  // Un usuario nuevo no puede usar un número que ya tiene otra cuenta ni uno de la lista negra: se dice antes de pedir el código.
+  if (subject.target === "STAFF_INVITE") {
+    await assertNotBlacklisted({ phone: subject.phone });
+    await assertPhoneFree(subject.phone, {}, "Ese teléfono ya lo usa otra cuenta.");
+    await assertStaffPhoneFree(subject.phone);
+  }
   const session = await getSession();
   // El número vinculado es el de la plataforma: no puede verificarse escribiéndose a sí mismo.
   if (samePhone(subject.phone, session.phone)) {
@@ -116,8 +131,8 @@ export async function startVerification(req, res) {
 
 // Cómo va una verificación. La pantalla pregunta cada pocos segundos mientras espera el mensaje.
 export async function getVerificationState(req, res) {
-  const { target, staffId, id } = targetSchema.extend({ id: z.string().max(40) }).parse(req.query);
-  const subject = await subjectOf(req, target, staffId);
+  const { target, staffId, phone, id } = targetSchema.extend({ id: z.string().max(40) }).parse(req.query);
+  const subject = await subjectOf(req, target, staffId, phone);
   const row = await prisma.whatsappVerification.findFirst({ where: { id, userId: subject.userId, target: subject.target } });
   if (!row) throw new AppError("Ese código ya no existe. Pide uno nuevo.", 404);
   const verifiedNow = subject.phone && subject.verifiedPhone && samePhone(subject.verifiedPhone, subject.phone);

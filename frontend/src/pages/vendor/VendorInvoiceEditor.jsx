@@ -55,7 +55,9 @@ function initialForm({ settings, source, editing }) {
     : { method: src.payment?.method ?? "", terms: s.paymentTerms ?? "", bankDetails: s.bankDetails ?? "", notes: s.notes ?? "" };
   const delivery = Object.fromEntries(["deliveredByName", "deliveredById", "deliveredByRole", "receivedByName", "receivedById", "receivedByRole"].map((f) => [f, src.delivery?.[f] ?? ""]));
   const canSaved = settings.permissions.useSignature;
-  const signatureMode = editing ? (src.signed && canSaved ? "KEEP" : "NONE") : settings.hasSignature && canSaved ? "SAVED" : "NONE";
+  // Con su propia firma registrada, el usuario del equipo firma con ella (también al editar: quien modifica responde por la factura).
+  const ownSig = settings.permissions.ownSignature;
+  const signatureMode = ownSig ? "SAVED" : editing ? (src.signed && canSaved ? "KEEP" : "NONE") : settings.hasSignature && canSaved ? "SAVED" : "NONE";
   return {
     client,
     items: (src.items ?? []).map(lineFrom),
@@ -66,6 +68,8 @@ function initialForm({ settings, source, editing }) {
     pointId: src.pointId ?? settings.points.find((p) => p.isMain)?.id ?? "",
     deductStock: editing ? !!src.stockDeducted : false,
     signature: { mode: signatureMode, data: null, save: false, signerName: (editing ? src.signerName : s.signerName) ?? "", signerRole: (editing ? src.signerRole : s.signerRole) ?? "" },
+    // La firma del cliente es solo de esta factura: la dibuja en el teléfono al emitir.
+    clientSignature: { mode: editing && src.clientSigned ? "KEEP" : "NONE", data: null },
   };
 }
 
@@ -82,6 +86,7 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
   const [picking, setPicking] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [signing, setSigning] = useState(false);
+  const [clientSigning, setClientSigning] = useState(false);
   const [sendEmail, setSendEmail] = useState(emailAllowed);
   const [sendWhatsApp, setSendWhatsApp] = useState(false);
   const [clientSearch, setClientSearch] = useState(false);
@@ -125,6 +130,7 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
   // Qué falta para emitir, con el campo al que lleva cada aviso.
   const missing = [
     !store.address && ["inv-top", "Dirección de la empresa (en Datos y firma)"],
+    permissions.requireClientSignature && form.clientSignature.mode === "NONE" && ["inv-client-signature", "Firma del cliente"],
     !form.client.name.trim() && ["inv-client-name", "Nombre del cliente"],
     !form.client.idNumber.trim() && ["inv-client-id", "Identificación del cliente"],
     form.client.email.trim() && !EMAIL.test(form.client.email.trim()) && ["inv-client-email", "Correo del cliente válido"],
@@ -161,6 +167,7 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     payment: form.payment,
     delivery: form.delivery,
     signature: form.signature.mode === "DRAWN" ? form.signature : { mode: form.signature.mode, signerName: form.signature.signerName, signerRole: form.signature.signerRole },
+    clientSignature: form.clientSignature.mode === "DRAWN" ? form.clientSignature : { mode: form.clientSignature.mode },
     deductStock: deducting,
   });
 
@@ -190,6 +197,11 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     onError: async (err) => {
       const other = err.response?.data?.details?.invoiceId;
       toast.error(await getErrorMessage(err, "No se pudo guardar la factura."));
+      // Cambió algo que el cliente había firmado (o falta su firma): se la pide otra vez.
+      if (err.response?.data?.details?.reason === "CLIENT_SIGNATURE_REQUIRED") {
+        set({ clientSignature: { mode: "NONE", data: null } });
+        setClientSigning(true);
+      }
       if (other) queryClient.invalidateQueries({ queryKey: INVOICES_KEY });
     },
   });
@@ -476,7 +488,16 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
               </div>
             ) : (
               <p className="mb-3 text-body-md text-on-surface-variant">
-                {permissions.useSignature ? "Sin firma digital: la línea queda en blanco para firmar a mano." : editing && existing.signed ? "Al guardar tus cambios la factura queda sin la firma del dueño." : "La línea de firma queda en blanco. Solo el dueño puede firmar."}
+                {permissions.useSignature
+                  ? "Sin firma digital: la línea queda en blanco para firmar a mano."
+                  : editing && existing.signed
+                    ? "Al guardar tus cambios la factura queda sin la firma del dueño."
+                    : "La línea de firma queda en blanco. Para firmar con tu nombre, registra tu firma digital una vez en tu perfil."}
+              </p>
+            )}
+            {!permissions.owner && !permissions.ownSignature && (
+              <p className="mb-3 text-[13px]">
+                <Link to="/vendedor/perfil" className="font-bold text-tertiary-accent">Registrar mi firma digital</Link>
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -485,6 +506,36 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
                 <Button type="button" variant="outline" onClick={() => set({ signature: { mode: "SAVED", data: null, save: false, signerName: settings.settings.signerName ?? "", signerRole: settings.settings.signerRole ?? "" } })}>Usar mi firma guardada</Button>
               )}
               {sig.mode !== "NONE" && <Button type="button" variant="outline" onClick={() => set({ signature: { ...sig, mode: "NONE", data: null } })}>Quitar firma</Button>}
+            </div>
+          </section>
+
+          <section id="inv-client-signature" className={card} aria-labelledby="inv-client-sig-title">
+            <h2 id="inv-client-sig-title" className="mb-1 text-[16px] font-bold text-on-surface">
+              Firma del cliente {permissions.requireClientSignature && <span className="text-error">*</span>}
+            </h2>
+            <p className="mb-3 text-[13px] text-on-surface-variant">
+              {permissions.requireClientSignature
+                ? "Antes de emitir, el cliente firma en el teléfono. Esa firma es solo de esta factura."
+                : "Opcional: el cliente puede firmar en el teléfono. Esa firma es solo de esta factura."}
+            </p>
+            {form.clientSignature.mode === "DRAWN" && form.clientSignature.data ? (
+              <div className="mb-3 rounded-xl border border-surface-container-high bg-white p-3">
+                <img src={form.clientSignature.data} alt="Firma del cliente" className="mx-auto max-h-24 max-w-full" />
+              </div>
+            ) : form.clientSignature.mode === "KEEP" ? (
+              <p className="mb-3 rounded-lg bg-verified/10 px-3 py-2 text-[13px] font-semibold text-verified-dark">
+                El cliente ya firmó{existing?.clientSignedAt ? ` el ${new Date(existing.clientSignedAt).toLocaleDateString("es-CU")}` : ""}. Si cambias productos o montos, tendrá que firmar de nuevo.
+              </p>
+            ) : (
+              <p className="mb-3 text-[13px] text-on-surface-variant">Todavía sin firma del cliente.</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => setClientSigning(true)}>
+                {form.clientSignature.mode === "NONE" ? "Pedir la firma del cliente" : "Firmar de nuevo"}
+              </Button>
+              {form.clientSignature.mode !== "NONE" && (
+                <Button type="button" variant="outline" onClick={() => set({ clientSignature: { mode: "NONE", data: null } })}>Quitar firma</Button>
+              )}
             </div>
           </section>
         </div>
@@ -512,6 +563,19 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
             setSigning(false);
           }}
           onClose={() => setSigning(false)}
+        />
+      )}
+      {clientSigning && (
+        <SignatureModal
+          title="Firma del cliente"
+          hint="Pásale el teléfono al cliente: que firme dentro del recuadro con el dedo."
+          showSigner={false}
+          useLabel="Confirmar firma del cliente"
+          onUse={(v) => {
+            set({ clientSignature: { mode: "DRAWN", data: v.data } });
+            setClientSigning(false);
+          }}
+          onClose={() => setClientSigning(false)}
         />
       )}
       {previewing && (

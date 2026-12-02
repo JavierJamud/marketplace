@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, Link, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock, ReceiptText } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock, ReceiptText, UserCheck } from "lucide-react";
 import { useMediaQuery } from "../../lib/useMediaQuery.js";
 import { api } from "../../lib/api.js";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
@@ -33,6 +33,8 @@ import { usePanelUsage } from "../../lib/usePanelUsage.js";
 import { isSupportMode, supportCanOpen } from "../../lib/supportSession.js";
 import { SupportAccessBanner, SupportModeBar, SupportRequestPopup } from "../../components/vendor/SupportAccess.jsx";
 import { SupportScreenShare } from "../../components/vendor/SupportScreenShare.jsx";
+import { StaffOnboarding } from "../../components/vendor/StaffOnboarding.jsx";
+import { StaffFundCard } from "../../components/vendor/StaffFundCard.jsx";
 import { AppShellSkeleton } from "../../components/ui/Skeleton.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
 
@@ -82,6 +84,9 @@ const NAV = [
     },
   },
   { to: "/vendedor/pedidos", label: "Pedidos", icon: ShoppingCart, section: "pedidos", group: "ventas" },
+  // Fase 2 de agentes: el código de cada usuario del equipo y los pedidos hechos con él (solo lectura). Sin sección: lo ve todo
+  // usuario del equipo, el dueño no.
+  { to: "/vendedor/mis-ventas", label: "Mis ventas y código", icon: UserCheck, staffAlways: true, group: "ventas" },
   { to: "/vendedor/facturas", label: "Facturas", icon: ReceiptText, section: "facturas", group: "ventas" },
   {
     to: "/vendedor/caja",
@@ -566,6 +571,21 @@ export default function VendorLayout() {
   });
   const fraudReportsPendingCount = (myFraudReports ?? []).filter((r) => r.status === "EVIDENCE_REQUESTED" && !r.evidenceSentAt).length;
 
+  // Usuario del equipo que todavía no se tomó la foto ni confirmó sus datos: el servidor le cierra el panel, así que se le
+  // muestra solo ese paso (antes de pedir la tienda, que le respondería 403).
+  if (isStaff && staffProfile && staffProfile.profileConfirmed === false) {
+    return (
+      <StaffOnboarding
+        onLogout={handleLogout}
+        onConfirmed={() => {
+          refetchStaffProfile();
+          refetchVendor();
+        }}
+      />
+    );
+  }
+  if (isStaff && !staffProfile && !staffProfileFailed && staffProfileFetchStatus !== "paused") return <AppShellSkeleton />;
+
   if (vendorLoading) return <AppShellSkeleton />;
 
   // Un VENDOR autenticado sin tienda propia (404) o sin sesión válida (401) no tiene nada que hacer acá: mismo destino que
@@ -650,6 +670,7 @@ export default function VendorLayout() {
     // ANTES del resto (aplica igual a ambos roles, a diferencia de todo lo
     // demás de acá que solo recorta para isStaff).
     .filter((n) => !n.staffOnly || (isStaff && staffProfile?.hasAssignedProducts))
+    .filter((n) => !n.staffAlways || isStaff)
     // Lo que el plan no trae no sale en el menú, ni para el dueño ni para el personal: antes se mostraba y cada botón de
     // adentro terminaba en un 403 del servidor.
     .filter((n) => planIncludes(n, vendor?.planFeatures))
@@ -857,6 +878,9 @@ export default function VendorLayout() {
             y la tarjeta (`flex-shrink-0`) nunca ceden ni un píxel — quedan
             siempre completos y visibles, sin importar qué tan poco espacio
             quede para el nav. */}
+        {/* Fase 3 de agentes: lo que el usuario del equipo lleva ganado, siempre a la vista. */}
+        {isStaff && !isSupportMode && <StaffFundCard />}
+
         <nav className="flex min-h-0 flex-col gap-[3px] overflow-y-auto">
           <GroupedNav
             items={nav}

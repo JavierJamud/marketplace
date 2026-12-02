@@ -122,6 +122,10 @@ export const productSchema = z.object({
     .optional(),
   // Moneda del producto: código del catálogo del admin, validado contra las activas (lib/catalog.js).
   currency: z.string().trim().min(1).max(12).optional(),
+  // Comisión del agente por vender este producto (ver lib/agentWallet.js). null = sin comisión.
+  commissionMode: z.enum(["PERCENT", "FIXED"]).nullable().optional(),
+  commissionValue: z.number().positive("La comisión tiene que ser mayor que cero.").max(100_000_000).nullable().optional(),
+  commissionCurrency: z.string().trim().min(1).max(12).nullable().optional(),
   // Puntos de venta (Bloque 162): si se vende en el principal y en qué otros puntos, cada uno con su existencia y, si la
   // tienda quiere, su precio y moneda (relación ProductPoint, se guarda aparte).
   soldAtMain: z.boolean().optional(),
@@ -159,6 +163,32 @@ async function applyProductShipping(data, vendor, existing = null) {
   if (error) throw new AppError(error, 400);
   if (merged.shippingCurrency !== existing?.shippingCurrency) await assertActiveCurrency(merged.shippingCurrency);
   Object.assign(data, merged, { shippingMode: "FIXED", shippingPerUnit: !!merged.shippingPerUnit });
+}
+
+// Comisión del agente al guardar el producto. PERCENT: un % (hasta 100) en la moneda del producto. FIXED: un monto por unidad en
+// una moneda habilitada. Sin modo o sin valor se limpia. Solo el dueño la decide: lo que mande un usuario del equipo se ignora.
+async function applyProductCommission(data, req, existing = null) {
+  const fields = ["commissionMode", "commissionValue", "commissionCurrency"];
+  if (req.user.role === "VENDOR_STAFF") {
+    for (const f of fields) delete data[f];
+    return;
+  }
+  if (!fields.some((f) => data[f] !== undefined)) return;
+  const mode = data.commissionMode !== undefined ? data.commissionMode : existing?.commissionMode ?? null;
+  const value = data.commissionValue !== undefined ? data.commissionValue : existing?.commissionValue != null ? Number(existing.commissionValue) : null;
+  const currency = data.commissionCurrency !== undefined ? data.commissionCurrency : existing?.commissionCurrency ?? null;
+  if (!mode || !value) {
+    Object.assign(data, { commissionMode: null, commissionValue: null, commissionCurrency: null });
+    return;
+  }
+  if (mode === "PERCENT") {
+    if (value > 100) throw new AppError("La comisión en porcentaje no puede pasar de 100 %.", 400);
+    Object.assign(data, { commissionMode: "PERCENT", commissionValue: value, commissionCurrency: null });
+    return;
+  }
+  if (!currency) throw new AppError("Elige en qué moneda se paga la comisión fija.", 400);
+  if (currency !== existing?.commissionCurrency) await assertActiveCurrency(currency);
+  Object.assign(data, { commissionMode: "FIXED", commissionValue: value, commissionCurrency: currency });
 }
 
 // Un código de barras identifica un solo producto dentro de la tienda (la caja lo busca por ese código).
@@ -899,6 +929,7 @@ async function createProductWithPhotos(req, res, uploaded) {
   await assertActiveCurrency(requestedCurrency);
   data.currency = requestedCurrency;
   await applyProductShipping(data, vendor);
+  await applyProductCommission(data, req);
   const pointRows = pointOffers !== undefined || data.soldAtMain === false
     ? await resolvePointOffers(vendor, { offers: pointOffers ?? [], soldAtMain: data.soldAtMain ?? true, sizes: data.sizes ?? [], price: data.price, currency: data.currency })
     : [];
@@ -1024,6 +1055,7 @@ export async function updateProduct(req, res) {
   if (data.badge !== undefined) await assertBadgeAllowed(data.badge);
   applyConditionToBadge(data, existing);
   await applyProductShipping(data, vendor, existing);
+  await applyProductCommission(data, req, existing);
   // Puntos: lo que mande el formulario reemplaza lo anterior. Si no los manda pero cambian las tallas o deja de venderse en
   // el principal, se revisan de nuevo los que ya tenía.
   const offersInput = pointOffers

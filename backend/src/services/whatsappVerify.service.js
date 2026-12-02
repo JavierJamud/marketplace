@@ -39,6 +39,13 @@ async function confirmSubject(row, now) {
     await prisma.vendor.update({ where: { id: row.vendorId }, data: { ...confirmed, whatsappNoticesOff: false } });
     return {};
   }
+  // Número de alguien a quien la tienda va a dar de alta: todavía no existe como usuario. Solo queda comprobado que ese número
+  // tiene WhatsApp y que su dueño envió el código; al crear al usuario se vuelve a leer esta comprobación.
+  if (row.target === "STAFF_INVITE") {
+    const vendor = row.vendorId ? await prisma.vendor.findUnique({ where: { id: row.vendorId }, select: { companyName: true, deletedAt: true } }) : null;
+    if (!vendor || vendor.deletedAt) return null;
+    return { storeName: vendor.companyName };
+  }
   if (row.target === "STAFF") {
     const staff = await prisma.vendorStaff.findUnique({ where: { userId: row.userId }, select: { id: true, phone: true, isActive: true, vendor: { select: { companyName: true } } } });
     if (!staff || !staff.isActive || !samePhone(staff.phone, row.phone)) return null;

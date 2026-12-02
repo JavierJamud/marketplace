@@ -11,7 +11,7 @@ import { SupportHistory } from "../vendor/SupportAccess.jsx";
 
 // La reproducción de la pantalla pesa: solo se baja cuando se abre.
 const SupportScreenViewer = lazy(() => import("./SupportScreenViewer.jsx").then((m) => ({ default: m.SupportScreenViewer })));
-const SCREEN_TEXT = { live: "La tienda está mostrando su pantalla.", hidden: "La tienda está en una pantalla privada.", stopped: "La tienda dejó de mostrar su pantalla.", empty: "Todavía no hay pantalla: la tienda no ha abierto su panel desde que dio el permiso." };
+const SCREEN_TEXT = { live: "La tienda está mostrando su pantalla.", hidden: "La tienda dejó su pantalla en pausa.", stopped: "La tienda dejó de mostrar su pantalla.", empty: "Todavía no hay pantalla: la tienda no ha abierto su panel desde que dio el permiso." };
 
 const STATUS_TEXT = { PENDING: "Esperando a la tienda", ACTIVE: "Con acceso", REJECTED: "La tienda no lo permitió", REVOKED: "La tienda lo quitó", CLOSED: "Lo terminaste", EXPIRED: "Venció" };
 

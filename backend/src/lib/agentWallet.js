@@ -1,0 +1,210 @@
+import crypto from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { prisma } from "./prisma.js";
+import { env } from "../config/env.js";
+import { logActivity } from "./activityLog.js";
+import { notifyAdmins } from "./notify.js";
+
+// Billetera de los agentes. Es un libro de movimientos (StaffWalletEntry): el saldo no se guarda, se suma por moneda.
+//   COMMISSION  gana por una línea de pedido entregado (+)
+//   REVERSAL    el pedido se anuló después de acreditar (-)
+//   PAYOUT      la tienda le pagó lo que pidió (-)
+//   ADJUSTMENT  corrección de la tienda, siempre con nota (+ o -)
+//   BLOCKED     comisión que NO se acreditó (monto 0) y por qué: queda a la vista y no se vuelve a revisar
+// Controles para no pagar lo que no corresponde:
+//  - El monto solo lo calcula el servidor, con la regla congelada en el pedido, y solo cuando la tienda lo marca Entregado
+//    (para llegar ahí el pedido ya descontó inventario).
+//  - Cada movimiento lleva una firma; la base impide modificar o borrar movimientos; antes de pagar o pedir se verifica todo.
+//  - Una compra a nombre del propio agente no genera comisión, y una comisión fija nunca pasa del importe de la venta.
+
+export const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+export const COMMISSION_MODES = ["PERCENT", "FIXED"];
+const digits = (v) => String(v ?? "").replace(/\D/g, "");
+
+// --- Firma de los movimientos ------------------------------------------------------------------------------------------
+
+const SIGN_KEY = crypto.createHash("sha256").update(`wallet-ledger|${env.integrationsEncryptionKey}`).digest();
+
+function signaturePayload(e) {
+  return [e.id, e.vendorStaffId, e.vendorId, e.kind, e.currency, Number(e.amount).toFixed(2), e.orderId ?? "", e.orderCode ?? "", e.payoutRequestId ?? "", new Date(e.createdAt).toISOString()].join("|");
+}
+const sign = (e) => crypto.createHmac("sha256", SIGN_KEY).update(signaturePayload(e)).digest("hex");
+
+// Un movimiento listo para guardar: con su id, su fecha y su firma.
+export function signedEntry(data) {
+  const entry = { ...data, id: crypto.randomUUID(), createdAt: new Date(), amount: round2(data.amount) };
+  return { ...entry, signature: sign(entry) };
+}
+
+export async function addEntries(rows, db = prisma) {
+  if (!rows.length) return 0;
+  const out = await db.staffWalletEntry.createMany({ data: rows.map(signedEntry), skipDuplicates: true });
+  return out.count;
+}
+
+// Movimientos de una billetera cuya firma no coincide (cambiados fuera del sistema) o que no tienen firma.
+export async function tamperedEntries(vendorStaffId, db = prisma) {
+  const entries = await db.staffWalletEntry.findMany({ where: { vendorStaffId } });
+  return entries.filter((e) => !e.signature || e.signature !== sign(e));
+}
+
+// Avisa a la tienda y a la administración de la plataforma, una vez por hora por usuario como máximo.
+async function raiseTamperAlert(vendorStaffId, bad) {
+  const staff = await prisma.vendorStaff.findUnique({ where: { id: vendorStaffId }, select: { vendorId: true, userId: true, user: { select: { fullName: true } } } });
+  if (!staff) return;
+  const recent = await prisma.vendorNotification.findFirst({ where: { vendorId: staff.vendorId, type: "WALLET_TAMPERED", refCode: vendorStaffId, createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } }, select: { id: true } });
+  if (recent) return;
+  const text = `La billetera de ${staff.user.fullName} tiene ${bad} movimiento(s) alterado(s) fuera del sistema. Sus pagos quedan bloqueados hasta que la administración lo revise.`;
+  await prisma.vendorNotification.create({ data: { vendorId: staff.vendorId, type: "WALLET_TAMPERED", title: "Alteración en una billetera", body: text, refCode: vendorStaffId } }).catch(() => {});
+  void notifyAdmins({ category: "approvals", title: "Alteración en una billetera de comisiones", body: text, url: "/admin/tiendas", tag: `wallet-${vendorStaffId}` }).catch(() => {});
+  logActivity({ actorId: staff.userId, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "wallet_tampered", description: text, meta: { vendorStaffId, bad } });
+}
+
+// Antes de mover dinero: la billetera tiene que estar íntegra. Si no, no se paga nada y se avisa.
+export async function assertWalletIntact(vendorStaffId, { db = prisma, AppErrorClass } = {}) {
+  const bad = await tamperedEntries(vendorStaffId, db);
+  if (!bad.length) return;
+  await raiseTamperAlert(vendorStaffId, bad.length);
+  const message = "Se detectó una alteración en esta billetera. Por seguridad no se puede pedir ni registrar pagos hasta que la administración lo revise.";
+  throw AppErrorClass ? new AppErrorClass(message, 409, { reason: "WALLET_TAMPERED" }) : new Error(message);
+}
+
+// Revisión periódica de todas las billeteras con movimientos.
+export async function scanWalletIntegrity() {
+  const staffIds = await prisma.staffWalletEntry.findMany({ distinct: ["vendorStaffId"], select: { vendorStaffId: true } });
+  let flagged = 0;
+  for (const { vendorStaffId } of staffIds) {
+    const bad = await tamperedEntries(vendorStaffId);
+    if (bad.length) {
+      flagged += 1;
+      await raiseTamperAlert(vendorStaffId, bad.length);
+    }
+  }
+  return flagged;
+}
+
+// --- Cálculo de comisiones ---------------------------------------------------------------------------------------------
+
+// La regla de un producto en la forma que se congela en el pedido, o null si no paga comisión.
+export function ruleFromProduct(product) {
+  const value = Number(product?.commissionValue ?? 0);
+  if (!product?.commissionMode || !COMMISSION_MODES.includes(product.commissionMode) || !(value > 0)) return null;
+  return product.commissionMode === "PERCENT"
+    ? { mode: "PERCENT", value, currency: product.currency }
+    : { mode: "FIXED", value, currency: product.commissionCurrency ?? product.currency };
+}
+
+// Lo que gana el agente por una línea de pedido: { currency, amount, capped } o null.
+// PERCENT: ese % del importe de la línea (precio unitario × cantidad). FIXED: el monto por cada unidad; si está en la misma
+// moneda de la venta, nunca puede pasar del importe de la línea.
+export function commissionFor(rule, item) {
+  const value = Number(rule?.value ?? 0);
+  if (!rule || !(value > 0)) return null;
+  const lineTotal = round2(Number(item.price) * Number(item.quantity));
+  let amount = rule.mode === "PERCENT" ? (lineTotal * value) / 100 : rule.mode === "FIXED" ? value * Number(item.quantity) : 0;
+  const currency = rule.mode === "PERCENT" ? item.currency : rule.currency;
+  let capped = false;
+  if (currency === item.currency && amount > lineTotal) {
+    amount = lineTotal;
+    capped = true;
+  }
+  const rounded = round2(amount);
+  return rounded > 0 ? { currency, amount: rounded, capped } : null;
+}
+
+// ¿El pedido es del propio agente? (su teléfono o su correo como cliente). Un agente no gana comisión comprándose a sí mismo.
+function isSelfPurchase(order, staff) {
+  const phone = digits(staff?.phone);
+  if (phone.length >= 7 && digits(order.customerPhone) === phone) return true;
+  const mail = String(staff?.user?.email ?? "").trim().toLowerCase();
+  return !!mail && String(order.customerEmail ?? "").trim().toLowerCase() === mail;
+}
+
+// Acredita las comisiones de un pedido entregado. Es seguro repetirla: cada línea solo se procesa una vez.
+export async function creditOrderCommissions(orderId) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
+  if (!order?.agentId || order.status !== "DELIVERED") return 0;
+  const self = isSelfPurchase(order, order.agent);
+  const rows = [];
+  for (const item of order.items) {
+    const c = commissionFor(item.commissionRule, item);
+    if (!c) continue;
+    const base = { vendorStaffId: order.agentId, vendorId: order.vendorId, orderId: order.id, orderItemId: item.id, orderCode: order.code, productName: item.name, quantity: item.quantity, customerName: order.customerName };
+    if (self) rows.push({ ...base, kind: "BLOCKED", currency: c.currency, amount: 0, note: "No se acreditó: el pedido está a nombre del propio agente" });
+    else rows.push({ ...base, kind: "COMMISSION", currency: c.currency, amount: c.amount, note: c.capped ? "Limitada al importe de la venta" : null });
+  }
+  if (!rows.length) return 0;
+  const count = await addEntries(rows);
+  if (count && self) {
+    logActivity({ actorId: order.agent.userId, actorRole: "VENDOR_STAFF", vendorId: order.vendorId, action: "wallet_commission_blocked", description: `No se acreditó la comisión del pedido ${order.code}: está a nombre del propio agente`, meta: { orderId: order.id, agentId: order.agentId } });
+  }
+  return count;
+}
+
+// Si un pedido ya acreditado se anula, se devuelve lo acreditado con un movimiento en contra (el original no se borra).
+export async function reverseOrderCommissions(orderId) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true } });
+  if (order?.status !== "CANCELLED") return 0;
+  const credited = await prisma.staffWalletEntry.findMany({ where: { orderId, kind: "COMMISSION" } });
+  if (!credited.length) return 0;
+  return addEntries(
+    credited.map((e) => ({
+      vendorStaffId: e.vendorStaffId, vendorId: e.vendorId, kind: "REVERSAL", currency: e.currency, amount: new Prisma.Decimal(e.amount).neg(),
+      orderId: e.orderId, orderItemId: e.orderItemId, orderCode: e.orderCode, productName: e.productName, quantity: e.quantity, customerName: e.customerName,
+      note: "El pedido se anuló",
+    }))
+  );
+}
+
+// Según cómo quedó el pedido: entregado acredita, anulado devuelve. No falla nunca (la venta no depende de la comisión).
+export async function syncOrderCommissions(orderId) {
+  try {
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true, agentId: true } });
+    if (!order?.agentId) return;
+    if (order.status === "DELIVERED") await creditOrderCommissions(orderId);
+    else if (order.status === "CANCELLED") await reverseOrderCommissions(orderId);
+  } catch (err) {
+    console.error("[comisiones] no se pudo sincronizar el pedido", orderId, err?.message ?? err);
+  }
+}
+
+// Red de seguridad: pedidos entregados (por la caja, por ejemplo) a los que les falta acreditar, y anulados con comisión sin
+// devolver. Corre cada pocos minutos; no repite nada de lo ya hecho.
+export async function sweepCommissions() {
+  const missing = await prisma.order.findMany({
+    where: { agentId: { not: null }, status: "DELIVERED", items: { some: { commissionRule: { not: Prisma.DbNull }, walletEntries: { none: {} } } } },
+    select: { id: true },
+    take: 200,
+  });
+  for (const o of missing) await syncOrderCommissions(o.id);
+  const toReverse = await prisma.order.findMany({
+    where: { agentId: { not: null }, status: "CANCELLED", items: { some: { walletEntries: { some: { kind: "COMMISSION" } }, NOT: { walletEntries: { some: { kind: "REVERSAL" } } } } } },
+    select: { id: true },
+    take: 200,
+  });
+  for (const o of toReverse) await syncOrderCommissions(o.id);
+  return missing.length + toReverse.length;
+}
+
+// --- Saldos ------------------------------------------------------------------------------------------------------------
+
+// Saldos por moneda: total (suma del libro), reservado (pedidos de pago pendientes) y disponible para pedir.
+export async function walletBalances(vendorStaffId, db = prisma) {
+  const [sums, pending] = await Promise.all([
+    db.staffWalletEntry.groupBy({ by: ["currency"], where: { vendorStaffId }, _sum: { amount: true } }),
+    db.staffPayoutRequest.groupBy({ by: ["currency"], where: { vendorStaffId, status: "PENDING" }, _sum: { amount: true } }),
+  ]);
+  const currencies = [...new Set([...sums.map((s) => s.currency), ...pending.map((p) => p.currency)])].sort();
+  return currencies.map((currency) => {
+    const total = round2(sums.find((s) => s.currency === currency)?._sum.amount ?? 0);
+    const reserved = round2(pending.find((p) => p.currency === currency)?._sum.amount ?? 0);
+    return { currency, total, reserved, available: round2(Math.max(0, total - reserved)) };
+  });
+}
+
+// Bloquea la fila del usuario mientras se mueve su dinero: dos solicitudes a la vez no pueden gastar el mismo saldo.
+export const lockStaff = (tx, vendorStaffId) => tx.$queryRaw`SELECT "id" FROM "VendorStaff" WHERE "id" = ${vendorStaffId} FOR UPDATE`;
+
+export function moneyText(amount, currency) {
+  return `${Number(amount).toLocaleString("es-CU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+}

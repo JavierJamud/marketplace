@@ -53,3 +53,16 @@ const DEFAULT_MESSAGE = {
 export async function assertPhoneFree(phone, self = {}, message = DEFAULT_MESSAGE[self.scope] ?? "Ese teléfono ya lo usa otra cuenta. Usa uno tuyo distinto.") {
   if (await findPhoneOwner(phone, self)) throw new AppError(message, 409, { conflicts: { phone: message } });
 }
+
+// El teléfono de un usuario del equipo vive en VendorStaff (no en User): dos personas del equipo, de la misma o de otra tienda,
+// no pueden tener el mismo número. Se compara por dígitos y cuenta también a quien está desactivado (conserva su historial).
+// `staffId`: el usuario que se está editando, para que no choque consigo mismo.
+export async function assertStaffPhoneFree(phone, { staffId = null } = {}, message = "Ese teléfono ya lo usa otro usuario del equipo.") {
+  const d = digits(phone);
+  if (d.length < 7) return;
+  const candidates = await prisma.vendorStaff.findMany({
+    where: { phone: { contains: d.slice(-7) }, ...(staffId ? { id: { not: staffId } } : {}) },
+    select: { phone: true },
+  });
+  if (candidates.some((c) => digits(c.phone) === d)) throw new AppError(message, 409, { conflicts: { phone: message } });
+}

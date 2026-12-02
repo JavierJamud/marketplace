@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import { Input } from "../../components/ui/Input.jsx";
@@ -11,6 +11,7 @@ import { NotificationSettings } from "../../components/pwa/NotificationSettings.
 import { APPS } from "../../lib/pwa.js";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
+import { SignatureModal } from "../../components/vendor/invoices/SignatureModal.jsx";
 
 function imgUrl(path) {
   if (!path) return null;
@@ -29,6 +30,29 @@ export default function StaffProfile() {
   const { data: profile, isLoading, refetch, isFetching } = useQuery({
     queryKey: ["my-staff-profile"],
     queryFn: async () => (await api.get("/vendor-staff/me/profile")).data,
+  });
+
+  const queryClient = useQueryClient();
+  const [signing, setSigning] = useState(false);
+  // Firma digital propia: va en las facturas que este usuario emite, con su nombre y su cargo.
+  const saveSignature = useMutation({
+    mutationFn: async (data) => (await api.put("/vendor-staff/me/signature", { data })).data,
+    onSuccess: () => {
+      toast.success("Tu firma quedó registrada.");
+      setSigning(false);
+      queryClient.invalidateQueries({ queryKey: ["my-staff-profile"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-invoice-settings"] });
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar tu firma."),
+  });
+  const removeSignature = useMutation({
+    mutationFn: async () => (await api.delete("/vendor-staff/me/signature")).data,
+    onSuccess: () => {
+      toast.success("Borraste tu firma.");
+      queryClient.invalidateQueries({ queryKey: ["my-staff-profile"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-invoice-settings"] });
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo borrar tu firma."),
   });
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -111,6 +135,29 @@ export default function StaffProfile() {
           )}
         </div>
       </div>
+
+      <div className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6" id="mi-firma">
+        <h2 className="mb-1 text-title-lg font-bold text-on-surface">Mi firma digital</h2>
+        <p className="mb-3 text-[12.5px] text-outline">
+          La dibujas una vez. Las facturas que emitas llevan esta firma con tu nombre y tu cargo; así queda claro quién las hizo. Solo tú puedes usarla.
+        </p>
+        {profile.signature ? (
+          <div className="mb-3 rounded-xl border border-surface-container-high bg-white p-3">
+            <img src={profile.signature} alt="Tu firma digital" className="mx-auto max-h-24 max-w-full" />
+          </div>
+        ) : (
+          <p className="mb-3 text-body-md text-on-surface-variant">Todavía no registraste tu firma.</p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => setSigning(true)}>{profile.signature ? "Cambiar mi firma" : "Registrar mi firma"}</Button>
+          {profile.signature && (
+            <Button type="button" variant="outline" className="!text-error" disabled={removeSignature.isPending} onClick={() => removeSignature.mutate()}>
+              Borrar mi firma
+            </Button>
+          )}
+        </div>
+      </div>
+      {signing && <SignatureModal title="Mi firma digital" hint="Firma dentro del recuadro con el dedo, un lápiz o el ratón." showSigner={false} useLabel="Guardar mi firma" busy={saveSignature.isPending} onUse={(v) => saveSignature.mutate(v.data)} onClose={() => setSigning(false)} />}
 
       <div className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6">
         <h2 className="mb-1 text-title-lg font-bold text-on-surface">Cambiar mi contraseña</h2>

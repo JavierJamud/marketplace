@@ -18,6 +18,7 @@ import {
   Download,
   Eye,
   Users,
+  Mail,
 } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
@@ -32,6 +33,9 @@ import { SimplePhotoCapture } from "../../components/vendor/SimplePhotoCapture.j
 import { PhoneInput } from "../../components/ui/PhoneInput.jsx";
 import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
+import { StaffPhoneCheck } from "../../components/vendor/StaffPhoneCheck.jsx";
+import { StaffPayoutsPanel, StaffWalletSection } from "../../components/vendor/StaffPayoutsPanel.jsx";
+import { TeamActivityPanel } from "../../components/vendor/TeamActivityPanel.jsx";
 import { SectionAccessPicker } from "../../components/vendor/SectionAccessPicker.jsx";
 import { vendorSectionLabel } from "../../lib/vendorSections.js";
 import { STAFF_TYPES, STAFF_TYPE_DEFAULT_SECTIONS, staffTypeLabel } from "../../lib/staffTypes.js";
@@ -104,8 +108,8 @@ function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSe
       <span>
         <span className="block text-[13px] font-semibold text-on-surface">Recibe notificaciones de pedidos nuevos</span>
         <span className="block text-[11.5px] text-outline">
-          Le va a sonar y aparecer el aviso en pantalla cada vez que entra un pedido.{isRestaurant ? " Normalmente para meseros." : ""}
-          {!hasOrdersSection && " Solo le llega si también tiene acceso a Pedidos."}
+          Le va a sonar y aparecer el aviso en pantalla cada vez que entra un pedido, y también le llega por WhatsApp al número que verifique.{isRestaurant ? " Normalmente para meseros." : ""}
+          {!hasOrdersSection && " En pantalla solo le llega si también tiene acceso a Pedidos."}
         </span>
         {legacyHint && (
           <span className="mt-1 block text-[11.5px] font-semibold text-on-surface-variant">
@@ -136,6 +140,21 @@ function StaffPhoneFields({ isRestaurant, phone, onPhone, whatsappOn, onWhatsapp
         </p>
       )}
     </div>
+  );
+}
+
+// Permiso de proponer pedidos (fase 2 de agentes): el usuario registra una venta por llamada o en persona y la tienda la aprueba.
+function CanCreateOrdersToggle({ checked, onChange }) {
+  return (
+    <label className="flex min-h-11 items-start gap-2.5 rounded-2xl border border-outline-variant px-3 py-2.5">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 accent-tertiary-accent" />
+      <span>
+        <span className="block text-[13px] font-semibold text-on-surface">Puede proponer pedidos</span>
+        <span className="block text-[11.5px] text-outline">
+          Registra ventas por llamada, WhatsApp o en persona. Cada pedido que propone lo apruebas tú antes de que se cree; hasta entonces no toca el stock ni las ventas.
+        </span>
+      </span>
+    </label>
   );
 }
 
@@ -198,7 +217,9 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   const [staffType, setStaffType] = useState("");
   const [sections, setSections] = useState([]);
   const [permissions, setPermissions] = useState({});
-  const [photoBlob, setPhotoBlob] = useState(null);
+  // Número comprobado por WhatsApp ({ id, phone }) y si la plataforma puede enviar códigos ahora (null = todavía no se sabe).
+  const [phoneCheck, setPhoneCheck] = useState(null);
+  const [waAvailable, setWaAvailable] = useState(null);
   // Bloque 205 (pedido explícito — "los meseros la llevarán marcada
   // predeterminadamente, pero los que son agentes de ventas no, salvo que
   // el dueño lo decida"): arranca en false — se recalcula solo apenas se
@@ -209,6 +230,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   const [notifTouched, setNotifTouched] = useState(false);
   const [whatsappTables, setWhatsappTables] = useState(false);
   const [whatsappTouched, setWhatsappTouched] = useState(false);
+  const [canCreateOrders, setCanCreateOrders] = useState(false);
 
   const create = useMutation({
     mutationFn: async () => {
@@ -219,14 +241,15 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       formData.append("staffType", staffType);
       formData.append("pointId", pointId);
       formData.append("receivesOrderNotifications", String(receivesOrderNotifications));
+      formData.append("canCreateOrders", String(canCreateOrders));
       formData.append("whatsappTables", String(isRestaurant && whatsappTables && hasWhatsappNumber(phone)));
       formData.append("allowedSections", JSON.stringify(sections));
       formData.append("sectionPermissions", JSON.stringify(permissions));
-      if (photoBlob) formData.append("photo", photoBlob, "foto.jpg");
+      if (phoneCheck) formData.append("whatsappCheckId", phoneCheck.id);
       return (await api.post("/vendor-staff", formData, { headers: { "Content-Type": "multipart/form-data" } })).data;
     },
     onSuccess: (data) => {
-      toast.success(`Se creó el usuario "${fullName.trim()}". Le mandamos un correo con las instrucciones para entrar.`);
+      toast.success(`Se creó el usuario "${fullName.trim()}". Le mandamos las instrucciones para entrar${phoneCheck ? " por correo y por WhatsApp" : " por correo"}.`);
       onCreated(data?.staff);
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo crear el usuario."),
@@ -262,17 +285,20 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   // Bloque 200 (pedido explícito — "no es obligatorio asignarle acceso a
   // ninguna de las sesiones, ya que normalmente sin acceso, cuando acceden
   // podrán ver la sección de mi perfil"): ya no exige sections.length > 0.
-  const canSubmit = fullName.trim().length > 1 && /\S+@\S+\.\S+/.test(email);
+  // Con teléfono, el número tiene que estar verificado por WhatsApp (salvo que la plataforma no pueda enviar códigos ahora).
+  const phoneFilled = phone.trim().length > 0;
+  const phoneOk = !phoneFilled || (hasWhatsappNumber(phone) && (Boolean(phoneCheck) || waAvailable === false));
+  const canSubmit = fullName.trim().length > 1 && /\S+@\S+\.\S+/.test(email) && phoneOk;
 
   // Bloque 196: snapshot del borrador (blanco, siempre "crear nuevo") con el
   // que se abrió el modal — photoBlob es un Blob (no serializa bien contra
   // sí mismo con JSON.stringify), así que se compara su sola presencia, no
   // su contenido.
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: !!photoBlob })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders }) !==
     initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSubmit ? () => create.mutateAsync() : undefined });
 
@@ -299,8 +325,8 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             placeholder="ana@ejemplo.com"
           />
           <p className="text-[12px] text-outline">
-            Le vamos a mandar un aviso a este correo. La primera vez que intente entrar, el sistema le va a pedir crear su
-            propia contraseña con un código: nunca la defines tú.
+            Le vamos a mandar la invitación a este correo. Al entrar por primera vez crea su propia contraseña con un código (nunca la
+            defines tú), se toma una foto y confirma sus datos. Hasta entonces no puede usar el panel.
           </p>
           <StaffPhoneFields
             isRestaurant={isRestaurant}
@@ -312,6 +338,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
               setWhatsappTables(v);
             }}
           />
+          <StaffPhoneCheck phone={phone} value={phoneCheck} onChange={setPhoneCheck} onAvailability={setWaAvailable} />
 
           <Select label="Tipo de usuario" value={staffType} onChange={(e) => handleStaffTypeChange(e.target.value)}>
             {STAFF_TYPES.filter((t) => t.key !== "WAITER" || isRestaurant).map((t) => (
@@ -340,6 +367,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             isRestaurant={isRestaurant}
             hasOrdersSection={sections.includes("pedidos")}
           />
+          <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
 
           <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
 
@@ -348,9 +376,13 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
               asignado todavía; en cuanto se le reasigne stock desde su
               tarjeta más abajo, la sección se le habilita sola. */}
 
-          <SimplePhotoCapture onCaptured={setPhotoBlob} />
         </div>
 
+        {phoneFilled && !phoneOk && (
+          <p className="mt-4 text-[12.5px] font-semibold text-on-surface-variant">
+            {hasWhatsappNumber(phone) ? "Verifica el WhatsApp de este número para poder crear el usuario." : "Escribe el número completo, con el código del país."}
+          </p>
+        )}
         <Button className="mt-5 w-full" disabled={!canSubmit || create.isPending} onClick={() => create.mutate()}>
           {create.isPending ? "Creando..." : "Crear usuario"}
         </Button>
@@ -389,6 +421,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   const [receivesOrderNotifications, setReceivesOrderNotifications] = useState(!!staff.receivesOrderNotifications);
   const [notifTouched, setNotifTouched] = useState(false);
   const [whatsappTables, setWhatsappTables] = useState(!!staff.whatsappTables);
+  const [canCreateOrders, setCanCreateOrders] = useState(!!staff.canCreateOrders);
   // El personal que ya tenía Pedidos en una tienda que no es restaurante quedó con el aviso apagado: la casilla no se mostraba
   // y el servidor solo lo encendía para meseros. Como la sección ya viene marcada, toggleSection no lo enciende solo; se le
   // explica al dueño hasta que toque la casilla (sin migración de datos, para no encender avisos que nadie pidió).
@@ -407,6 +440,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
           staffType: staffType || null,
           pointId: pointId || null,
           receivesOrderNotifications,
+          canCreateOrders,
           ...(isRestaurant ? { whatsappTables: whatsappTables && hasWhatsappNumber(phone) } : {}),
           allowedSections: sections,
           sectionPermissions: permissions,
@@ -444,10 +478,10 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   // borrador arranca con los datos reales del staff (no en blanco, a
   // diferencia de "crear").
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: false })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, hasPhoto: false })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   // Bloque 200: ya no exige sections.length > 0 — ver el mismo criterio en
   // CreateStaffModal.
@@ -490,6 +524,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
             hasOrdersSection={sections.includes("pedidos")}
             legacyHint={showLegacyNotifHint}
           />
+          <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
 
           <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
 
@@ -616,6 +651,24 @@ function StaffHistoryModal({ staff, onClose }) {
 // línea de su stock si tiene — y un solo botón "Ver" que abre
 // StaffDetailModal con todo lo demás (editar, resetear contraseña,
 // activar/desactivar, reasignar stock, y el detalle producto por producto).
+// Dónde va cada usuario: invitado (todavía no entró), por confirmar (falta su foto y sus datos), con una solicitud de revisión
+// pendiente, activo o desactivado.
+const STATUS_CHIP = {
+  ACTIVE: { label: "Activo", style: { background: "rgba(12,174,83,0.12)", color: "#087A38" } },
+  INVITED: { label: "Invitado", style: { background: "rgba(51,116,117,0.12)", color: "#25595a" } },
+  PROFILE_PENDING: { label: "Falta confirmar", style: { background: "rgba(255,159,0,0.16)", color: "#7a4a00" } },
+  REVIEW: { label: "Pide revisión", style: { background: "rgba(255,159,0,0.2)", color: "#7a4a00" } },
+  INACTIVE: { label: "Inactivo", style: { background: "rgba(186,26,26,0.1)", color: "#ba1a1a" } },
+};
+function StaffStatusChip({ status, isActive }) {
+  const chip = STATUS_CHIP[status ?? (isActive ? "ACTIVE" : "INACTIVE")] ?? STATUS_CHIP.ACTIVE;
+  return (
+    <span className="flex-shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold" style={chip.style}>
+      {chip.label}
+    </span>
+  );
+}
+
 function StaffCard({ staff, onView }) {
   const photo = imgUrl(staff.photoUrl);
   const hasSalesStats = staff.allocatedTotal !== undefined;
@@ -637,15 +690,10 @@ function StaffCard({ staff, onView }) {
           <p className="truncate text-body-md font-bold text-on-surface">{staff.fullName}</p>
           <p className="truncate text-[12px] text-outline">{staff.email}</p>
         </div>
-        <span
-          className="flex-shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold"
-          style={staff.isActive ? { background: "rgba(12,174,83,0.12)", color: "#087A38" } : { background: "rgba(186,26,26,0.1)", color: "#ba1a1a" }}
-        >
-          {staff.isActive ? "Activo" : "Inactivo"}
-        </span>
+        <StaffStatusChip status={staff.status} isActive={staff.isActive} />
       </div>
 
-      {staff.whatsappTables && !staff.whatsappConfirmed && (
+      {(staff.whatsappTables || staff.receivesOrderNotifications) && staff.phone && !staff.whatsappConfirmed && (
         <p className="w-fit rounded-full bg-secondary/10 px-2.5 py-0.5 text-[11px] font-bold text-on-surface">WhatsApp sin confirmar</p>
       )}
 
@@ -660,6 +708,119 @@ function StaffCard({ staff, onView }) {
         <Eye className="h-3.5 w-3.5" /> Ver
       </span>
     </button>
+  );
+}
+
+const FIELD_LABEL = { fullName: "Nombre", email: "Correo", phone: "Teléfono" };
+
+// Solicitudes de un usuario que, al entrar por primera vez, vio algo mal en sus datos. La tienda las corrige (con lo que pidió
+// la persona o lo que ajuste) o las rechaza con un mensaje; la persona recibe un correo y sigue desde ahí.
+function StaffReviewsPanel({ onChanged }) {
+  const queryClient = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["my-staff-reviews"],
+    queryFn: async () => (await api.get("/vendor-staff/reviews")).data,
+    refetchInterval: 15000,
+  });
+  const [open, setOpen] = useState(null); // { review, action }
+  const [note, setNote] = useState("");
+  const [values, setValues] = useState({});
+
+  const resolve = useMutation({
+    mutationFn: async () => (await api.post(`/vendor-staff/reviews/${open.review.id}/resolve`, { action: open.action, note: note.trim() || undefined, ...(open.action === "apply" ? { values } : {}) })).data,
+    onSuccess: () => {
+      toast.success(open.action === "apply" ? "Datos corregidos. Le avisamos a la persona." : "Solicitud rechazada. Le avisamos a la persona.");
+      const phoneChanged = open.action === "apply" && (values.phone ?? "").trim() !== "";
+      setOpen(null);
+      queryClient.invalidateQueries({ queryKey: ["my-staff-reviews"] });
+      onChanged(phoneChanged);
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo responder la solicitud."),
+  });
+
+  const pending = (data?.reviews ?? []).filter((r) => r.status === "PENDING");
+  const history = (data?.reviews ?? []).filter((r) => r.status !== "PENDING").slice(0, 5);
+  if (!pending.length && !history.length) return null;
+
+  function begin(review, action) {
+    setNote("");
+    setValues(Object.fromEntries((review.changes ?? []).map((c) => [c.field, c.proposed])));
+    setOpen({ review, action });
+  }
+
+  return (
+    <section className="mb-6" aria-label="Solicitudes de revisión de datos">
+      {pending.length > 0 && (
+        <div className="rounded-2xl border border-[#f1c46b] bg-[#fff8e8] p-4">
+          <h2 className="mb-1 text-[16px] font-bold text-[#4a3000]">
+            {pending.length === 1 ? "Un usuario pide revisar sus datos" : `${pending.length} usuarios piden revisar sus datos`}
+          </h2>
+          <p className="mb-3 text-[12.5px] text-[#4a3000]">No pueden usar el panel hasta que respondas.</p>
+          <div className="flex flex-col gap-3">
+            {pending.map((r) => (
+              <article key={r.id} className="rounded-xl bg-surface-container-lowest p-3.5">
+                <p className="text-[14px] font-bold text-on-surface">{r.staffName} <span className="font-normal text-outline">· {r.staffEmail}</span></p>
+                <p className="mt-1 text-[13px] text-on-surface">“{r.reason}”</p>
+                {r.changes?.length > 0 && (
+                  <ul className="mt-2 space-y-0.5 text-[12.5px] text-on-surface-variant">
+                    {r.changes.map((c) => (
+                      <li key={c.field}>
+                        {FIELD_LABEL[c.field]}: <span className="line-through">{c.current || "sin dato"}</span> → <span className="font-semibold text-on-surface">{c.proposed}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => begin(r, "apply")}>Corregir datos</Button>
+                  <Button size="sm" variant="outline" onClick={() => begin(r, "reject")}>Dejar como están</Button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {history.length > 0 && (
+        <details className="mt-3 rounded-2xl border border-surface-container-high bg-surface-container-lowest px-4 py-3">
+          <summary className="min-h-11 cursor-pointer py-2 text-[13.5px] font-bold text-on-surface">Revisiones anteriores ({history.length})</summary>
+          <ul className="mt-1 divide-y divide-surface-container-high">
+            {history.map((r) => (
+              <li key={r.id} className="py-2 text-[12.5px] text-on-surface-variant">
+                <span className="font-semibold text-on-surface">{r.staffName}</span> · {r.status === "APPLIED" ? "Corregido" : "Rechazado"} · {fmtDate(r.resolvedAt ?? r.createdAt)}
+                <br />“{r.reason}”{r.resolutionNote ? ` — ${r.resolutionNote}` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-inverse-surface/40 p-4" onClick={() => setOpen(null)}>
+          <div className="modal-panel-6 w-full max-w-md rounded-lg bg-surface-container-lowest p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="mb-1 text-title-lg font-bold text-on-surface">{open.action === "apply" ? "Corregir los datos" : "Dejar los datos como están"}</h3>
+            <p className="mb-4 text-[13px] text-on-surface-variant">{open.review.staffName}: “{open.review.reason}”</p>
+            {open.action === "apply" && (
+              <div className="mb-3 flex flex-col gap-2.5">
+                {["fullName", "email", "phone"].map((f) => (
+                  <Input key={f} label={FIELD_LABEL[f]} value={values[f] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [f]: e.target.value }))} placeholder={f === "fullName" ? open.review.staffName : f === "email" ? open.review.staffEmail : open.review.staffPhone || ""} />
+                ))}
+                <p className="text-[12px] text-outline">Deja en blanco lo que no cambia. Si cambias el correo, la persona crea su contraseña otra vez; si cambias el teléfono, hay que verificarlo de nuevo.</p>
+              </div>
+            )}
+            <label className="mb-4 block">
+              <span className="mb-1 block text-label-md text-on-surface-variant">Mensaje para la persona (opcional)</span>
+              <textarea value={note} maxLength={300} rows={2} onChange={(e) => setNote(e.target.value)} className="w-full rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 text-[14px] outline-none focus:border-primary-container" />
+            </label>
+            <div className="flex gap-2">
+              <Button className="flex-1" disabled={resolve.isPending} onClick={() => resolve.mutate()}>
+                {resolve.isPending ? "Guardando..." : open.action === "apply" ? "Guardar correcciones" : "Rechazar solicitud"}
+              </Button>
+              <Button variant="ghost" onClick={() => setOpen(null)}>Cancelar</Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -795,6 +956,12 @@ function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onR
     },
   });
 
+  const resendInvite = useMutation({
+    mutationFn: async () => (await api.post(`/vendor-staff/${staff.id}/resend-invite`)).data,
+    onSuccess: () => toast.success("Reenviamos la invitación."),
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo reenviar la invitación."),
+  });
+
   const toggleActive = useMutation({
     mutationFn: async () => (await api.patch(`/vendor-staff/${staff.id}`, { isActive: !staff.isActive })).data,
     onSuccess: () => {
@@ -898,6 +1065,15 @@ function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onR
           <button onClick={() => setConfirmReset(true)} className="flex items-center gap-1 rounded-[7px] bg-tertiary-accent/10 px-2.5 py-1.5 text-[11.5px] font-bold text-tertiary-accent">
             <KeyRound className="h-3.5 w-3.5" /> Restablecer contraseña
           </button>
+          {staff.isActive && ["INVITED", "PROFILE_PENDING", "REVIEW"].includes(staff.status) && (
+            <button
+              onClick={() => resendInvite.mutate()}
+              disabled={resendInvite.isPending}
+              className="flex items-center gap-1 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant disabled:opacity-50"
+            >
+              <Mail className="h-3.5 w-3.5" /> {resendInvite.isPending ? "Enviando..." : "Reenviar invitación"}
+            </button>
+          )}
           <button
             onClick={() => setConfirmToggle(true)}
             className={`flex items-center gap-1 rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-bold ${staff.isActive ? "bg-error/10 text-error" : "bg-verified/10 text-verified-dark"}`}
@@ -909,6 +1085,38 @@ function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onR
             <ArrowRightLeft className="h-3.5 w-3.5" /> Reasignar stock
           </button>
         </div>
+
+        {staff.agentCode && (
+          <p className="mb-4 rounded-xl bg-surface-container px-3.5 py-2.5 text-[13px] text-on-surface">
+            Código de agente: <span className="select-all font-bold tracking-wider">{staff.agentCode}</span>
+            <span className="block text-[12px] text-on-surface-variant">
+              El cliente lo escribe al comprar y el pedido queda a su nombre.{staff.canCreateOrders ? " Puede proponer pedidos." : ""}
+            </span>
+          </p>
+        )}
+
+        {staff.isActive && <StaffWalletSection staffId={staff.id} />}
+
+        {/* Tiendas que no son restaurante: los pedidos nuevos le llegan a su WhatsApp si lo verificó. */}
+        {!isRestaurant && staff.isActive && staff.receivesOrderNotifications && staff.phone && (
+          <div className="mb-5">
+            {staff.whatsappConfirmed ? (
+              <p className="flex items-start gap-2 rounded-xl bg-verified/10 px-3 py-2.5 text-[13px] text-on-surface">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-verified-dark" aria-hidden="true" />
+                <span>Recibe los pedidos nuevos también por WhatsApp en el <span className="whitespace-nowrap font-semibold">{staff.phone}</span>.</span>
+              </p>
+            ) : (
+              <WhatsappVerifyCard
+                target="staff"
+                staffId={staff.id}
+                variant="step"
+                otherPerson={staff.fullName.trim().split(/\s+/)[0]}
+                title="Avisos de pedidos por WhatsApp"
+                about="Cuando entra un pedido nuevo le llega un mensaje con el detalle."
+              />
+            )}
+          </div>
+        )}
 
         {/* Bloque 171: avisos de mesas a su WhatsApp. El código le llega a esa persona y se escribe aquí. */}
         {isRestaurant && staff.isActive && (
@@ -1565,7 +1773,7 @@ export default function VendorUsers() {
   const [confirmingWhatsapp, setConfirmingWhatsapp] = useState(null);
   // Recién guardado con los avisos de mesas encendidos y el número sin confirmar: se pide el código en ese momento.
   const askWhatsapp = (saved) => {
-    if (saved?.whatsappTables && !saved.whatsappConfirmed) setConfirmingWhatsapp(saved);
+    if ((saved?.whatsappTables || saved?.receivesOrderNotifications) && saved?.phone && !saved.whatsappConfirmed) setConfirmingWhatsapp(saved);
   };
 
   const { data, isLoading } = useQuery({
@@ -1625,6 +1833,9 @@ export default function VendorUsers() {
         </div>
       </div>
 
+      <StaffPayoutsPanel />
+      <StaffReviewsPanel onChanged={() => invalidate()} />
+
       {mergedStaff.length === 0 && (
         <div className="rounded-lg border border-dashed border-outline-variant p-8 text-center text-body-md text-on-surface-variant">
           Todavía no creaste ningún usuario de sistema.
@@ -1647,6 +1858,8 @@ export default function VendorUsers() {
           </div>
         </div>
       )}
+
+      {mergedStaff.length > 0 && <TeamActivityPanel staffList={mergedStaff} />}
 
       {creating && (
         <CreateStaffModal

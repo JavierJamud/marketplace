@@ -34,6 +34,8 @@ import { isSupportMode } from "../../lib/supportSession.js";
 import { showCenterNotice } from "../../lib/centerNotice.js";
 import { ProductDocumentsEditor } from "../../components/vendor/ProductDocumentsEditor.jsx";
 import { documentFormData } from "../../lib/productDocument.js";
+import { ProductCommissionSection } from "../../components/vendor/ProductCommissionSection.jsx";
+import { useAuth } from "../../context/AuthContext.jsx";
 
 // Bloque 52: presets rápidos de tallas de ropa — un click para agregar/quitar,
 // además del input libre (numéricas de calzado, "Talla única", etc.).
@@ -141,6 +143,10 @@ const EMPTY_FORM = {
   badge: "Nuevo",
   condition: "NEW",
   currency: "USD",
+  // Comisión del agente (solo tiendas con equipo): "" = no paga.
+  commissionMode: "",
+  commissionValue: "",
+  commissionCurrency: "",
   paymentMethods: ["whatsapp"],
   availableForTableMenu: false,
   hiddenFromStore: false,
@@ -227,6 +233,17 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
     });
   // Envío de la tienda: si tiene uno propio activo, el del producto queda bloqueado (ver ProductShippingSection).
   const { data: myVendor } = useQuery({ queryKey: ["my-vendor"], queryFn: async () => (await api.get("/vendors/me")).data.vendor });
+  // La comisión del agente la decide solo el dueño, y solo tiene sentido si ya tiene usuarios en su equipo.
+  const { user: authUser } = useAuth();
+  const isOwnerView = authUser?.role === "VENDOR";
+  const { data: teamList } = useQuery({
+    queryKey: ["my-staff"],
+    queryFn: async () => (await api.get("/vendor-staff")).data.staff,
+    enabled: isOwnerView,
+    staleTime: 60 * 1000,
+  });
+  const hasTeam = isOwnerView && (teamList ?? []).some((m) => m.isActive);
+  const showCommission = hasTeam || (isOwnerView && !!product?.commissionMode);
   const [form, setForm] = useState(
     product
       ? {
@@ -240,6 +257,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           badge: product.badge ?? "",
           condition: product.condition ?? "NEW",
           currency: product.currency ?? "USD",
+          commissionMode: product.commissionMode ?? "",
+          commissionValue: product.commissionValue != null ? String(Number(product.commissionValue)) : "",
+          commissionCurrency: product.commissionCurrency ?? "",
           paymentMethods: product.paymentMethods,
           availableForTableMenu: product.availableForTableMenu ?? false,
           hiddenFromStore: product.hiddenFromStore ?? false,
@@ -441,6 +461,15 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               .map((t) => ({ minQty: Number(t.minQty), price: Number(t.price) }))
           : [],
         currency: form.currency,
+        ...(showCommission
+          ? form.commissionMode && Number(form.commissionValue) > 0
+            ? {
+                commissionMode: form.commissionMode,
+                commissionValue: Number(form.commissionValue),
+                commissionCurrency: form.commissionMode === "FIXED" ? form.commissionCurrency || form.currency : null,
+              }
+            : { commissionMode: null, commissionValue: null, commissionCurrency: null }
+          : {}),
         ...(hasPoints
           ? { soldAtMain: form.soldAtMain, pointOffers: pointOffersPayload(form.pointDrafts, points, { sizesEnabled, sizes: form.sizes, currency: form.currency }) }
           : {}),
@@ -875,6 +904,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               ))}
             </Select>
           </div>
+
+          {showCommission && !tableOnly && <ProductCommissionSection form={form} setForm={setForm} />}
 
           {!tableOnly && <ProductShippingSection form={form} setForm={setForm} vendor={myVendor} currencies={currencyCodesFor(form.shippingCurrency)} />}
 

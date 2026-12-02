@@ -67,6 +67,7 @@ const VendorProfile = lazyRetry(() => import("./pages/vendor/VendorProfile.jsx")
 const VendorFraudReports = lazyRetry(() => import("./pages/vendor/VendorFraudReports.jsx"));
 const VendorManualSales = lazyRetry(() => import("./pages/vendor/VendorManualSales.jsx"));
 const VendorUsers = lazyRetry(() => import("./pages/vendor/VendorUsers.jsx"));
+const AgentPanel = lazyRetry(() => import("./pages/vendor/AgentPanel.jsx"));
 const StaffProfile = lazyRetry(() => import("./pages/vendor/StaffProfile.jsx"));
 
 // Admin
@@ -341,6 +342,7 @@ export default function App() {
             (VendorLayout.jsx la saca del NAV para un VENDOR_STAFF, y el
             propio componente vuelve a chequear el rol por las dudas). */}
         <Route path="usuarios" element={<VendorUsers />} />
+        <Route path="mis-ventas" element={<AgentPanel />} />
         {/* Unificado en "verificacion" (verificación y plan eran dos páginas
             mostrando casi lo mismo) — se deja el redirect por si alguien
             tiene esta URL guardada. */}

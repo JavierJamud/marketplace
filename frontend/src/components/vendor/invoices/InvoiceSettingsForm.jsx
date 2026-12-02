@@ -74,6 +74,12 @@ export function InvoiceSettingsForm({ data }) {
     onError: fail("No se pudo guardar."),
   });
 
+  const clientSignature = useMutation({
+    mutationFn: async (value) => (await api.put("/vendor-invoices/settings", { requireClientSignature: value })).data,
+    onSuccess: apply,
+    onError: fail("No se pudo guardar."),
+  });
+
   const example = `${(form.prefix.trim() || "F").toUpperCase()}-${todayInCuba().slice(0, 4)}-${String(Number(form.nextNumber) || 1).padStart(5, "0")}`;
 
   return (
@@ -164,6 +170,20 @@ export function InvoiceSettingsForm({ data }) {
           </>
         )}
       </section>
+
+      {owner && (
+        <section className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-[22px]" aria-labelledby="inv-client-sign-setting">
+          <div className="flex items-start justify-between gap-3">
+            <span className="min-w-0">
+              <h2 id="inv-client-sign-setting" className="text-[16px] font-bold text-on-surface">Firma del cliente al emitir</h2>
+              <span className="block text-[12.5px] text-outline">
+                Encendido, no se puede emitir una factura sin que el cliente firme en el teléfono. Esa firma es solo de esa factura: la próxima vez firma de nuevo, y si cambian los productos o los montos, también.
+              </span>
+            </span>
+            <ToggleSwitch isActive={!!settings.requireClientSignature} disabled={clientSignature.isPending} onToggle={() => clientSignature.mutate(!settings.requireClientSignature)} label="Pedir la firma del cliente al emitir" />
+          </div>
+        </section>
+      )}
 
       {signing && <SignatureModal title="Tu firma" signerName={settings.signerName} signerRole={settings.signerRole} useLabel="Guardar firma" busy={sign.isPending} onUse={(v) => sign.mutate(v)} onClose={() => setSigning(false)} />}
       <ConfirmModal

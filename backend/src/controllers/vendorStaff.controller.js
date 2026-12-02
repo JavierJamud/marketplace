@@ -1,5 +1,5 @@
 import { emailTakenInRealm } from "../lib/accountRealm.js";
-import { assertPhoneFree } from "../lib/phoneUniqueness.js";
+import { assertPhoneFree, assertStaffPhoneFree } from "../lib/phoneUniqueness.js";
 import { assertNotBlacklisted } from "../lib/blacklist.js";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
@@ -11,12 +11,16 @@ import { AppError } from "../utils/AppError.js";
 import { emailField } from "../utils/emailField.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity } from "../lib/activityLog.js";
-import { sendVendorStaffInviteEmail } from "../lib/email.js";
+import { sendVendorStaffInviteEmail, sendVendorStaffReviewResolvedEmail } from "../lib/email.js";
+import { env } from "../config/env.js";
+import { newAgentCode } from "../lib/agentCode.js";
+import { signatureDataUrl, signatureFromDataUrl } from "../services/invoices.service.js";
+import { canSendNow, enqueueStaffInvite, getSession, kindEnabled } from "../whatsapp/outbox.js";
 import { VENDOR_SECTION_KEYS, pruneSectionPermissions, withStaffTypeSections } from "../constants/vendorSections.js";
 import { assertPlanAllows, getPlanLimit } from "../lib/planConfig.js";
 import { plansOffering, plansSentence } from "../lib/planUpsell.js";
 import { deleteUploadedImages } from "../lib/uploadFiles.js";
-import { samePhone } from "../whatsapp/phone.js";
+import { normalizePhone, samePhone } from "../whatsapp/phone.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const STAFF_PHOTO_UPLOAD_DIR = join(__dirname, "..", "..", "uploads", "vendor-staff");
@@ -30,16 +34,39 @@ export const STAFF_PHOTO_UPLOAD_DIR = join(__dirname, "..", "..", "uploads", "ve
 
 const whatsappConfirmed = (staff) => !!staff.whatsappVerifiedPhone && samePhone(staff.whatsappVerifiedPhone, staff.phone);
 
-function publicStaff(staff) {
-  const { user, ...rest } = staff;
-  return { ...rest, whatsappConfirmed: whatsappConfirmed(staff), email: user.email, fullName: user.fullName, isSuspended: user.isSuspended, lastLoginAt: user.lastLoginAt };
+// En qué punto está cada usuario: INACTIVE (desactivado), INVITED (todavía no entró), PROFILE_PENDING (entró, falta la foto y
+// confirmar sus datos), REVIEW (pidió que la tienda revise sus datos) o ACTIVE.
+function staffStatus(staff, user) {
+  if (!staff.isActive) return "INACTIVE";
+  if (staff.profileConfirmedAt) return "ACTIVE";
+  if ((staff.reviews ?? []).some((r) => r.status === "PENDING")) return "REVIEW";
+  return user.lastLoginAt ? "PROFILE_PENDING" : "INVITED";
 }
+
+function publicStaff(staff) {
+  // La firma (imagen) nunca sale en el listado: solo se dice si la tiene.
+  const { user, reviews, signature, ...rest } = staff;
+  const pending = (reviews ?? []).find((r) => r.status === "PENDING") ?? null;
+  return {
+    ...rest,
+    whatsappConfirmed: whatsappConfirmed(staff),
+    email: user.email,
+    fullName: user.fullName,
+    isSuspended: user.isSuspended,
+    lastLoginAt: user.lastLoginAt,
+    status: staffStatus(staff, user),
+    hasSignature: !!signature,
+    pendingReview: pending ? { id: pending.id, reason: pending.reason, changes: pending.changes, createdAt: pending.createdAt } : null,
+  };
+}
+
+const REVIEW_INCLUDE = { reviews: { where: { status: "PENDING" }, orderBy: { createdAt: "desc" }, take: 1 } };
 
 export async function listMyStaff(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   const staff = await prisma.vendorStaff.findMany({
     where: { vendorId: vendor.id },
-    include: { user: { select: { email: true, fullName: true, isSuspended: true, lastLoginAt: true } } },
+    include: { user: { select: { email: true, fullName: true, isSuspended: true, lastLoginAt: true } }, ...REVIEW_INCLUDE },
     orderBy: { createdAt: "desc" },
   });
   res.json({ staff: staff.map(publicStaff), sections: VENDOR_SECTION_KEYS });
@@ -93,6 +120,10 @@ const createStaffSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v === "true")),
   // Bloque 171: avisos de mesa a su WhatsApp ("true"/"false", FormData). No sale nada hasta que confirme el número con código.
   whatsappTables: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
+  // Fase 1 de agentes: id de la comprobación del WhatsApp de este teléfono (target "staff-invite"): la persona envió el código.
+  whatsappCheckId: z.string().max(40).optional(),
+  // Fase 2: puede proponer pedidos (la tienda los aprueba). "true"/"false" por el FormData.
+  canCreateOrders: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
   // Bloque 183: llega como JSON stringificado dentro de un FormData (va
   // junto con la foto, multipart/form-data) — nunca un array real en el
   // body de multer.
@@ -144,6 +175,31 @@ async function assertStaffSlotFree(vendor) {
 // en true) — la persona la define ella misma la primera vez que intenta
 // entrar (ver login()/auth.controller.js), nunca el vendedor la escribe
 // por ella.
+// Comprobación previa del WhatsApp de un usuario nuevo. Devuelve la fila verificada, o null si no hay teléfono o si la
+// plataforma no puede enviar códigos ahora. Con teléfono, y códigos disponibles, sin comprobación no se crea.
+async function checkInvitePhone(ownerUserId, phone, checkId) {
+  const raw = phone?.trim();
+  if (!raw) return null;
+  const session = await getSession();
+  const available = canSendNow(session) && kindEnabled(session, "verify");
+  const row = checkId
+    ? await prisma.whatsappVerification.findFirst({ where: { id: checkId, userId: ownerUserId, target: "STAFF_INVITE", verifiedAt: { not: null } } })
+    : null;
+  if (row && samePhone(row.phone, raw) && Date.now() - row.verifiedAt.getTime() < 2 * 60 * 60 * 1000) return row;
+  if (!available) return null;
+  throw new AppError("Verifica el WhatsApp de este número antes de crear al usuario: pídele que envíe el código desde su teléfono.", 409, { reason: "PHONE_NOT_VERIFIED" });
+}
+
+// Invitación por correo y, si ya confirmó su número, por WhatsApp. Un fallo de envío nunca deshace el alta.
+async function sendInvite({ user, staff, vendor }) {
+  const emailResult = await sendVendorStaffInviteEmail(user, vendor.companyName, { agentCode: staff.agentCode }).catch(() => null);
+  void enqueueStaffInvite({
+    userId: user.id, vendorId: vendor.id, phone: staff.phone, verifiedPhone: staff.whatsappVerifiedPhone,
+    name: user.fullName.split(" ")[0], storeName: vendor.companyName, url: `${env.frontendUrl}/vendedor/ingresar`, agentCode: staff.agentCode,
+  }).catch((err) => console.error("[whatsapp] invitación al personal:", err.message));
+  return emailResult;
+}
+
 export async function createMyStaff(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   // Bloque 52 (pedido explícito — "si el chatbot de la tienda, si se lo
@@ -159,7 +215,15 @@ export async function createMyStaff(req, res) {
   // mismo correo es otra cuenta, separada (lib/accountRealm.js).
   if (await emailTakenInRealm(email, "business")) throw new AppError("Ya existe una cuenta de negocio con ese correo.", 409);
   await assertNotBlacklisted({ email, phone: data.phone });
-  if (data.phone?.trim()) await assertPhoneFree(data.phone, {}, "Ese teléfono ya lo usa otra cuenta.");
+  if (data.phone?.trim()) {
+    await assertPhoneFree(data.phone, {}, "Ese teléfono ya lo usa otra cuenta.");
+    await assertStaffPhoneFree(data.phone);
+  }
+
+  // Fase 1 de agentes: el teléfono se comprueba antes de crear al usuario. La persona envió el código desde ese número (así se
+  // sabe que tiene WhatsApp y que es suyo). Si la plataforma no puede enviar códigos en este momento, el usuario se crea con
+  // el número sin confirmar y sus avisos por WhatsApp quedan apagados hasta que lo confirme.
+  const phoneCheck = await checkInvitePhone(req.user.id, data.phone, data.whatsappCheckId);
 
   // Bloque 183: nunca null (la columna sigue siendo NOT NULL) — un hash de
   // 32 bytes random es, en la práctica, un password que nadie puede
@@ -193,8 +257,14 @@ export async function createMyStaff(req, res) {
         vendorId: vendor.id,
         allowedSections,
         sectionPermissions: pruneSectionPermissions(allowedSections, data.sectionPermissions),
-        photoUrl: req.file ? `/uploads/vendor-staff/${req.file.filename}` : null,
+        // La foto la toma la persona al entrar por primera vez (ver confirmMyProfile): ya no la sube la tienda al crearla.
+        photoUrl: null,
         phone: data.phone?.trim() || null,
+        whatsappVerifiedPhone: phoneCheck ? normalizePhone(data.phone) : null,
+        whatsappVerifiedAt: phoneCheck?.verifiedAt ?? null,
+        inviteSentAt: new Date(),
+        agentCode: await newAgentCode(tx),
+        canCreateOrders: data.canCreateOrders,
         staffType: data.staffType,
         receivesOrderNotifications,
         whatsappTables: data.whatsappTables,
@@ -205,7 +275,12 @@ export async function createMyStaff(req, res) {
     return { user, staff };
   });
 
-  await sendVendorStaffInviteEmail(user, vendor.companyName);
+  // Esa comprobación ya cumplió su trabajo; se borra para que no sirva para otro usuario.
+  if (phoneCheck) await prisma.whatsappVerification.delete({ where: { id: phoneCheck.id } }).catch(() => {});
+  // Si la tienda mandó una foto (versiones viejas del formulario), no se usa: la toma la propia persona.
+  if (req.file) void deleteUploadedImages([`/uploads/vendor-staff/${req.file.filename}`]);
+
+  await sendInvite({ user, staff, vendor });
 
   logActivity({
     actorId: req.user.id,
@@ -247,6 +322,7 @@ const updateStaffSchema = z.object({
   // acá sí llega como boolean real, no string.
   receivesOrderNotifications: z.boolean().optional(),
   whatsappTables: z.boolean().optional(),
+  canCreateOrders: z.boolean().optional(),
   // null = toda la tienda.
   pointId: z.string().max(40).nullable().optional(),
 });
@@ -281,6 +357,7 @@ export async function updateMyStaff(req, res) {
   if (data.phone?.trim()) {
     await assertNotBlacklisted({ phone: data.phone }, { userId: staff.userId });
     await assertPhoneFree(data.phone, { userId: staff.userId }, "Ese teléfono ya lo usa otra cuenta.");
+    await assertStaffPhoneFree(data.phone, { staffId: staff.id });
   }
 
   // Bloque 200: si esta llamada cambia (o por primera vez fija) el tipo,
@@ -318,6 +395,7 @@ export async function updateMyStaff(req, res) {
         ...(data.receivesOrderNotifications !== undefined ? { receivesOrderNotifications: data.receivesOrderNotifications } : {}),
         ...(data.whatsappTables !== undefined ? { whatsappTables: data.whatsappTables } : {}),
         ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
+        ...(data.canCreateOrders !== undefined ? { canCreateOrders: data.canCreateOrders } : {}),
         sectionPermissions: pruneSectionPermissions(nextSections, nextPermissions),
       },
     }),
@@ -446,6 +524,13 @@ export async function getMyStaffProfile(req, res) {
   const allocationsCount = await prisma.vendorStaffAllocation.count({ where: { vendorStaffId: staff.id } });
 
   res.json({
+    // Fase 1 de agentes: falso mientras la persona no se haya tomado la foto y confirmado sus datos (el panel le queda cerrado).
+    profileConfirmed: !!staff.profileConfirmedAt,
+    // Su firma digital (la que va en las facturas que él emite): solo la ve él.
+    signature: signatureDataUrl(staff.signature),
+    signatureUpdatedAt: staff.signatureUpdatedAt,
+    agentCode: staff.agentCode,
+    canCreateOrders: staff.canCreateOrders,
     fullName: staff.user.fullName,
     email: staff.user.email,
     photoUrl: staff.photoUrl,
@@ -464,4 +549,262 @@ export async function getMyStaffProfile(req, res) {
     phone: staff.phone,
     vendorLogoUrl: staff.vendor.logoUrl,
   });
+}
+
+// Reenviar la invitación mientras el usuario no haya terminado de entrar (correo perdido, número nuevo...). Máximo una por minuto.
+export async function resendMyStaffInvite(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const staff = await findMyStaffOr404(vendor.id, req.params.id);
+  if (!staff.isActive) throw new AppError("Ese usuario está desactivado.", 409);
+  if (staff.profileConfirmedAt && !staff.user.mustSetPassword) throw new AppError("Ese usuario ya entró y confirmó sus datos.", 409);
+  if (staff.inviteSentAt && Date.now() - staff.inviteSentAt.getTime() < 60 * 1000) throw new AppError("Ya se envió la invitación hace un momento. Espera un minuto.", 429);
+  await sendInvite({ user: staff.user, staff, vendor });
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { inviteSentAt: new Date() } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "vendor_staff_invite_resent", description: `Reenvió la invitación a "${staff.user.fullName}" (${staff.user.email})`, meta: { staffUserId: staff.userId } });
+  res.json({ ok: true });
+}
+
+// --- Primer ingreso del usuario: foto y confirmación de sus datos ------------------------------------------------------
+
+async function myStaffRow(req) {
+  const staff = await prisma.vendorStaff.findUnique({
+    where: { userId: req.user.id },
+    include: { user: { select: { id: true, email: true, fullName: true } }, vendor: { select: { id: true, companyName: true, logoUrl: true } } },
+  });
+  if (!staff || !staff.isActive) throw new AppError("No se encontró tu perfil de usuario.", 404);
+  return staff;
+}
+
+const REVIEW_FIELDS = { fullName: "Nombre", email: "Correo", phone: "Teléfono" };
+
+function presentReview(r) {
+  return { id: r.id, reason: r.reason, changes: r.changes, status: r.status, resolutionNote: r.resolutionNote, createdAt: r.createdAt, resolvedAt: r.resolvedAt };
+}
+
+// Lo que ve la persona al entrar: sus datos, su foto y cómo va su revisión (si la pidió).
+export async function getMyOnboarding(req, res) {
+  const staff = await myStaffRow(req);
+  const last = await prisma.vendorStaffReview.findFirst({ where: { vendorStaffId: staff.id }, orderBy: { createdAt: "desc" } });
+  res.json({
+    confirmed: !!staff.profileConfirmedAt,
+    vendorName: staff.vendor.companyName,
+    vendorLogoUrl: staff.vendor.logoUrl,
+    photoUrl: staff.photoUrl,
+    fullName: staff.user.fullName,
+    email: staff.user.email,
+    phone: staff.phone,
+    review: last ? presentReview(last) : null,
+  });
+}
+
+export async function uploadMyOwnPhoto(req, res) {
+  const staff = await myStaffRow(req);
+  if (staff.profileConfirmedAt) {
+    if (req.file) void deleteUploadedImages([`/uploads/vendor-staff/${req.file.filename}`]);
+    throw new AppError("Tus datos ya están confirmados. Si quieres cambiar tu foto, pídeselo a la tienda.", 409);
+  }
+  if (!req.file) throw new AppError("No se recibió ninguna foto.", 400);
+  const photoUrl = `/uploads/vendor-staff/${req.file.filename}`;
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { photoUrl } });
+  void deleteUploadedImages([staff.photoUrl]);
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "vendor_staff_photo_taken", description: `${staff.user.fullName} se tomó su foto de perfil`, meta: { staffUserId: staff.userId } });
+  res.json({ photoUrl });
+}
+
+// "Todo está bien": con foto y sin una revisión pendiente, la persona queda confirmada y el panel se abre.
+export async function confirmMyProfile(req, res) {
+  const staff = await myStaffRow(req);
+  if (staff.profileConfirmedAt) return res.json({ confirmed: true });
+  if (!staff.photoUrl) throw new AppError("Tómate una foto antes de confirmar tus datos.", 400);
+  const pending = await prisma.vendorStaffReview.count({ where: { vendorStaffId: staff.id, status: "PENDING" } });
+  if (pending) throw new AppError("Tu solicitud de revisión sigue pendiente: espera la respuesta de la tienda.", 409);
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { profileConfirmedAt: new Date() } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "vendor_staff_confirmed", description: `${staff.user.fullName} confirmó sus datos y ya puede trabajar`, meta: { staffUserId: staff.userId } });
+  await prisma.vendorNotification
+    .create({ data: { vendorId: staff.vendorId, type: "STAFF_JOINED", title: "Tu usuario ya puede trabajar", body: `${staff.user.fullName} confirmó sus datos y ya puede entrar al panel.` } })
+    .catch(() => {});
+  res.json({ confirmed: true });
+}
+
+const reviewSchema = z.object({
+  reason: z.string().trim().min(5, "Cuenta qué está mal (mínimo 5 caracteres).").max(500),
+  changes: z
+    .array(z.object({ field: z.enum(["fullName", "email", "phone"]), proposed: z.string().trim().min(1, "Escribe el dato correcto.").max(120) }))
+    .max(3)
+    .default([]),
+});
+
+// "Hay algo mal": el motivo es obligatorio; si sabe cuál es el dato correcto, lo dice. La tienda lo corrige o lo rechaza.
+export async function requestMyReview(req, res) {
+  const staff = await myStaffRow(req);
+  if (staff.profileConfirmedAt) throw new AppError("Tus datos ya están confirmados. Pídele el cambio a la tienda.", 409);
+  const data = reviewSchema.parse(req.body);
+  const pending = await prisma.vendorStaffReview.count({ where: { vendorStaffId: staff.id, status: "PENDING" } });
+  if (pending) throw new AppError("Ya enviaste una solicitud. Espera la respuesta de la tienda.", 409);
+  const current = { fullName: staff.user.fullName, email: staff.user.email, phone: staff.phone ?? "" };
+  const changes = data.changes
+    .filter((c) => c.proposed.trim().toLowerCase() !== String(current[c.field]).trim().toLowerCase())
+    .map((c) => ({ field: c.field, label: REVIEW_FIELDS[c.field], current: current[c.field], proposed: c.proposed }));
+  const review = await prisma.vendorStaffReview.create({ data: { vendorStaffId: staff.id, vendorId: staff.vendorId, reason: data.reason, changes } });
+  const what = changes.length ? changes.map((c) => `${c.label}: ${c.current || "sin dato"} → ${c.proposed}`).join("; ") : "sin dato nuevo";
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "vendor_staff_review_requested", description: `${staff.user.fullName} pidió revisar sus datos: ${data.reason} (${what})`, meta: { staffUserId: staff.userId, reviewId: review.id } });
+  await prisma.vendorNotification
+    .create({ data: { vendorId: staff.vendorId, type: "STAFF_REVIEW_REQUEST", title: "Un usuario pide revisar sus datos", body: `${staff.user.fullName}: ${data.reason}`.slice(0, 500) } })
+    .catch(() => {});
+  res.status(201).json({ review: presentReview(review) });
+}
+
+// --- La tienda responde a las solicitudes de revisión --------------------------------------------------------------------
+
+export async function listMyStaffReviews(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const rows = await prisma.vendorStaffReview.findMany({
+    where: { vendorId: vendor.id },
+    orderBy: [{ createdAt: "desc" }],
+    take: 100,
+    include: { vendorStaff: { select: { id: true, phone: true, user: { select: { fullName: true, email: true } } } } },
+  });
+  res.json({
+    reviews: rows.map((r) => ({ ...presentReview(r), staffId: r.vendorStaff.id, staffName: r.vendorStaff.user.fullName, staffEmail: r.vendorStaff.user.email, staffPhone: r.vendorStaff.phone })),
+    pending: rows.filter((r) => r.status === "PENDING").length,
+  });
+}
+
+const resolveSchema = z.object({
+  action: z.enum(["apply", "reject"]),
+  note: z.string().trim().max(300).optional(),
+  // Valores finales (la tienda puede ajustar lo que pidió la persona antes de aplicarlo).
+  values: z.object({ fullName: z.string().trim().min(2).max(120).optional(), email: emailField().optional(), phone: z.string().trim().max(30).optional() }).optional(),
+});
+
+export async function resolveMyStaffReview(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const review = await prisma.vendorStaffReview.findUnique({ where: { id: req.params.reviewId }, include: { vendorStaff: { include: { user: true } } } });
+  if (!review || review.vendorId !== vendor.id) throw new AppError("Solicitud no encontrada.", 404);
+  if (review.status !== "PENDING") throw new AppError("Esa solicitud ya fue respondida.", 409);
+  const data = resolveSchema.parse(req.body);
+  const staff = review.vendorStaff;
+  const user = staff.user;
+  let nextUser = user;
+  let emailChanged = false;
+
+  if (data.action === "apply") {
+    const proposed = Object.fromEntries((review.changes ?? []).map((c) => [c.field, c.proposed]));
+    const values = { ...proposed, ...(data.values ?? {}) };
+    const email = values.email?.trim().toLowerCase();
+    const phone = values.phone?.trim();
+    const fullName = values.fullName?.trim();
+    if (email && email !== user.email.toLowerCase()) {
+      if (await emailTakenInRealm(email, "business", user.id)) throw new AppError("Ese correo ya está en uso por otra cuenta.", 409);
+      await assertNotBlacklisted({ email }, { userId: user.id });
+      emailChanged = true;
+    }
+    const phoneChanged = Boolean(phone) && phone !== (staff.phone ?? "");
+    if (phoneChanged) {
+      await assertNotBlacklisted({ phone }, { userId: user.id });
+      await assertPhoneFree(phone, { userId: user.id }, "Ese teléfono ya lo usa otra cuenta.");
+      await assertStaffPhoneFree(phone, { staffId: staff.id });
+    }
+    const ops = [];
+    const userOp = fullName || emailChanged;
+    if (userOp) ops.push(prisma.user.update({ where: { id: user.id }, data: { ...(fullName ? { fullName } : {}), ...(emailChanged ? { email, mustSetPassword: true } : {}) } }));
+    // Un teléfono nuevo no está confirmado: sus avisos por WhatsApp quedan apagados hasta que lo verifique.
+    if (phoneChanged) ops.push(prisma.vendorStaff.update({ where: { id: staff.id }, data: { phone, whatsappVerifiedPhone: null, whatsappVerifiedAt: null } }));
+    if (ops.length) {
+      const results = await prisma.$transaction(ops);
+      if (userOp) nextUser = results[0];
+    }
+    if (emailChanged) {
+      await prisma.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await prisma.trustedDevice.deleteMany({ where: { userId: user.id } });
+    }
+  }
+
+  await prisma.vendorStaffReview.update({
+    where: { id: review.id },
+    data: { status: data.action === "apply" ? "APPLIED" : "REJECTED", resolutionNote: data.note || null, resolvedById: req.user.id, resolvedAt: new Date() },
+  });
+  logActivity({
+    actorId: req.user.id,
+    actorRole: "VENDOR",
+    vendorId: vendor.id,
+    action: "vendor_staff_review_resolved",
+    description: `${data.action === "apply" ? "Corrigió" : "Rechazó la revisión de"} los datos de "${nextUser.fullName}"${data.note ? `: ${data.note}` : ""}`,
+    meta: { staffUserId: user.id, reviewId: review.id, action: data.action },
+  });
+  void sendVendorStaffReviewResolvedEmail(nextUser, vendor.companyName, { applied: data.action === "apply", note: data.note }).catch(() => {});
+  res.json({ ok: true });
+}
+
+// --- Supervisión (fase 4) ------------------------------------------------------------------------------------------------
+
+// Todo lo que hizo el equipo, de todos los usuarios juntos, del más reciente al más viejo. Filtra por usuario y por tipo de
+// acción; se pide por páginas con `before` (fecha del último que ya se tiene).
+const feedQuerySchema = z.object({
+  staffId: z.string().max(40).optional(),
+  group: z.enum(["all", "orders", "products", "invoices", "money", "access"]).default("all"),
+  before: z.string().datetime().optional(),
+});
+const FEED_GROUPS = {
+  orders: ["order_", "table_order_", "agent_order_", "manual_order_", "pos_sale_"],
+  products: ["product_"],
+  invoices: ["invoice_"],
+  money: ["staff_payout_", "staff_wallet_", "wallet_", "staff_manual_sale_", "staff_allocation_", "staff_cash_close_"],
+  access: ["staff_login", "vendor_staff_"],
+};
+
+export async function getTeamActivity(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const q = feedQuerySchema.parse(req.query);
+  const prefixes = FEED_GROUPS[q.group];
+  const staffUserIds = (await prisma.vendorStaff.findMany({ where: { vendorId: vendor.id, ...(q.staffId ? { id: q.staffId } : {}) }, select: { userId: true } })).map((s) => s.userId);
+  const rows = await prisma.activityLog.findMany({
+    where: {
+      vendorId: vendor.id,
+      actorId: { in: staffUserIds },
+      ...(q.before ? { createdAt: { lt: new Date(q.before) } } : {}),
+      ...(prefixes ? { OR: prefixes.map((p) => ({ action: { startsWith: p } })) } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 41,
+    include: { actor: { select: { fullName: true } } },
+  });
+  const page = rows.slice(0, 40);
+  res.json({
+    events: page.map((r) => ({ id: r.id, at: r.createdAt, action: r.action, description: r.description, staffName: r.actor?.fullName ?? "Usuario" })),
+    hasMore: rows.length > 40,
+  });
+}
+
+export async function getSupervisionSettings(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  res.json({ alerts: !!(await prisma.vendor.findUnique({ where: { id: vendor.id }, select: { superviseStaffAlerts: true } }))?.superviseStaffAlerts });
+}
+
+export async function setSupervisionSettings(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const { alerts } = z.object({ alerts: z.boolean() }).parse(req.body);
+  await prisma.vendor.update({ where: { id: vendor.id }, data: { superviseStaffAlerts: alerts } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "vendor_staff_supervision_changed", description: alerts ? "Activó los avisos de lo que hace su equipo" : "Apagó los avisos de lo que hace su equipo (todo se sigue registrando)" });
+  res.json({ alerts });
+}
+
+// --- Firma digital propia del usuario (fase 5) ----------------------------------------------------------------------------
+
+// La registra una vez, dibujada en el teléfono; las facturas que emita llevan esa firma con su nombre y cargo. Cambiarla o
+// borrarla queda registrado. Solo se puede mientras ya confirmó sus datos.
+export async function saveMyOwnSignature(req, res) {
+  const staff = await myStaffRow(req);
+  const { data } = z.object({ data: z.string().max(500_000) }).parse(req.body);
+  const signature = await signatureFromDataUrl(data);
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { signature, signatureUpdatedAt: new Date() } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "vendor_staff_signature_saved", description: `${staff.user.fullName} registró su firma digital`, meta: { staffUserId: staff.userId } });
+  res.json({ signature: signatureDataUrl(signature) });
+}
+
+export async function deleteMyOwnSignature(req, res) {
+  const staff = await myStaffRow(req);
+  await prisma.vendorStaff.update({ where: { id: staff.id }, data: { signature: null, signatureUpdatedAt: null } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "vendor_staff_signature_removed", description: `${staff.user.fullName} borró su firma digital`, meta: { staffUserId: staff.userId } });
+  res.json({ signature: null });
 }
