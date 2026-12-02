@@ -1,4 +1,5 @@
 import { presentProducts, productPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
+import { staffSectionLevel } from "../middleware/requireVendorAccess.js";
 import { productSalesHistory } from "../lib/productSales.js";
 import { notifyRestock, nudgeShareProduct } from "../lib/growthNotices.js";
 import { z } from "zod";
@@ -840,7 +841,23 @@ export async function listMyProducts(req, res) {
     orderBy: { createdAt: "desc" },
   });
   const limit = await getPlanLimit(vendor, "maxProducts");
-  res.json({ products, planType: vendor.planType, limit });
+  // La oferta propia de cada producto (código de descuento de ese solo producto), para pausarla o reanudarla desde la lista.
+  const now = new Date();
+  const offers = await prisma.storeOffer.findMany({
+    where: { vendorId: vendor.id, discountCode: { productId: { in: products.map((p) => p.id) } }, OR: [{ isLimitedTime: false }, { expiresAt: { gt: now } }] },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, title: true, active: true, suspendedAt: true, discountCode: { select: { productId: true, code: true, type: true, value: true, currency: true, suspendedAt: true } } },
+  });
+  const offerByProduct = new Map();
+  for (const o of offers) if (!offerByProduct.has(o.discountCode.productId)) offerByProduct.set(o.discountCode.productId, o);
+  // Quién puede pausar: el dueño siempre; el equipo, solo con "Ofertas" en modificar.
+  const staff = req.vendorStaff;
+  const canToggleOffers = !staff || (staff.allowedSections.includes("ofertas-tienda") && staffSectionLevel(staff, "ofertas-tienda") === "manage");
+  const withOffers = products.map((p) => {
+    const o = offerByProduct.get(p.id);
+    return o ? { ...p, offer: { id: o.id, title: o.title, active: o.active, suspended: !!(o.suspendedAt || o.discountCode.suspendedAt), code: o.discountCode.code, type: o.discountCode.type, value: o.discountCode.value, currency: o.discountCode.currency, canToggle: canToggleOffers } } : p;
+  });
+  res.json({ products: withOffers, planType: vendor.planType, limit });
 }
 
 // Bloque 52 (pedido explícito — al bajar el cupo de productos, "tal vez

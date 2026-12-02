@@ -327,6 +327,20 @@ export function CartProvider({ children }) {
   const discountCode = discount?.code;
   const discountVendorId = vendor.vendorId ?? null;
   const pointId = vendor.point?.pointId ?? null;
+  // Con un código puesto, se vuelve a revisar cada 30 segundos y al volver a la pestaña: si la tienda retiró o pausó la oferta,
+  // el código se quita enseguida y no se sigue usando una oferta que ya no existe.
+  const [discountTick, setDiscountTick] = useState(0);
+  useEffect(() => {
+    if (!discountCode) return undefined;
+    const bump = () => setDiscountTick((t) => t + 1);
+    const timer = setInterval(bump, 30_000);
+    const onVisible = () => document.visibilityState === "visible" && bump();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [discountCode]);
   useEffect(() => {
     if (!discountCode || !discountVendorId || !itemsKey) return undefined;
     let cancelled = false;
@@ -347,7 +361,7 @@ export function CartProvider({ children }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [itemsKey, discountCode, discountVendorId, pointId]);
+  }, [itemsKey, discountCode, discountVendorId, pointId, discountTick]);
 
   // Bloque 52: con tallas, un mismo producto puede tener varias líneas en el
   // carrito (una por talla) — la identidad de un ítem pasa a ser

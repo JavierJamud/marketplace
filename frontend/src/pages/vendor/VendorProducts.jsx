@@ -7,7 +7,7 @@ import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { CategoryPicker } from "../../components/CategoryPicker.jsx";
-import { Eye, Pencil, Trash2, X, ArrowUpDown, Star, Ruler, Layers, Package, ChevronDown, Receipt } from "lucide-react";
+import { Eye, Pause, Pencil, Play, Trash2, X, ArrowUpDown, Star, Ruler, Layers, Package, ChevronDown, Receipt } from "lucide-react";
 import { ProductSalesModal } from "../../components/ProductSalesModal.jsx";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
@@ -192,6 +192,42 @@ function missingProductFields({ form, hasPhoto, isNew, needsStock }) {
     !(Number(form.price) > 0) && { id: "producto-precio", text: "El precio" },
     isNew && needsStock && form.stock === "" && { id: "producto-stock", text: "El stock" },
   ].filter(Boolean);
+}
+
+// Oferta propia de un producto (su código de descuento de un solo producto), con el botón para pausarla o reanudarla ahí mismo.
+// Pausar la quita de la tienda y apaga su código; reanudar las vuelve a encender.
+function ProductOfferPill({ offer }) {
+  const queryClient = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: async () => (await api.post(`/store-offers/${offer.id}/pause`, { paused: offer.active })).data,
+    onSuccess: () => {
+      toast.success(offer.active ? "Oferta en pausa: ya no se muestra ni se puede usar su código." : "Oferta reanudada.");
+      queryClient.invalidateQueries({ queryKey: ["my-products"] });
+      queryClient.invalidateQueries({ queryKey: ["my-store-offers"] });
+      queryClient.invalidateQueries({ queryKey: ["my-discount-codes"] });
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo cambiar la oferta."),
+  });
+  const label = offer.type === "PERCENTAGE" ? `-${Number(offer.value)}%` : `-${Number(offer.value).toLocaleString("es-CU")} ${offer.currency ?? ""}`;
+  const state = offer.suspended ? "suspendida por la plataforma" : offer.active ? "activa" : "en pausa";
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${offer.suspended ? "bg-error/10 text-error" : offer.active ? "bg-verified/10 text-verified-dark" : "bg-surface-container-high text-on-surface-variant"}`}>
+        Oferta {label} · {state}
+      </span>
+      {offer.canToggle && !offer.suspended && (
+        <button
+          type="button"
+          onClick={() => toggle.mutate()}
+          disabled={toggle.isPending}
+          className="flex min-h-11 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-bold text-tertiary-accent hover:bg-tertiary-accent/10 disabled:opacity-60 md:min-h-8"
+        >
+          {offer.active ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+          {toggle.isPending ? "..." : offer.active ? "Pausar oferta" : "Reanudar oferta"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 // `readOnly`: quien no puede modificar productos (usuario del equipo con la sección en solo lectura) solo mira la ficha.
@@ -1624,6 +1660,7 @@ export default function VendorProducts() {
                         )}
                       </div>
                       <div className="text-[11.5px] text-outline">{p.category?.name ?? "Sin categoría"}</div>
+                      {p.offer && <ProductOfferPill offer={p.offer} />}
                     </div>
                   </div>
                   <span className="text-right text-[13.5px] font-bold text-on-surface md:text-left">{formatPrice(p.price, p.currency)}</span>

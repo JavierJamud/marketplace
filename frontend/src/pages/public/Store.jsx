@@ -426,6 +426,17 @@ export default function Store() {
     queryFn: async () => (await api.get(`/vendors/${slug}`, { params: { seed: VISIT_SEED, ...zoneParams } })).data.vendor,
   });
 
+  // Las ofertas se revisan aparte, cada 20 segundos y al volver a la pestaña: si la tienda retira o pausa una, deja de verse
+  // enseguida (la tienda entera se guarda unos minutos para ir rápido). Mientras esta consulta no responde, valen las de arriba.
+  const liveOffers = useQuery({
+    queryKey: ["vendor", slug, "live-offers"],
+    queryFn: async () => (await api.get(`/vendors/${slug}/offers`)).data.storeOffers,
+    enabled: !!data?.id,
+    staleTime: 10_000,
+    refetchInterval: 20_000,
+    refetchOnWindowFocus: true,
+  });
+
   // Secciones por punto de venta (solo con dos o más). Manda la dirección (?punto=, que viaja en el enlace compartido); sin
   // ella se abre en la del lugar del cliente si hay una sola allí. "Todos" (null) muestra cada producto una vez.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -638,7 +649,7 @@ export default function Store() {
     );
   }
 
-  const v = data;
+  const v = liveOffers.data ? { ...data, storeOffers: liveOffers.data } : data;
   // Bloque 23: la grilla principal solo muestra lo que se puede comprar ya
   // mismo — lo agotado se separa en "Próximamente disponibles" más abajo,
   // con botón "Solicitar" en vez de "Agregar al carrito".
@@ -826,7 +837,7 @@ export default function Store() {
         <div className="container-app pt-8">
           <h2 className="mb-5 font-display text-title-lg text-on-surface">Productos de {v.companyName}</h2>
           {availableProducts.length ? (
-            <StoreCatalogFeed products={availableProducts} vendor={v} offers={v.storeOffers ?? []} OfferCoupon={StoreOfferCoupon} OfferTag={StoreOfferTag} visitSeed={VISIT_SEED} />
+            <StoreCatalogFeed products={availableProducts} vendor={v} offers={v.storeOffers ?? []} OfferCoupon={StoreOfferCoupon} OfferTag={StoreOfferTag} />
           ) : (
             <p className="text-body-md text-on-surface-variant">
               {outOfStockProducts.length

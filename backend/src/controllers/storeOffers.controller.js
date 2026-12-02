@@ -8,6 +8,7 @@ import { adminNoticeToVendor } from "../lib/notify.js";
 import { assertCanPublishStoreOffers, attachOfferProducts, recalcVendorStoreOffers } from "../lib/storeOfferVisibility.js";
 import { assertCodeSlotAvailable, uniqueCodeForVendor } from "./discountCodes.controller.js";
 import { cartDemand } from "../lib/cartDemand.js";
+import { staffSectionLevel } from "../middleware/requireVendorAccess.js";
 import { notifyCartHolders } from "../lib/cartOffers.js";
 
 // Bloque 232 (bug real encontrado de paso, probando el límite nuevo con un
@@ -118,17 +119,26 @@ export async function listMyStoreOffers(req, res) {
 export async function getMyCartDemand(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   await expireStaleStoreOffers();
+  const now = new Date();
   const [products, running] = await Promise.all([
     cartDemand(vendor.id),
-    prisma.storeOffer.findMany({ where: { vendorId: vendor.id, active: true }, select: { discountCode: { select: { productId: true, type: true, value: true, active: true } } } }),
+    // La oferta propia de cada producto, activa o en pausa (la más reciente que no haya vencido): se muestra con su botón de pausar.
+    prisma.storeOffer.findMany({
+      where: { vendorId: vendor.id, discountCode: { productId: { not: null } }, OR: [{ isLimitedTime: false }, { expiresAt: { gt: now } }] },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, active: true, suspendedAt: true, discountCode: { select: { productId: true, type: true, value: true, suspendedAt: true } } },
+    }),
   ]);
-  const offerOf = new Map(running.filter((o) => o.discountCode.productId && o.discountCode.active).map((o) => [o.discountCode.productId, o.discountCode]));
+  const offerOf = new Map();
+  for (const o of running) if (!offerOf.has(o.discountCode.productId)) offerOf.set(o.discountCode.productId, o);
+  const staff = req.vendorStaff;
+  const canToggle = !staff || (staff.allowedSections.includes("ofertas-tienda") && staffSectionLevel(staff, "ofertas-tienda") === "manage");
   // Por qué no puede lanzar ofertas (null = sí puede).
   const blocked = await assertCanPublishStoreOffers(vendor).then(() => null, (err) => err.message);
   res.json({
     products: products.map((p) => {
-      const code = offerOf.get(p.productId);
-      return { ...p, offer: code ? { type: code.type, value: Number(code.value) } : null };
+      const o = offerOf.get(p.productId);
+      return { ...p, offer: o ? { id: o.id, active: o.active, suspended: !!(o.suspendedAt || o.discountCode.suspendedAt), type: o.discountCode.type, value: Number(o.discountCode.value), canToggle } : null };
     }),
     offerBlocked: blocked,
     // Puede, pero ya llegó al tope de ofertas o de códigos activos de su plan (null = le cabe otra).
@@ -290,6 +300,20 @@ export async function updateStoreOffer(req, res) {
     }
     patch.active = data.active;
   }
+  // El código de una oferta que es solo suya (de un solo producto, o creado exclusivo para ella) se apaga y se enciende junto
+  // con la oferta: retirada la oferta, nadie puede seguir pagando con ese descuento. Uno general que la tienda reusa en otras
+  // partes no se toca: eso se maneja en Códigos.
+  let tiedCode = null;
+  if (data.active !== undefined && data.active !== existing.active) {
+    const linked = await prisma.discountCode.findUnique({ where: { id: existing.discountCodeId } });
+    if (linked && (linked.productId || existing.discountCodeExclusive)) {
+      tiedCode = linked;
+      if (data.active && !linked.active) {
+        if (linked.suspendedAt) throw new AppError("El equipo de la plataforma suspendió el código de esta oferta, así que no puedes reactivarla.", 403);
+        await assertCodeSlotAvailable(vendor, linked.id);
+      }
+    }
+  }
 
   if (data.discountCodeId !== undefined || turningOn) {
     const discountCode = await prisma.discountCode.findUnique({ where: { id: data.discountCodeId ?? existing.discountCodeId } });
@@ -317,8 +341,56 @@ export async function updateStoreOffer(req, res) {
     patch.discountCodeExclusive = false;
   }
 
-  const storeOffer = await prisma.storeOffer.update({ where: { id }, data: patch, select: storeOfferPanelSelect });
+  const storeOffer = await prisma.$transaction(async (tx) => {
+    const updated = await tx.storeOffer.update({ where: { id }, data: patch, select: storeOfferPanelSelect });
+    if (tiedCode) {
+      if (patch.active) {
+        if (!tiedCode.active) await tx.discountCode.update({ where: { id: tiedCode.id }, data: { active: true } });
+      } else if (tiedCode.active) {
+        const others = await tx.storeOffer.count({ where: { discountCodeId: tiedCode.id, active: true, id: { not: id } } });
+        if (!others) await tx.discountCode.update({ where: { id: tiedCode.id }, data: { active: false } });
+      }
+    }
+    return updated;
+  });
   res.json({ storeOffer });
+}
+
+// Pausar o reanudar la oferta de UN producto desde su fila en Productos. Pausar la quita de la tienda y, si el código es solo de
+// ese producto y ninguna otra oferta activa lo usa, también lo apaga: así nadie sigue pagando con descuento algo que está en
+// pausa. Reanudar vuelve a encender las dos cosas (con las mismas puertas del plan que al crearlas).
+const pauseSchema = z.object({ paused: z.boolean() });
+
+export async function setProductOfferPaused(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const { paused } = pauseSchema.parse(req.body);
+  const offer = await prisma.storeOffer.findUnique({ where: { id: req.params.id }, include: { discountCode: true } });
+  if (!offer || offer.vendorId !== vendor.id) throw new AppError("Oferta no encontrada.", 404);
+  const code = offer.discountCode;
+  if (!code.productId) throw new AppError("Esta oferta no es de un solo producto.", 400);
+  if (offer.suspendedAt || code.suspendedAt) throw new AppError("El equipo de la plataforma suspendió esta oferta, así que no puedes cambiarla. Si crees que es un error, escríbenos.", 403);
+
+  if (paused) {
+    await prisma.$transaction(async (tx) => {
+      await tx.storeOffer.update({ where: { id: offer.id }, data: { active: false } });
+      const others = await tx.storeOffer.count({ where: { discountCodeId: code.id, active: true, id: { not: offer.id } } });
+      if (!others && code.active) await tx.discountCode.update({ where: { id: code.id }, data: { active: false } });
+    });
+  } else {
+    if (offer.isLimitedTime && offer.expiresAt && offer.expiresAt <= new Date()) throw new AppError("Esta oferta ya venció. Crea una nueva.", 409);
+    await assertCanPublishStoreOffers(vendor);
+    await assertActiveOfferLimit(vendor, offer.id);
+    if (!code.active) await assertCodeSlotAvailable(vendor, code.id);
+    await prisma.$transaction(async (tx) => {
+      if (!code.active) await tx.discountCode.update({ where: { id: code.id }, data: { active: true } });
+      await tx.storeOffer.update({ where: { id: offer.id }, data: { active: true } });
+    });
+  }
+  logActivity({
+    actorId: req.user.id, actorRole: actorRoleForVendorAction(req), vendorId: vendor.id, action: paused ? "product_offer_paused" : "product_offer_resumed",
+    description: `${paused ? "Pausó" : "Reanudó"} la oferta "${offer.title}" de un producto`, meta: { offerId: offer.id, productId: code.productId },
+  });
+  res.json({ ok: true, active: !paused });
 }
 
 // --- Admin (auditoría de seguridad) -----------------------------------------

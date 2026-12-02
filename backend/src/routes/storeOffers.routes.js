@@ -12,5 +12,7 @@ router.post("/", authenticate, requireVendorWrite("ofertas-tienda"), storeOffers
 router.get("/me/cart-demand", authenticate, requireVendorAccess("resumen", "ofertas-tienda", "productos"), storeOffersController.getMyCartDemand);
 router.post("/cart", authenticate, requireVendorWrite("ofertas-tienda"), requireVendorWrite("codigos-descuento"), storeOffersController.createCartOffer);
 router.patch("/:id", authenticate, requireVendorWrite("ofertas-tienda"), storeOffersController.updateStoreOffer);
+// Pausar / reanudar la oferta de un producto (desde la fila del producto en Productos).
+router.post("/:id/pause", authenticate, requireVendorWrite("ofertas-tienda"), storeOffersController.setProductOfferPaused);
 
 export default router;

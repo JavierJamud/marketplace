@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ShoppingCart, Tag, X, ImageOff } from "lucide-react";
+import { ShoppingCart, Tag, X, ImageOff, Pause, Play } from "lucide-react";
 import { api } from "../../lib/api.js";
 import toast from "../../lib/toast.jsx";
 import { imgUrl } from "../../lib/imgUrl.js";
@@ -20,6 +20,37 @@ const countText = ({ times, carts }) =>
   ]
     .filter(Boolean)
     .join(", ");
+
+// Estado de la oferta de un producto con el botón para pausarla o reanudarla justo al lado.
+function OfferStatus({ offer }) {
+  const queryClient = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: async () => (await api.post(`/store-offers/${offer.id}/pause`, { paused: offer.active })).data,
+    onSuccess: () => {
+      toast.success(offer.active ? "Oferta en pausa: ya no se muestra ni se puede usar su código." : "Oferta reanudada.");
+      ["cart-demand", "my-products", "my-store-offers", "my-discount-codes"].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo cambiar la oferta."),
+  });
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-1.5">
+      <span className={`rounded-full px-3 py-1.5 text-[12px] font-bold ${offer.suspended ? "bg-error/10 text-error" : offer.active ? "bg-verified/10 text-verified-dark" : "bg-surface-container-high text-on-surface-variant"}`}>
+        {offer.suspended ? "Oferta suspendida" : offer.active ? "Con oferta activa" : "Oferta en pausa"}
+      </span>
+      {offer.canToggle && !offer.suspended && (
+        <button
+          type="button"
+          onClick={() => toggle.mutate()}
+          disabled={toggle.isPending}
+          className="flex min-h-11 items-center gap-1 rounded-full px-3 text-[12px] font-bold text-tertiary-accent hover:bg-tertiary-accent/10 disabled:opacity-60"
+        >
+          {offer.active ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+          {toggle.isPending ? "..." : offer.active ? "Pausar" : "Reanudar"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function CartDemandCard({ compact = false, canWrite = false, showEmpty = false, offersPath = null }) {
   const [target, setTarget] = useState(null);
@@ -44,10 +75,9 @@ export function CartDemandCard({ compact = false, canWrite = false, showEmpty = 
                 <p className="text-[12.5px] text-on-surface-variant">{countText(p)}</p>
                 {p.carts >= MANY && !p.offer && <p className="mt-0.5 text-[12px] font-bold text-secondary">Mucho interés: buen momento para una oferta.</p>}
               </div>
+              {p.offer && <OfferStatus offer={p.offer} />}
               {!compact &&
-                (p.offer ? (
-                  <span className="rounded-full bg-verified/10 px-3 py-1.5 text-[12px] font-bold text-verified-dark">Con oferta activa</span>
-                ) : (
+                (p.offer ? null : (
                   canWrite &&
                   !data.offerBlocked &&
                   !data.offerLimit &&

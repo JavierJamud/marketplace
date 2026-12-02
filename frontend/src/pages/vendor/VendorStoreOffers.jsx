@@ -360,8 +360,13 @@ function StoreOffersTab({ vendor, isStaff, canWrite, canCreateCodes }) {
   });
 
   const toggleActive = useMutation({
-    mutationFn: async ({ id, active }) => (await api.patch(`/store-offers/${id}`, { active })).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["my-store-offers"] }),
+    // La oferta de un solo producto se pausa junto con su código (mismo botón que en Productos); la de toda la tienda, solo ella.
+    mutationFn: async ({ id, active, productOnly }) => (productOnly ? (await api.post(`/store-offers/${id}/pause`, { paused: !active })).data : (await api.patch(`/store-offers/${id}`, { active })).data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["my-store-offers"] });
+      queryClient.invalidateQueries({ queryKey: ["my-discount-codes"] });
+      queryClient.invalidateQueries({ queryKey: ["my-products"] });
+    },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo actualizar la oferta."),
   });
 
@@ -495,12 +500,12 @@ function StoreOffersTab({ vendor, isStaff, canWrite, canCreateCodes }) {
                       </button>
                       {!suspended && (
                         <button
-                          onClick={() => toggleActive.mutate({ id: o.id, active: !o.active })}
+                          onClick={() => toggleActive.mutate({ id: o.id, active: !o.active, productOnly: !!o.productOnly })}
                           disabled={toggleActive.isPending || (!o.active && atLimit)}
                           title={!o.active && atLimit ? `Ya tienes ${maxActive}/${maxActive} ofertas activas. Desactiva otra primero.` : undefined}
                           className="flex min-h-11 items-center gap-1.5 text-[12px] font-semibold text-error hover:underline disabled:cursor-not-allowed disabled:text-outline disabled:no-underline"
                         >
-                          <Power className="h-3.5 w-3.5" /> {o.active ? "Retirar" : "Reactivar"}
+                          <Power className="h-3.5 w-3.5" /> {o.productOnly ? (o.active ? "Pausar" : "Reanudar") : o.active ? "Retirar" : "Reactivar"}
                         </button>
                       )}
                     </div>

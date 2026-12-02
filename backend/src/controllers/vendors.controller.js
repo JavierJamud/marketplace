@@ -587,6 +587,20 @@ async function rankedStoreProducts(vendor, { page = 1, rankSeed, zone = {}, poin
   return { products, total, hasMore: end < total };
 }
 
+// Solo las ofertas vigentes de una tienda, liviano, para que su página las revise cada pocos segundos: si la tienda retira o pausa
+// una oferta, el cliente deja de verla enseguida sin recargar toda la tienda.
+export async function getPublicStoreOffers(req, res) {
+  const vendor = await prisma.vendor.findFirst({
+    where: { slug: req.params.slug, deletedAt: null },
+    select: { id: true, planType: true, verificationStatus: true, isBlocked: true, status: true },
+  });
+  if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE") throw new AppError("Tienda no encontrada.", 404);
+  await expireStaleStoreOffers();
+  const offers = await prisma.storeOffer.findMany({ where: { vendorId: vendor.id, ...publicStoreOfferWhere() }, orderBy: { createdAt: "desc" }, select: storeOfferSummarySelect });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ storeOffers: await filterVisibleStoreOffers(vendor, offers) });
+}
+
 // Lista pública de tiendas. Filtros (todos opcionales y combinables): zona (país, provincia o estado, municipio), tipo de
 // establecimiento (restaurante o tienda), tipos de negocio, verificadas, formas de coordinar el pago, métodos que acepta,
 // rango de precios de sus productos (en una moneda), valoración mínima y orden. Los precios miran los productos que el cliente
