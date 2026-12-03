@@ -8,7 +8,11 @@ export function lazyRetry(factory) {
   return lazy(async () => {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await factory();
+        const module = await factory();
+        // Un archivo que no bajó puede llegar como `undefined` en vez de un error: React fallaría al leer su `default`. Se trata
+        // como un fallo más (se reintenta y, si sigue, ErrorBoundary recarga la página).
+        if (!module || typeof module !== "object") throw new Error("Failed to fetch dynamically imported module: la pantalla no llegó completa");
+        return module;
       } catch (err) {
         if (attempt >= WAITS_MS.length) throw err;
         await new Promise((r) => setTimeout(r, WAITS_MS[attempt]));

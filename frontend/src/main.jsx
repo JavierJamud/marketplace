@@ -37,17 +37,18 @@ import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
 import "@fontsource/inter/latin-700.css";
 import "./index.css";
-import { reloadOnceForNewVersion, ErrorBoundary } from "./components/ErrorBoundary.jsx";
+import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
 import { reportClientError } from "./lib/clientErrorReport.js";
 import { UnsavedGuardProvider } from "./lib/unsavedGuard.jsx";
 import { AppSkeletonTheme } from "./components/ui/Skeleton.jsx";
 import { CenterNotice } from "./components/ui/CenterNotice.jsx";
 
-// Vite avisa cuando falla la descarga de un archivo de la página (versión nueva publicada): se recarga una vez.
+// Vite avisa cuando falla la descarga de un archivo de la página (versión nueva publicada, señal débil, un navegador interno de otra
+// app). Solo se deja rastro: NO se cancela el aviso (preventDefault). Cancelarlo hacía que Vite diera el archivo por cargado y
+// entregara `undefined`, y React fallaba con "Cannot read properties of undefined (reading 'default')" en vez de reintentar. Así el
+// error le llega a quien pidió el archivo: las pantallas lo reintentan (lazyRetry.js) y, si siguen fallando, ErrorBoundary recarga.
 window.addEventListener("vite:preloadError", (e) => {
-  e.preventDefault();
   reportClientError({ kind: "chunk", error: e.payload ?? "vite:preloadError", recovered: true });
-  reloadOnceForNewVersion();
 });
 
 // Fallos que no pasan por ninguna pantalla (un script o una promesa sin atender): solo se avisan al servidor para dejar rastro.
