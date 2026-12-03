@@ -133,12 +133,15 @@ function isSelfPurchase(order, staff) {
 
 // --- Plazo antes de poder pedir una comisión ---------------------------------------------------------------------------------
 // La comisión se ve al instante pero queda "en proceso" hasta que pasa el plazo de reclamo de la tienda contado desde la entrega
-// del pedido: los días de garantía que la tienda tiene registrados (Configuración > Garantías); si no tiene, 7. Son días corridos
+// del pedido: el plazo que la tienda eligió para sus comisiones (Usuarios), si no los días de garantía que tiene registrados
+// (Configuración > Garantías); si tampoco, 7. Son días corridos
 // (con sábados y domingos). Así, si el cliente devuelve el pedido o reclama, no hay que quitarle dinero ya pagado al usuario.
 export const DEFAULT_HOLD_DAYS = 7;
 export const MAX_HOLD_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const holdDaysFor = (vendor) => {
+  const own = Number(vendor?.commissionHoldDays);
+  if (Number.isInteger(own) && own > 0) return Math.min(own, MAX_HOLD_DAYS);
   const days = Number(vendor?.warrantyDefaultDays);
   return Number.isInteger(days) && days > 0 ? Math.min(days, MAX_HOLD_DAYS) : DEFAULT_HOLD_DAYS;
 };
@@ -177,7 +180,7 @@ export function chargedFactors(order) {
 
 // Acredita las comisiones de un pedido entregado. Es seguro repetirla: cada línea solo se procesa una vez.
 export async function creditOrderCommissions(orderId) {
-  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, discountCode: { select: { currency: true } }, vendor: { select: { warrantyDefaultDays: true, currency: true } }, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, discountCode: { select: { currency: true } }, vendor: { select: { warrantyDefaultDays: true, commissionHoldDays: true, currency: true } }, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
   if (!order?.agentId || order.status !== "DELIVERED") return 0;
   const self = isSelfPurchase(order, order.agent);
   // Desde la entrega (la hora registrada del pedido, o ahora si no hay) más el plazo de reclamo de la tienda.

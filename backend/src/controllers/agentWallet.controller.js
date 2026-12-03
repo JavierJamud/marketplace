@@ -4,7 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity } from "../lib/activityLog.js";
-import { addEntries, assertWalletIntact, lockStaff, moneyText, payoutWindow, round2, tamperedEntries, walletBalances } from "../lib/agentWallet.js";
+import { addEntries, assertWalletIntact, holdDaysFor, lockStaff, MAX_HOLD_DAYS, moneyText, payoutWindow, round2, tamperedEntries, walletBalances } from "../lib/agentWallet.js";
 import { sendStaffPayoutRequestEmail, sendStaffPayoutResolvedEmail } from "../lib/email.js";
 
 // Billetera del agente: lo que gana por sus ventas, en cada moneda, con su historial; y la solicitud de pago.
@@ -188,6 +188,26 @@ export async function getStaffWallet(req, res) {
   const staff = await prisma.vendorStaff.findFirst({ where: { id: req.params.id, vendorId: vendor.id }, select: { id: true, agentCode: true } });
   if (!staff) throw new AppError("Usuario no encontrado.", 404);
   res.json({ ...(await walletOf(staff.id, { entriesTake: 200, withIntegrity: true })), agentCode: staff.agentCode });
+}
+
+// Plazo para liberar comisiones: propio de la tienda o, si no lo definió, sus días de garantía (o 7).
+export async function getHoldSettings(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  res.json({ custom: vendor.commissionHoldDays ?? null, warrantyDays: vendor.warrantyDefaultDays ?? null, effective: holdDaysFor(vendor), max: MAX_HOLD_DAYS });
+}
+
+const holdSchema = z.object({ days: z.number().int().min(1, "El plazo mínimo es 1 día.").max(MAX_HOLD_DAYS, `El plazo máximo es ${MAX_HOLD_DAYS} días.`).nullable() });
+
+export async function setHoldSettings(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const { days } = holdSchema.parse(req.body);
+  const updated = await prisma.vendor.update({ where: { id: vendor.id }, data: { commissionHoldDays: days }, select: { commissionHoldDays: true, warrantyDefaultDays: true } });
+  logActivity({
+    actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "commission_hold_changed",
+    description: days ? `Cambió el plazo para liberar comisiones a ${days} días` : "Dejó el plazo de comisiones según los días de garantía",
+    meta: { days },
+  });
+  res.json({ custom: updated.commissionHoldDays, warrantyDays: updated.warrantyDefaultDays, effective: holdDaysFor(updated), max: MAX_HOLD_DAYS });
 }
 
 // Fondos manuales: la tienda le suma dinero a un usuario (un bono, un pago por adelantado, una venta fuera del sistema). Quedan

@@ -40,6 +40,7 @@ import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
 import { StaffPhoneCheck } from "../../components/vendor/StaffPhoneCheck.jsx";
 import { StaffPayoutsPanel, StaffWalletSection } from "../../components/vendor/StaffPayoutsPanel.jsx";
 import { TeamFunds } from "../../components/vendor/TeamFunds.jsx";
+import { CommissionHoldCard } from "../../components/vendor/CommissionHoldCard.jsx";
 import { StaffWhatsappPending } from "../../components/vendor/StaffWhatsappPending.jsx";
 import { AssignSaleModal } from "../../components/vendor/AssignSaleModal.jsx";
 import { AddFundsModal } from "../../components/vendor/AddFundsModal.jsx";
@@ -2041,6 +2042,7 @@ export default function VendorUsers() {
       </div>
       <div id="fondos" className="scroll-mt-4">
         <TeamFunds url="/vendor-staff/wallets" queryKey={["team-funds"]} />
+        <CommissionHoldCard />
       </div>
       <StaffReviewsPanel onChanged={() => invalidate()} />
 

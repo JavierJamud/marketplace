@@ -1666,6 +1666,9 @@ model Vendor {
   // Avisos al dueño de lo que hace su equipo con dinero o inventario (pedidos entregados o anulados, productos, facturas, ventas
   // manuales). Todo se registra siempre; esto solo decide si además llega como aviso. Ver lib/staffSupervision.js.
   superviseStaffAlerts Boolean @default(true)
+  // Días que una comisión de un usuario del equipo espera, desde la entrega, antes de poder pedirse. null = los días de garantía de
+  // la tienda (o 7 si no tiene). Ver lib/agentWallet.js holdDaysFor.
+  commissionHoldDays Int?
   invoiceSignatureRequests InvoiceSignatureRequest[]
   clientSignatures         ClientSignature[]
 }
@@ -3438,6 +3441,8 @@ model VendorMessage {
 // VendorMessage.readAt: se marca leída cuando el vendedor abre el dropdown,
 // no cuando se crea la fila).
 enum VendorNotificationType {
+  // Una factura emitida cuyo pedido se anuló después: la tienda decide si la suspende.
+  INVOICE_ORDER_CANCELLED
   // Fase 1 de agentes: un usuario pide revisar sus datos / terminó de confirmarlos y ya puede trabajar.
   STAFF_REVIEW_REQUEST
   STAFF_JOINED

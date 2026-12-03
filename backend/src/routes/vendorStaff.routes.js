@@ -61,6 +61,8 @@ router.post("/:id/photo", authenticate, ownerOnly, staffPhotoUpload.single("phot
 router.post("/:id/reset-password", authenticate, ownerOnly, vendorStaffController.resetMyStaffPassword);
 router.post("/:id/resend-invite", authenticate, ownerOnly, vendorStaffController.resendMyStaffInvite);
 router.get("/wallets", authenticate, requireRole("VENDOR"), agentWallet.listTeamWallets);
+router.get("/commission-hold", authenticate, requireRole("VENDOR"), agentWallet.getHoldSettings);
+router.patch("/commission-hold", authenticate, ownerOnly, agentWallet.setHoldSettings);
 router.get("/:id/wallet", authenticate, requireRole("VENDOR"), agentWallet.getStaffWallet);
 router.post("/:id/wallet/funds", authenticate, ownerOnly, agentWallet.addFunds);
 router.post("/:id/wallet/adjust", authenticate, ownerOnly, agentWallet.adjustWallet);

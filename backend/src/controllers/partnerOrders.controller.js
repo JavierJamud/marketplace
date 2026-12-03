@@ -5,7 +5,7 @@ import { resolveVendorSlug } from "../lib/vendorSlug.js";
 import { activeCodes, checkoutLabel } from "../lib/catalog.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
-import { placeOrder } from "./orders.controller.js";
+import { assertOrderIdentity, placeOrder } from "./orders.controller.js";
 import { captureOrderRequest } from "../lib/orderRequestInfo.js";
 import { getAllPlanConfigs, publicPlan } from "../lib/planConfig.js";
 import { isBillingOverdue } from "../services/planBilling.service.js";
@@ -29,6 +29,13 @@ const orderBody = z
     customerName: z.string().trim().min(2, "Falta el nombre del cliente.").max(120),
     customerPhone: z.string().regex(E164, "El teléfono debe llevar el código de país, por ejemplo +5355512345."),
     customerEmail: z.string().trim().email("Falta un correo válido.").max(160),
+    // Documento de quien recibe (va en la factura): el de quien compra, o el de otra persona si recibe ella (con su nombre y teléfono).
+    customerIdType: z.enum(["CU_ID", "PASSPORT", "OTHER"]).optional(),
+    customerIdNumber: z.string().trim().max(30).optional(),
+    recipientName: z.string().trim().min(2).max(80).optional(),
+    recipientPhone: z.string().regex(E164, "El teléfono de quien recibe debe llevar el código de país.").optional(),
+    recipientIdType: z.enum(["CU_ID", "PASSPORT", "OTHER"]).optional(),
+    recipientIdNumber: z.string().trim().max(30).optional(),
     // Obligatorios salvo que el cliente recoja en un punto de venta.
     shippingProvinceId: idLike.optional(),
     shippingMunicipalityId: idLike.optional(),
@@ -125,6 +132,12 @@ export async function getCheckoutRequirements(req, res) {
         { name: "customerName", required: true, min: 2, max: 120, label: "Nombre del cliente" },
         { name: "customerPhone", required: true, format: "E.164 con código de país, ej. +5355512345", label: "Teléfono" },
         { name: "customerEmail", required: true, format: "correo válido", label: "Correo" },
+        { name: "customerIdType", required: "sí, salvo que reciba otra persona (recipient...)", format: "CU_ID (carné, 11 dígitos), PASSPORT u OTHER (6 a 20 letras o números)", label: "Tipo de documento de quien recibe" },
+        { name: "customerIdNumber", required: "sí, salvo que reciba otra persona", label: "Número del documento de quien compra y recibe. Va en la factura y debe coincidir con su documento" },
+        { name: "recipientName", required: "solo si recibe otra persona", label: "Nombre y apellido de quien recibe" },
+        { name: "recipientPhone", required: "con recipientName", format: "E.164 con código de país", label: "Teléfono de quien recibe" },
+        { name: "recipientIdType", required: "con recipientName", label: "CU_ID, PASSPORT u OTHER" },
+        { name: "recipientIdNumber", required: "con recipientName", label: "Documento de quien recibe (debe coincidir con su documento de identidad)" },
         { name: "shippingProvinceId", required: true, label: "Provincia o estado (usa la lista delivery.provinces)" },
         { name: "shippingMunicipalityId", required: "en provincias (PROVINCE); en estados (STATE), esto o shippingCity", label: "Municipio o ciudad de esa provincia o estado (GET /locations/municipalities)" },
         { name: "shippingCity", required: "solo en estados (STATE) y si no envías shippingMunicipalityId", label: "Ciudad escrita, cuando no está en la lista" },
@@ -285,6 +298,8 @@ export async function createPartnerOrder(req, res) {
   if (!pickup && !body.shippingProvinceId) throw new AppError("Falta la provincia o estado (shippingProvinceId).", 400);
   if (!pickup && !body.shippingAddress) throw new AppError("Falta la dirección (shippingAddress).", 400);
   const delivery = pickup ? {} : await partnerDelivery(body);
+  // Sin el documento de quien recibe la tienda no puede facturar: se pide aquí, igual que en el carrito.
+  assertOrderIdentity(body, { self: "del cliente (customerIdType y customerIdNumber)" });
 
   const data = {
     vendorId: store.id,
@@ -292,6 +307,12 @@ export async function createPartnerOrder(req, res) {
     customerName: body.customerName,
     customerPhone: body.customerPhone,
     customerEmail: body.customerEmail,
+    customerIdType: body.customerIdType,
+    customerIdNumber: body.customerIdNumber,
+    recipientName: body.recipientName,
+    recipientPhone: body.recipientPhone,
+    recipientIdType: body.recipientIdType,
+    recipientIdNumber: body.recipientIdNumber,
     ...delivery,
     pointId: body.pointId,
     fulfillment: body.fulfillment,
