@@ -144,6 +144,7 @@ export default function InvoiceSign() {
             <ul className="mt-1 list-disc space-y-1 pl-4">
               <li>Tu firma debe coincidir con la que aparece en tu <strong>carné de identidad</strong>.</li>
               <li>Se usará en la <strong>factura</strong> como constancia de que adquiriste estos productos en una empresa registrada legalmente.</li>
+              <li>La tienda guardará tu firma y la usará también en las <strong>garantías</strong> de esta compra y en tus <strong>próximas facturas y garantías</strong> con ella.</li>
               <li>Revisa que los productos y el total sean los de tu compra.</li>
             </ul>
           </div>
@@ -151,7 +152,7 @@ export default function InvoiceSign() {
 
         <label className="mt-4 flex min-h-11 cursor-pointer items-start gap-2.5 text-[13.5px] text-on-surface">
           <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 accent-tertiary-accent" />
-          <span>Confirmo que estos productos son los de mi compra.</span>
+          <span>Confirmo que estos productos son los de mi compra y autorizo a la tienda a usar mi firma en mis garantías y facturas.</span>
         </label>
 
         <div className={confirmed ? "" : "pointer-events-none opacity-50"} aria-disabled={!confirmed}>

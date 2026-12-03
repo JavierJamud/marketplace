@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "../lib/toast.jsx";
 import { FileText, ShieldCheck, Download, Mail } from "lucide-react";
 import { api, getErrorMessage } from "../lib/api.js";
 import { Input } from "./ui/Input.jsx";
 import { Button } from "./ui/Button.jsx";
+import ToggleSwitch from "./admin/ToggleSwitch.jsx";
 import { UnsavedChangesModal } from "./UnsavedChangesModal.jsx";
 import { useDirtyModal } from "../lib/useDirtyModal.js";
 
@@ -32,9 +33,19 @@ function downloadBlob(blob, filename) {
 export function DocumentModal({ kind, order, vendor, onClose, canEmail: canEmailProp = true }) {
   const isWarranty = kind === "warranty";
   const queryClient = useQueryClient();
-  const [customerName, setCustomerName] = useState(order.customerName ?? "");
-  const [customerIdNumber, setCustomerIdNumber] = useState("");
-  const [customerPhone, setCustomerPhone] = useState(order.customerPhone ?? "");
+  // Si recibió otra persona, el documento es de ella; si no, el de quien compró (los pidió el checkout al hacer el pedido).
+  const [customerName, setCustomerName] = useState((order.recipientName || order.customerName) ?? "");
+  const [customerIdNumber, setCustomerIdNumber] = useState((order.recipientName ? order.recipientIdNumber : order.customerIdNumber) ?? "");
+  const [customerPhone, setCustomerPhone] = useState((order.recipientName ? order.recipientPhone : order.customerPhone) ?? "");
+  const [useSignature, setUseSignature] = useState(true);
+  // La firma que el cliente dio a la tienda (en este pedido o en una compra anterior): la garantía puede llevarla.
+  const clientSignature = useQuery({
+    queryKey: ["order-client-signature", order.id],
+    queryFn: async () => (await api.get(`/orders/${order.id}/client-signature`)).data.signature,
+    enabled: kind === "warranty",
+    staleTime: 15_000,
+  });
+  const savedSignature = clientSignature.data ?? null;
   const [sendTo, setSendTo] = useState(order.customerEmail ?? "");
   const [selectedItemIds, setSelectedItemIds] = useState(order.items.map((i) => i.id));
   // Precargado desde la sección "Garantías" de VendorSettings.jsx — sigue
@@ -53,7 +64,7 @@ export function DocumentModal({ kind, order, vendor, onClose, canEmail: canEmail
       customerName: customerName.trim() || undefined,
       customerIdNumber: customerIdNumber.trim(),
       customerPhone: customerPhone.trim() || undefined,
-      ...(isWarranty ? { orderItemIds: selectedItemIds, warrantyDays: Number(warrantyDays) } : {}),
+      ...(isWarranty ? { orderItemIds: selectedItemIds, warrantyDays: Number(warrantyDays), useClientSignature: !!savedSignature && useSignature } : {}),
     };
   }
 
@@ -91,7 +102,7 @@ export function DocumentModal({ kind, order, vendor, onClose, canEmail: canEmail
   // el botón "Descargar PDF" (el primero de los dos, mismo mutation que ya
   // existía, sin inventar un camino nuevo) — bajarlo ya deja el documento
   // en manos del vendedor antes de cerrar.
-  const draftSnapshot = () => JSON.stringify({ customerName, customerIdNumber, customerPhone, sendTo, selectedItemIds, warrantyDays });
+  const draftSnapshot = () => JSON.stringify({ customerName, customerIdNumber, customerPhone, sendTo, selectedItemIds, warrantyDays, useSignature });
   const initialFormSnapshot = useRef(draftSnapshot());
   const isDirty = draftSnapshot() !== initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canGenerate ? () => download.mutateAsync() : undefined });
@@ -140,6 +151,30 @@ export function DocumentModal({ kind, order, vendor, onClose, canEmail: canEmail
                 value={warrantyDays}
                 onChange={(e) => setWarrantyDays(e.target.value)}
               />
+              <div className="rounded-md border border-outline-variant p-3">
+                <span className="mb-1.5 block text-label-md text-on-surface-variant">Firma del cliente</span>
+                {clientSignature.isPending ? (
+                  <p className="text-[12.5px] text-outline">Buscando su firma...</p>
+                ) : savedSignature ? (
+                  <>
+                    <div className="mb-2 rounded bg-white p-2">
+                      <img src={savedSignature.image} alt={`Firma guardada de ${savedSignature.name}`} className="mx-auto max-h-16 max-w-full" />
+                    </div>
+                    <p className="mb-2 text-[12.5px] text-on-surface-variant">
+                      {savedSignature.name} firmó el {new Date(savedSignature.signedAt).toLocaleDateString("es-CU")}
+                      {savedSignature.via === "CLIENT" ? " en una compra anterior" : " en este pedido"}. Autorizó usar su firma en sus garantías y facturas.
+                    </p>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[13px] font-semibold text-on-surface">Poner su firma en la garantía</span>
+                      <ToggleSwitch isActive={useSignature} onToggle={() => setUseSignature((v) => !v)} label="Poner la firma del cliente en la garantía" />
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[12.5px] leading-[18px] text-on-surface-variant">
+                    Este cliente todavía no firmó. La garantía saldrá sin su firma; queda guardada cuando firma su factura y se usa sola en sus próximas garantías.
+                  </p>
+                )}
+              </div>
             </>
           )}
 

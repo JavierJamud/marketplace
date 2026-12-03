@@ -26,7 +26,10 @@ const digits = (v) => String(v ?? "").replace(/\D/g, "");
 const SIGN_KEY = crypto.createHash("sha256").update(`wallet-ledger|${env.integrationsEncryptionKey}`).digest();
 
 function signaturePayload(e) {
-  return [e.id, e.vendorStaffId, e.vendorId, e.kind, e.currency, Number(e.amount).toFixed(2), e.orderId ?? "", e.orderCode ?? "", e.payoutRequestId ?? "", new Date(e.createdAt).toISOString()].join("|");
+  const base = [e.id, e.vendorStaffId, e.vendorId, e.kind, e.currency, Number(e.amount).toFixed(2), e.orderId ?? "", e.orderCode ?? "", e.payoutRequestId ?? "", new Date(e.createdAt).toISOString()];
+  // La fecha de liberación entra en la firma solo si existe: los movimientos anteriores siguen firmando igual.
+  if (e.availableAt) base.push(new Date(e.availableAt).toISOString());
+  return base.join("|");
 }
 const sign = (e) => crypto.createHmac("sha256", SIGN_KEY).update(signaturePayload(e)).digest("hex");
 
@@ -120,18 +123,33 @@ function isSelfPurchase(order, staff) {
   return !!mail && String(order.customerEmail ?? "").trim().toLowerCase() === mail;
 }
 
+// --- Plazo antes de poder pedir una comisión ---------------------------------------------------------------------------------
+// La comisión se ve al instante pero queda "en proceso" hasta que pasa el plazo de reclamo de la tienda contado desde la entrega
+// del pedido: los días de garantía que la tienda tiene registrados (Configuración > Garantías); si no tiene, 7. Son días corridos
+// (con sábados y domingos). Así, si el cliente devuelve el pedido o reclama, no hay que quitarle dinero ya pagado al usuario.
+export const DEFAULT_HOLD_DAYS = 7;
+export const MAX_HOLD_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const holdDaysFor = (vendor) => {
+  const days = Number(vendor?.warrantyDefaultDays);
+  return Number.isInteger(days) && days > 0 ? Math.min(days, MAX_HOLD_DAYS) : DEFAULT_HOLD_DAYS;
+};
+
 // Acredita las comisiones de un pedido entregado. Es seguro repetirla: cada línea solo se procesa una vez.
 export async function creditOrderCommissions(orderId) {
-  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, vendor: { select: { warrantyDefaultDays: true } }, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
   if (!order?.agentId || order.status !== "DELIVERED") return 0;
   const self = isSelfPurchase(order, order.agent);
+  // Desde la entrega (la hora registrada del pedido, o ahora si no hay) más el plazo de reclamo de la tienda.
+  const deliveredAt = (await prisma.orderEvent.findFirst({ where: { orderId, type: "DELIVERED" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }))?.createdAt ?? new Date();
+  const availableAt = new Date(deliveredAt.getTime() + holdDaysFor(order.vendor) * DAY_MS);
   const rows = [];
   for (const item of order.items) {
     const c = commissionFor(item.commissionRule, item);
     if (!c) continue;
     const base = { vendorStaffId: order.agentId, vendorId: order.vendorId, orderId: order.id, orderItemId: item.id, orderCode: order.code, productName: item.name, quantity: item.quantity, customerName: order.customerName };
     if (self) rows.push({ ...base, kind: "BLOCKED", currency: c.currency, amount: 0, note: "No se acreditó: el pedido está a nombre del propio agente" });
-    else rows.push({ ...base, kind: "COMMISSION", currency: c.currency, amount: c.amount, note: c.capped ? "Limitada al importe de la venta" : null });
+    else rows.push({ ...base, kind: "COMMISSION", currency: c.currency, amount: c.amount, availableAt, note: c.capped ? "Limitada al importe de la venta" : null });
   }
   if (!rows.length) return 0;
   const count = await addEntries(rows);
@@ -188,17 +206,42 @@ export async function sweepCommissions() {
 
 // --- Saldos ------------------------------------------------------------------------------------------------------------
 
-// Saldos por moneda: total (suma del libro), reservado (pedidos de pago pendientes) y disponible para pedir.
+// Comisiones todavía en plazo (su fecha de liberación no llegó), por moneda: lo ganado menos lo que se devolvió por anulación del
+// mismo producto. Es lo que se ve pero no se puede pedir. `releaseAt`: cuándo se libera la primera.
+async function holdingByCurrency(vendorStaffId, db) {
+  const held = await db.staffWalletEntry.findMany({ where: { vendorStaffId, kind: "COMMISSION", availableAt: { gt: new Date() } }, select: { currency: true, amount: true, orderItemId: true, availableAt: true } });
+  if (!held.length) return new Map();
+  const itemIds = held.map((h) => h.orderItemId).filter(Boolean);
+  const reversals = itemIds.length ? await db.staffWalletEntry.findMany({ where: { vendorStaffId, kind: "REVERSAL", orderItemId: { in: itemIds } }, select: { currency: true, amount: true } }) : [];
+  const out = new Map();
+  for (const h of held) {
+    const cur = out.get(h.currency) ?? { amount: 0, releaseAt: null };
+    cur.amount += Number(h.amount);
+    if (!cur.releaseAt || h.availableAt < cur.releaseAt) cur.releaseAt = h.availableAt;
+    out.set(h.currency, cur);
+  }
+  for (const r of reversals) {
+    const cur = out.get(r.currency);
+    if (cur) cur.amount += Number(r.amount);
+  }
+  return out;
+}
+
+// Saldos por moneda: total (suma del libro), reservado (pedidos de pago pendientes), en proceso (comisiones dentro de su plazo de
+// reclamo: se ven pero no se pueden pedir) y disponible para pedir.
 export async function walletBalances(vendorStaffId, db = prisma) {
-  const [sums, pending] = await Promise.all([
+  const [sums, pending, holding] = await Promise.all([
     db.staffWalletEntry.groupBy({ by: ["currency"], where: { vendorStaffId }, _sum: { amount: true } }),
     db.staffPayoutRequest.groupBy({ by: ["currency"], where: { vendorStaffId, status: "PENDING" }, _sum: { amount: true } }),
+    holdingByCurrency(vendorStaffId, db),
   ]);
   const currencies = [...new Set([...sums.map((s) => s.currency), ...pending.map((p) => p.currency)])].sort();
   return currencies.map((currency) => {
     const total = round2(sums.find((s) => s.currency === currency)?._sum.amount ?? 0);
     const reserved = round2(pending.find((p) => p.currency === currency)?._sum.amount ?? 0);
-    return { currency, total, reserved, available: round2(Math.max(0, total - reserved)) };
+    const hold = holding.get(currency);
+    const processing = round2(Math.max(0, hold?.amount ?? 0));
+    return { currency, total, reserved, processing, releaseAt: processing > 0 ? hold.releaseAt : null, available: round2(Math.max(0, total - reserved - processing)) };
   });
 }
 

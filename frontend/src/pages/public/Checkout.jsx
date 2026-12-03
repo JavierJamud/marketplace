@@ -19,7 +19,8 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { accountKindLabel } from "../../lib/accountPanel.js";
 import { checkoutChoices, useCatalog } from "../../lib/catalog.js";
 import { PhoneInput } from "../../components/ui/PhoneInput.jsx";
-import { ID_TYPES, ID_TYPE_LABEL, idError, isValidId } from "../../lib/idDocument.js";
+import { ID_TYPE_LABEL, isValidId } from "../../lib/idDocument.js";
+import { IdentityFields, InvoiceDataNotice } from "../../components/checkout/IdentityFields.jsx";
 import { ComboSelect } from "../../components/ui/ComboSelect.jsx";
 import { LoyaltyBox, useCheckoutLoyalty } from "../../components/checkout/LoyaltyBox.jsx";
 import { AgentCodeField } from "../../components/checkout/AgentCodeField.jsx";
@@ -79,6 +80,7 @@ function buildOrderWhatsAppText(info) {
   lines.push(`💰 *Total:* ${info.totalLabel}`, WA_SEPARATOR, "👤 *Cliente*", `Nombre: ${info.customerName}`, `Teléfono: ${info.customerPhone}`);
   if (info.customerEmail) lines.push(`Correo: ${info.customerEmail}`);
   if (info.recipient) lines.push(`Recibe: ${info.recipient.name} (${info.recipient.phone})`, `${info.recipient.idLabel}: ${info.recipient.idNumber}`);
+  else if (info.idNumber) lines.push(`${info.idLabel}: ${info.idNumber}`);
   lines.push(info.pickup ? `📍 ${info.address}` : `📍 Entrega: ${[info.address, info.provinceName].filter(Boolean).join(", ")}`, WA_SEPARATOR, `💳 Pago: ${info.payTitle}`);
   return lines.join("\n");
 }
@@ -141,6 +143,9 @@ export default function Checkout() {
     recipientPhone: "",
     recipientIdType: "CU_ID",
     recipientIdNumber: "",
+    // Documento de quien compra y recibe él mismo (va en la factura).
+    idType: "CU_ID",
+    idNumber: "",
   });
 
   // Tiendas con puntos de venta: el pedido sale del punto del carrito, y el cliente recoge allí o pide entrega.
@@ -314,6 +319,7 @@ export default function Checkout() {
     form.forSomeoneElse && !isPersonName(form.recipientName) && ["co-recibe-nombre", "Nombre de quien recibe"],
     form.forSomeoneElse && !E164.test(form.recipientPhone) && ["co-recibe-telefono", "Teléfono de quien recibe"],
     form.forSomeoneElse && !isValidId(form.recipientIdType, form.recipientIdNumber) && ["co-recibe-documento", "Documento de quien recibe"],
+    !form.forSomeoneElse && !isValidId(form.idType, form.idNumber) && ["co-documento", "Tu carné o pasaporte"],
     !pickup && !form.provinceId && ["co-provincia", "Provincia o estado"],
     !pickup && form.provinceId && !(form.municipalityId || (writingCity && form.cityOther.trim())) && ["co-municipio", isStateSelected ? "Ciudad" : "Municipio"],
     !pickup && !form.address.trim() && ["co-direccion", "Dirección"],
@@ -332,7 +338,6 @@ export default function Checkout() {
   useEffect(() => {
     if (shopperHere) trackFunnel("pago");
   }, [shopperHere]);
-  const recipientIdError = form.forSomeoneElse ? idError(form.recipientIdType, form.recipientIdNumber) : null;
 
   // Envío (servidor): cambia con los productos, las cantidades y la provincia de entrega.
   const shippingQuote = useShippingQuote({ vendorId, items, provinceId: pickup ? null : form.provinceId || null, pointId: point?.pointId ?? null, fulfillment });
@@ -361,6 +366,8 @@ export default function Checkout() {
           // El teléfono de una cuenta puede estar guardado sin el "+" del código de país: el servidor lo exige.
           customerPhone: /^\+/.test(form.customerPhone.trim()) ? form.customerPhone.trim() : `+${form.customerPhone.replace(/\D/g, "")}`,
           customerEmail: form.customerEmail.trim(),
+          customerIdType: form.forSomeoneElse ? undefined : form.idType,
+          customerIdNumber: form.forSomeoneElse ? undefined : form.idNumber.replace(/\s+/g, "").toUpperCase(),
           recipientName: form.forSomeoneElse ? form.recipientName.trim() : undefined,
           recipientPhone: form.forSomeoneElse ? form.recipientPhone : undefined,
           recipientIdType: form.forSomeoneElse ? form.recipientIdType : undefined,
@@ -433,6 +440,8 @@ export default function Checkout() {
         autoCancelAt: order.autoCancelAt ?? null,
         customerName: form.customerName,
         customerPhone: form.customerPhone,
+        idLabel: ID_TYPE_LABEL[form.idType],
+        idNumber: form.forSomeoneElse ? null : form.idNumber.replace(/\s+/g, "").toUpperCase(),
         recipient: form.forSomeoneElse
           ? { name: form.recipientName.trim(), phone: form.recipientPhone, idLabel: ID_TYPE_LABEL[form.recipientIdType], idNumber: form.recipientIdNumber.replace(/\s+/g, "").toUpperCase() }
           : null,
@@ -724,6 +733,7 @@ export default function Checkout() {
             {/* Quién recibe: por defecto la misma persona; si es otra, su nombre y teléfono para que la tienda coordine la entrega. */}
             <fieldset className="mb-4 rounded-xl border border-surface-container-high p-3">
               <legend className="px-1 text-[13px] font-bold text-on-surface">¿Quién recibe el pedido?</legend>
+              <InvoiceDataNotice forOther={form.forSomeoneElse} />
               <div role="radiogroup" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {[
                   [false, "Lo recibo yo"],
@@ -755,41 +765,13 @@ export default function Checkout() {
                   <div id="co-recibe-telefono">
                     <PhoneInput anyCountry label="Teléfono de quien recibe *" value={form.recipientPhone} onChange={(val) => setForm((f) => ({ ...f, recipientPhone: val }))} />
                   </div>
-                  {/* Documento de quien recibe: la tienda lo comprueba al entregar, así el pedido llega a la persona correcta. */}
-                  <div className="grid gap-2">
-                    <div role="radiogroup" aria-label="Tipo de documento de quien recibe" className="grid gap-1.5">
-                      {ID_TYPES.map((t) => (
-                        <label
-                          key={t.id}
-                          className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded border px-3 text-body-md ${form.recipientIdType === t.id ? "border-tertiary-accent bg-tertiary-accent/5 font-semibold" : "border-outline-variant bg-surface-container-lowest"}`}
-                        >
-                          <input
-                            type="radio"
-                            name="co-recibe-tipo-doc"
-                            value={t.id}
-                            checked={form.recipientIdType === t.id}
-                            onChange={() => setForm((f) => ({ ...f, recipientIdType: t.id, recipientIdNumber: "" }))}
-                            className="h-4 w-4 accent-tertiary-accent"
-                          />
-                          {t.label}
-                        </label>
-                      ))}
-                    </div>
-                    <input
-                      id="co-recibe-documento"
-                      aria-label="Número de documento de quien recibe"
-                      aria-invalid={!!recipientIdError}
-                      inputMode={form.recipientIdType === "CU_ID" ? "numeric" : "text"}
-                      maxLength={form.recipientIdType === "CU_ID" ? 11 : 20}
-                      placeholder={form.recipientIdType === "CU_ID" ? "Número de carné (11 dígitos) *" : form.recipientIdType === "PASSPORT" ? "Número de pasaporte *" : "Número del documento *"}
-                      value={form.recipientIdNumber}
-                      onChange={(e) => setForm((f) => ({ ...f, recipientIdNumber: e.target.value.replace(/[^A-Za-z0-9]/g, "") }))}
-                      className={`h-11 w-full rounded border bg-surface-container-lowest px-3.5 text-body-md outline-none focus:border-tertiary-accent ${recipientIdError ? "border-error" : "border-outline-variant"}`}
-                    />
-                  </div>
-                  <p className={`-mt-1 text-[12px] leading-[17px] ${recipientIdError ? "font-semibold text-error" : "text-outline"}`} role={recipientIdError ? "alert" : undefined}>
-                    {recipientIdError ?? "Debe estar a nombre de quien recibe: la tienda lo comprueba al entregar."}
-                  </p>
+                  <IdentityFields id="co-recibe-documento" who="de quien recibe" type={form.recipientIdType} number={form.recipientIdNumber} onChange={({ type, number }) => setForm((f) => ({ ...f, recipientIdType: type, recipientIdNumber: number }))} />
+                </div>
+              )}
+              {/* Quien compra y recibe: su documento también es obligatorio, va en la factura. */}
+              {!form.forSomeoneElse && (
+                <div className="mt-3">
+                  <IdentityFields id="co-documento" who="tu" type={form.idType} number={form.idNumber} onChange={({ type, number }) => setForm((f) => ({ ...f, idType: type, idNumber: number }))} />
                 </div>
               )}
             </fieldset>

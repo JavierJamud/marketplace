@@ -36,6 +36,11 @@ export function WalletHistory({ entries }) {
               {e.customerName && <> · Cliente: {e.customerName}</>}
             </p>
           )}
+          {e.processing && (
+            <p className="mt-1 w-fit rounded-full bg-secondary-container/70 px-2.5 py-0.5 text-[11.5px] font-bold text-on-secondary-container">
+              En proceso · se libera el {new Date(e.availableAt).toLocaleDateString("es-CU", { day: "numeric", month: "short" })}
+            </p>
+          )}
           {e.note && <p className="mt-0.5 text-[12.5px] text-on-surface-variant">{e.note}</p>}
           {(e.kind === "PAYOUT" || e.kind === "ADJUSTMENT") && <p className="mt-0.5 text-[11.5px] text-outline">Registrado por {e.registeredBy ?? "la tienda"}</p>}
         </li>
@@ -107,11 +112,19 @@ export function AgentBalances() {
         <div className="mb-3 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-4">
           <ul className="mb-3 divide-y divide-surface-container-high">
             {balances.map((b) => (
-              <li key={b.currency} className="flex items-baseline justify-between gap-3 py-2">
-                <span className="text-[22px] font-extrabold leading-tight text-on-surface">{formatPrice(b.available, b.currency)}</span>
-                <span className="text-right text-[12px] text-outline">
-                  {b.reserved > 0 ? `${formatPrice(b.reserved, b.currency)} ya pedidos` : "disponible"}
-                </span>
+              <li key={b.currency} className="py-2">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-[22px] font-extrabold leading-tight text-on-surface">{formatPrice(b.available, b.currency)}</span>
+                  <span className="text-right text-[12px] text-outline">
+                    {b.reserved > 0 ? `${formatPrice(b.reserved, b.currency)} ya pedidos` : "disponible"}
+                  </span>
+                </div>
+                {b.processing > 0 && (
+                  <p className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 rounded-lg bg-secondary-container/60 px-2.5 py-1.5 text-[12.5px] text-on-secondary-container">
+                    <span className="font-bold">{formatPrice(b.processing, b.currency)} en proceso</span>
+                    <span>se libera el {new Date(b.releaseAt).toLocaleDateString("es-CU", { day: "numeric", month: "short" })}</span>
+                  </p>
+                )}
               </li>
             ))}
           </ul>
@@ -121,6 +134,11 @@ export function AgentBalances() {
           <p className="mt-2 text-[12px] text-outline">
             {canAsk ? "Pides el total de todas tus monedas de una vez. La tienda te lo paga y lo registra." : "No tienes saldo libre para pedir ahora."}
           </p>
+          {balances.some((b) => b.processing > 0) && (
+            <p className="mt-2 text-[12px] text-outline">
+              Lo que ganas se ve al instante, pero queda en proceso hasta que pase el plazo de reclamo de la tienda, contado desde que se entrega el pedido. Así, si el cliente devuelve el producto o reclama, no se te quita dinero ya cobrado. Cada comisión se libera sola en su fecha.
+            </p>
+          )}
         </div>
       )}
 

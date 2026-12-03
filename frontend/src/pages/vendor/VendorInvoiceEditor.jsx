@@ -68,6 +68,8 @@ function initialForm({ settings, source, editing }) {
     issueDate: editing ? String(src.issueDate).slice(0, 10) : todayInCuba(),
     pointId: src.pointId ?? settings.points.find((p) => p.isMain)?.id ?? "",
     deductStock: editing ? !!src.stockDeducted : false,
+    // Datos personales del responsable: lo que tenía la factura, o lo que decide la tienda (por defecto, sí).
+    showOwnerData: (editing ? src.showOwnerData : null) ?? s.showOwnerData !== false,
     signature: { mode: signatureMode, data: null, save: false, signerName: (editing ? src.signerName : s.signerName) ?? "", signerRole: (editing ? src.signerRole : s.signerRole) ?? "" },
     // La firma del cliente es solo de esta factura: la dibuja en el teléfono al emitir.
     clientSignature: { mode: editing && src.clientSigned ? "KEEP" : "NONE", data: null, requestId: null, snapshot: null, email: "" },
@@ -116,6 +118,21 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     queryFn: async () => (await api.get("/vendor-invoices/clients", { params: { q: form.client.name || undefined } })).data.clients,
     enabled: clientSearch,
   });
+  // Firma que este cliente ya dio a la tienda (la guardó al firmar otra compra): se puede usar sin pedírsela otra vez.
+  const clientIdForSignature = form.client.idNumber.trim();
+  const savedSignature = useQuery({
+    queryKey: [...INVOICES_KEY, "client-signature", clientIdForSignature.toUpperCase()],
+    queryFn: async () => (await api.get("/vendor-invoices/client-signature", { params: { idNumber: clientIdForSignature } })).data.signature,
+    enabled: clientIdForSignature.length >= 5,
+    staleTime: 30_000,
+  });
+  const saved = clientIdForSignature.length >= 5 ? savedSignature.data ?? null : null;
+  useEffect(() => {
+    // Si cambia el cliente y su firma guardada ya no existe, se vuelve a pedir.
+    if (form.clientSignature.mode === "SAVED" && !savedSignature.isFetching && !saved) set({ clientSignature: { mode: "NONE", data: null, requestId: null, snapshot: null, email: "" } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, savedSignature.isFetching]);
+
   const useClient = (c) => {
     set({ client: Object.fromEntries(Object.keys(form.client).map((f) => [f, c[f] ?? ""])) });
     setClientSearch(false);
@@ -172,6 +189,8 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     signature: form.signature.mode === "DRAWN" ? form.signature : { mode: form.signature.mode, signerName: form.signature.signerName, signerRole: form.signature.signerRole },
     clientSignature: form.clientSignature.mode === "DRAWN" ? { mode: "DRAWN", data: form.clientSignature.data } : form.clientSignature.mode === "REMOTE" ? { mode: "REMOTE", requestId: form.clientSignature.requestId } : { mode: form.clientSignature.mode },
     deductStock: deducting,
+    // Solo el dueño lo decide; para el resto vale lo de la tienda.
+    showOwnerData: permissions.owner ? form.showOwnerData : undefined,
   });
 
   const submit = useMutation({
@@ -482,6 +501,22 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
             ))}
           </details>
 
+          {permissions.owner && (
+            <section className={card} aria-labelledby="inv-owner-data">
+              <div className="flex items-start justify-between gap-3">
+                <span className="min-w-0">
+                  <h2 id="inv-owner-data" className="text-[16px] font-bold text-on-surface">Mis datos personales en esta factura</h2>
+                  <span className="block text-[12.5px] text-outline">
+                    {form.showOwnerData
+                      ? "Salen tu nombre y tu carné junto a los datos de la empresa."
+                      : "No salen. La factura lleva solo los datos de la empresa: nombre, dirección, número de identificación y tipo de entidad."}
+                  </span>
+                </span>
+                <ToggleSwitch isActive={form.showOwnerData} onToggle={() => set({ showOwnerData: !form.showOwnerData })} label="Mostrar mis datos personales en esta factura" />
+              </div>
+            </section>
+          )}
+
           <section className={card} aria-labelledby="inv-signature">
             <h2 id="inv-signature" className="mb-1 text-[16px] font-bold text-on-surface">Firma</h2>
             {signatureImage ? (
@@ -518,9 +553,25 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
             </h2>
             <p className="mb-3 text-[13px] text-on-surface-variant">
               {permissions.requireClientSignature
-                ? "Antes de emitir, el cliente firma en el teléfono. Esa firma es solo de esta factura."
-                : "Opcional: el cliente puede firmar en el teléfono. Esa firma es solo de esta factura."}
+                ? "Antes de emitir, el cliente firma en el teléfono."
+                : "Opcional: el cliente puede firmar en el teléfono."}{" "}
+              Al firmar, autoriza que la tienda guarde su firma y la use en las garantías de este pedido y en sus próximas facturas y garantías.
             </p>
+            {saved && form.clientSignature.mode !== "KEEP" && form.clientSignature.mode !== "DRAWN" && form.clientSignature.mode !== "REMOTE" && (
+              <div className="mb-3 rounded-xl border border-verified/30 bg-verified/10 p-3">
+                <p className="text-[13px] font-bold text-verified-dark">
+                  {saved.name} ya firmó en tu tienda el {new Date(saved.signedAt).toLocaleDateString("es-CU")}.
+                </p>
+                <div className="my-2 rounded-lg bg-white p-2">
+                  <img src={saved.image} alt={`Firma guardada de ${saved.name}`} className="mx-auto max-h-20 max-w-full" />
+                </div>
+                {form.clientSignature.mode === "SAVED" ? (
+                  <p className="text-[12.5px] font-semibold text-verified-dark">Esta factura saldrá con esa firma.</p>
+                ) : (
+                  <Button type="button" onClick={() => set({ clientSignature: { mode: "SAVED", data: null, requestId: null, snapshot: null, email: "" } })}>Usar su firma guardada</Button>
+                )}
+              </div>
+            )}
             {form.clientSignature.mode === "DRAWN" && form.clientSignature.data ? (
               <div className="mb-3 rounded-xl border border-surface-container-high bg-white p-3">
                 <img src={form.clientSignature.data} alt="Firma del cliente" className="mx-auto max-h-24 max-w-full" />
@@ -532,7 +583,7 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
             ) : (
               <p className="mb-3 text-[13px] text-on-surface-variant">Todavía sin firma del cliente.</p>
             )}
-            {form.clientSignature.mode !== "KEEP" && (
+            {form.clientSignature.mode !== "KEEP" && form.clientSignature.mode !== "SAVED" && (
               <div role="radiogroup" aria-label="Cómo firma el cliente" className="mb-3 grid grid-cols-2 gap-2">
                 {[["here", "Firma aquí", "En este dispositivo"], ["remote", "A distancia", "Enlace al correo"]].map(([id, title, text]) => (
                   <button
@@ -549,7 +600,11 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
                 ))}
               </div>
             )}
-            {signHow === "remote" && form.clientSignature.mode !== "KEEP" && form.clientSignature.mode !== "DRAWN" ? (
+            {form.clientSignature.mode === "SAVED" ? (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => set({ clientSignature: { mode: "NONE", data: null, requestId: null, snapshot: null, email: "" } })}>Quitar firma</Button>
+              </div>
+            ) : signHow === "remote" && form.clientSignature.mode !== "KEEP" && form.clientSignature.mode !== "DRAWN" ? (
               <RemoteSignaturePanel
                 orderId={orderId ?? existing?.orderId}
                 clientName={form.client.name}
@@ -601,7 +656,7 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
       {clientSigning && (
         <SignatureModal
           title="Firma del cliente"
-          hint="Pásale el teléfono al cliente: que firme dentro del recuadro con el dedo."
+          hint="Pásale el teléfono al cliente: que firme dentro del recuadro con el dedo. Al firmar autoriza a la tienda a guardar su firma y usarla en sus garantías y facturas."
           showSigner={false}
           useLabel="Confirmar firma del cliente"
           onUse={(v) => {

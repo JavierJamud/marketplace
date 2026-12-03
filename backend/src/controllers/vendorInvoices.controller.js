@@ -19,6 +19,7 @@ import { recordOrderEvent } from "../lib/orderEvents.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { generateInvoiceDocument } from "../lib/invoicePdf.js";
 import * as service from "../services/invoices.service.js";
+import { findForClient, present as presentSignature } from "../lib/clientSignatures.js";
 
 const text = (max) => z.string().trim().max(max).nullish();
 const STAFF_ROLE_LABEL = { SALES_AGENT: "Agente de ventas", WAITER: "Mesero" };
@@ -67,8 +68,10 @@ const invoiceSchema = z.object({
   delivery: z.object({ deliveredByName: text(100), deliveredById: text(40), deliveredByRole: text(60), receivedByName: text(100), receivedById: text(40), receivedByRole: text(60) }).default({}),
   signature: z.object({ mode: z.enum(["NONE", "SAVED", "DRAWN", "KEEP"]), data: z.string().max(500_000).optional(), save: z.boolean().optional(), signerName: text(100), signerRole: text(60) }).default({ mode: "NONE" }),
   // Firma del cliente en el teléfono (solo de esta factura). KEEP: la que ya tenía, si no cambió nada.
-  clientSignature: z.object({ mode: z.enum(["NONE", "DRAWN", "KEEP", "REMOTE"]), data: z.string().max(500_000).optional(), requestId: z.string().max(40).optional() }).default({ mode: "NONE" }),
+  clientSignature: z.object({ mode: z.enum(["NONE", "DRAWN", "KEEP", "REMOTE", "SAVED"]), data: z.string().max(500_000).optional(), requestId: z.string().max(40).optional() }).default({ mode: "NONE" }),
   deductStock: z.boolean().default(false),
+  // Datos personales del responsable en esta factura (si no viene, lo que decide la tienda).
+  showOwnerData: z.boolean().optional(),
 });
 
 const settingsSchema = z.object({
@@ -77,6 +80,8 @@ const settingsSchema = z.object({
   companyCode: text(60),
   license: text(60),
   contractNumber: text(60),
+  entityType: text(60),
+  showOwnerData: z.boolean().optional(),
   bankDetails: text(1000),
   paymentTerms: text(600),
   notes: text(1000),
@@ -191,6 +196,7 @@ const detail = (ctx, i) => ({
   stockDeducted: i.stockDeducted,
   signerName: i.signerName,
   signerRole: i.signerRole,
+  showOwnerData: i.issuer?.showOwner ?? null,
   signature: ctx.rights.useSaved ? service.signatureDataUrl(i.signature) : null,
   history: (i.revisions ?? []).map((r) => ({ version: r.version, actorName: r.actorName, createdAt: r.createdAt, totals: (r.snapshot?.totals ?? []).map((t) => ({ currency: t.currency, total: t.total })) })),
 });
@@ -459,6 +465,13 @@ export async function publicInvoice(req, res) {
 const signatureRequestSchema = invoiceSchema
   .pick({ client: true, items: true, adjustments: true })
   .extend({ orderId: z.string().min(1).max(40), email: z.string().trim().email("Escribe un correo válido.").max(254) });
+
+// ¿Este cliente ya firmó en la tienda? Si sí, se puede usar su firma guardada en vez de pedírsela otra vez.
+export async function getClientSignature(req, res) {
+  const ctx = await context(req);
+  const idNumber = z.string().trim().min(3).max(40).parse(req.query.idNumber);
+  res.json({ signature: presentSignature(await findForClient(ctx.vendor.id, idNumber)) });
+}
 
 export async function createSignatureRequest(req, res) {
   const ctx = await context(req);

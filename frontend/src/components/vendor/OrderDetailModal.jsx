@@ -96,6 +96,12 @@ export function OrderDetailModal({ order, onClose }) {
                 <a href={`mailto:${o.customerEmail}`} className="break-all text-tertiary-accent underline">{o.customerEmail}</a>
               </div>
             )}
+            {!o.recipientName && o.customerIdNumber && (
+              <div>
+                <span className="font-semibold text-on-surface">{o.customerIdType === "CU_ID" ? "Carné de identidad" : o.customerIdType === "PASSPORT" ? "Pasaporte" : "Documento"}:</span> {o.customerIdNumber}{" "}
+                <span className="text-outline">(compruébalo al entregar)</span>
+              </div>
+            )}
             {o.recipientName && (
               <div className="mt-1.5 border-t border-outline-variant/40 pt-1.5">
                 <span className="font-semibold text-on-surface">Recibe:</span> {o.recipientName}

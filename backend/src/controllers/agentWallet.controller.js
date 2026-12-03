@@ -34,6 +34,9 @@ async function presentEntries(entries) {
     id: e.id, kind: e.kind, currency: e.currency, amount: Number(e.amount), createdAt: e.createdAt,
     orderCode: e.orderCode, productName: e.productName, quantity: e.quantity, customerName: e.customerName, note: e.note,
     registeredBy: e.createdById ? names.get(e.createdById) || "la tienda" : null,
+    // Comisión dentro de su plazo de reclamo: se ve, pero todavía no se puede pedir.
+    availableAt: e.kind === "COMMISSION" ? e.availableAt : null,
+    processing: e.kind === "COMMISSION" && !!e.availableAt && e.availableAt > new Date(),
   }));
 }
 
@@ -199,7 +202,9 @@ export async function adjustWallet(req, res) {
     await lockStaff(tx, staff.id);
     await assertWalletIntact(staff.id, { db: tx, AppErrorClass: AppError });
     if (amount < 0) {
-      const available = (await walletBalances(staff.id, tx)).find((b) => b.currency === data.currency)?.available ?? 0;
+      // Se puede corregir también lo que todavía está en proceso (una comisión mal calculada); solo no se toca lo ya pedido.
+      const own = (await walletBalances(staff.id, tx)).find((b) => b.currency === data.currency);
+      const available = round2(Math.max(0, (own?.total ?? 0) - (own?.reserved ?? 0)));
       if (-amount > available) throw new AppError(`Solo puedes descontar hasta ${moneyText(available, data.currency)} (lo demás está reservado en solicitudes pendientes o no existe).`, 409);
     }
     await addEntries([{ vendorStaffId: staff.id, vendorId: vendor.id, kind: "ADJUSTMENT", currency: data.currency, amount, note: data.note, createdById: req.user.id }], tx);

@@ -43,6 +43,7 @@ router.delete("/:id", authenticate, requireVendorWrite("pedidos"), scopeStaffOrd
 // Bloque 29: factura/garantía en PDF, solo sobre pedidos ya confirmados.
 router.post("/:id/invoice/download", authenticate, requireVendorAccess("pedidos"), scopeStaffOrder, invoicesController.downloadInvoice);
 router.post("/:id/invoice/email", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, invoicesController.emailInvoice);
+router.get("/:id/client-signature", authenticate, requireVendorAccess("pedidos"), scopeStaffOrder, invoicesController.getOrderClientSignature);
 router.post("/:id/warranty/download", authenticate, requireVendorAccess("pedidos"), scopeStaffOrder, invoicesController.downloadWarranty);
 router.post("/:id/warranty/email", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, invoicesController.emailWarranty);
 

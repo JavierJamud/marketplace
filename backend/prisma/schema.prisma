@@ -1667,6 +1667,7 @@ model Vendor {
   // manuales). Todo se registra siempre; esto solo decide si además llega como aviso. Ver lib/staffSupervision.js.
   superviseStaffAlerts Boolean @default(true)
   invoiceSignatureRequests InvoiceSignatureRequest[]
+  clientSignatures         ClientSignature[]
 }
 
 // Bloque 194 (pedido explícito — "agregar una sección dentro del dashboard
@@ -2101,6 +2102,10 @@ model Order {
   customerName           String?
   customerPhone          String?
   customerEmail          String?
+  // Documento de quien compra y recibe (CU_ID, PASSPORT u OTHER): se pide siempre en el checkout porque la factura lo exige.
+  // Si recibe otra persona, el documento que cuenta es el de recipientIdNumber.
+  customerIdType         String?
+  customerIdNumber       String?
   // Quien recibe la entrega, si no es quien compra (compras para otra persona, también desde otro país).
   recipientName          String?
   recipientPhone         String?
@@ -2226,6 +2231,9 @@ model StaffWalletEntry {
   // Firma (HMAC con la clave del servidor) de los datos del movimiento. Si alguien cambia un monto directo en la base, la firma
   // deja de coincidir y la billetera se bloquea y avisa (lib/agentWallet.js). Además la base impide modificar o borrar movimientos.
   signature       String?
+  // Solo en comisiones: desde cuándo se puede pedir ese dinero. Antes de esa fecha cuenta como saldo en proceso (se ve, pero no se
+  // puede pedir) por si el cliente reclama o devuelve el pedido. null = disponible desde el momento en que se acreditó.
+  availableAt     DateTime?
 
   vendorStaff VendorStaff @relation(fields: [vendorStaffId], references: [id], onDelete: Cascade)
   orderItem   OrderItem?  @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
@@ -5283,6 +5291,10 @@ model VendorInvoiceSettings {
   staffCanUseSignature Boolean   @default(false)
   // La factura no se puede emitir sin la firma del cliente (la dibuja en el teléfono).
   requireClientSignature Boolean @default(false)
+  // Los datos personales del dueño (nombre y carné) salen en las facturas. Se puede apagar por tienda y por factura: sin ellos
+  // la factura lleva solo los datos de la empresa. entityType: tipo de entidad (MIPYME, TCP, cooperativa...).
+  showOwnerData        Boolean   @default(true)
+  entityType           String?
   updatedAt            DateTime  @updatedAt
 
   vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
@@ -5408,6 +5420,8 @@ model InvoiceSignatureRequest {
   orderId           String
   requestedByUserId String?
   clientName        String
+  // Documento del cliente que firma: con él la firma queda guardada para sus próximas compras en la tienda.
+  clientIdNumber    String?
   email             String
   contentHash       String
   summary           Json
@@ -5423,5 +5437,26 @@ model InvoiceSignatureRequest {
 
   vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
 
+  @@index([vendorId, orderId])
+}
+
+// Firma de un cliente guardada en la tienda. Al firmar, el cliente autoriza usarla en las garantías de ese pedido y en las facturas
+// y garantías de sus compras relacionadas en la misma tienda. Se busca por el pedido o por el documento del cliente.
+model ClientSignature {
+  id             String   @id @default(cuid())
+  vendorId       String
+  orderId        String?
+  invoiceId      String?
+  clientName     String
+  clientIdNumber String
+  signature      Bytes
+  signedAt       DateTime
+  // INVOICE_DRAWN (en el teléfono de la tienda) | REMOTE (por el enlace del correo)
+  source         String
+  createdAt      DateTime @default(now())
+
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, clientIdNumber])
   @@index([vendorId, orderId])
 }

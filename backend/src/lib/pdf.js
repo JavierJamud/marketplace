@@ -363,7 +363,7 @@ export async function generateInvoicePdf({ vendor, order, items, customer, event
 
 // La garantía corre desde la fecha de emisión del certificado. Si el pedido ya tiene registrada su entrega, se muestra para
 // que ambas partes vean desde cuándo se entregó el producto.
-export async function generateWarrantyPdf({ vendor, order, items, warrantyDays, customer, events, province }) {
+export async function generateWarrantyPdf({ vendor, order, items, warrantyDays, customer, events, province, clientSignature = null }) {
   const { siteName } = await getBrandSettings();
   const ctx = { vendor, title: "GARANTÍA", code: order.code };
   const timeline = withBaseEvents(order, events);
@@ -430,6 +430,21 @@ export async function generateWarrantyPdf({ vendor, order, items, warrantyDays, 
       ensureSpace(doc, doc.heightOfString(para, { width: contentWidth(doc) }) + 8, ctx);
       doc.text(para, MARGIN, doc.y, { width: contentWidth(doc), lineGap: 3 });
       doc.moveDown(0.4);
+    }
+
+    // Firma del titular: la que el cliente dio a la tienda al firmar su compra y que autorizó usar en sus garantías.
+    if (clientSignature?.image) {
+      const boxH = 118;
+      ensureSpace(doc, boxH + 10, ctx);
+      doc.moveDown(0.8);
+      const top = doc.y;
+      const width = 230;
+      doc.image(clientSignature.image, MARGIN, top, { fit: [width, 62], align: "center", valign: "center" });
+      doc.moveTo(MARGIN, top + 68).lineTo(MARGIN + width, top + 68).lineWidth(0.8).strokeColor("#888888").stroke();
+      doc.font("Helvetica-Bold").fontSize(9).fillColor("#222222").text(customer.name || clientSignature.name || "Titular de la garantía", MARGIN, top + 73, { width, lineBreak: false, ellipsis: true });
+      doc.font("Helvetica").fontSize(8.3).fillColor(MUTED).text(`Titular de la garantía${customer.idNumber ? ` · ${customer.idNumber}` : ""}`, MARGIN, top + 86, { width, lineBreak: false, ellipsis: true });
+      doc.text(`Firma dada a la tienda el ${fmtDate(clientSignature.signedAt)}, con autorización del cliente para usarla en sus garantías y facturas.`, MARGIN, top + 98, { width: contentWidth(doc), lineGap: 1 });
+      doc.y = top + boxH;
     }
 
     finishPages(doc, { vendor, siteName, code: order.code });

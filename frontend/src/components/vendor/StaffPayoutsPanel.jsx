@@ -129,6 +129,11 @@ export function StaffWalletSection({ staffId }) {
             <li key={b.currency} className="rounded-xl bg-surface-container px-3 py-2">
               <p className="text-[16px] font-extrabold text-on-surface">{formatPrice(b.total, b.currency)}</p>
               <p className="text-[11.5px] text-outline">{b.reserved > 0 ? `${formatPrice(b.reserved, b.currency)} en solicitudes de pago` : "sin solicitudes de pago"}</p>
+              {b.processing > 0 && (
+                <p className="text-[11.5px] text-outline">
+                  {formatPrice(b.processing, b.currency)} en proceso (aún no se puede pedir; se libera el {new Date(b.releaseAt).toLocaleDateString("es-CU", { day: "numeric", month: "short" })})
+                </p>
+              )}
             </li>
           ))}
         </ul>

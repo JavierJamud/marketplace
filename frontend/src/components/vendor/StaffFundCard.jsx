@@ -30,8 +30,9 @@ export function StaffFundCard() {
         <span className="text-[13px] text-white/70">Aún sin comisiones</span>
       ) : (
         shown.map((b) => (
-          <span key={b.currency} className="text-[17px] font-extrabold leading-tight">
-            {formatPrice(b.available + b.reserved, b.currency)}
+          <span key={b.currency} className="flex flex-col">
+            <span className="text-[17px] font-extrabold leading-tight">{formatPrice(b.available + b.reserved, b.currency)}</span>
+            {b.processing > 0 && <span className="text-[11.5px] text-white/60">+ {formatPrice(b.processing, b.currency)} en proceso</span>}
           </span>
         ))
       )}

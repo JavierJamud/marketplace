@@ -37,6 +37,7 @@ export async function orderConfirmationEmail(order) {
       ${paragraph(pickupPlace(order) ? "<strong>Recogida</strong>" : "<strong>Entrega</strong>", { padding: "16px 0 0" })}
       ${metaList([
         order.recipientName ? ["Recibe", esc(order.recipientName)] : ["Recibe", `${esc(order.customerName)} (tú)`],
+        !order.recipientName && order.customerIdNumber ? [ID_TYPE_LABEL[order.customerIdType] ?? "Documento", esc(order.customerIdNumber)] : null,
         order.recipientName && order.recipientPhone ? ["Teléfono de quien recibe", esc(order.recipientPhone)] : null,
         order.recipientName && order.recipientIdNumber ? [ID_TYPE_LABEL[order.recipientIdType] ?? "Documento", esc(order.recipientIdNumber)] : null,
         pickupPlace(order) ? ["Recoges en", esc(pickupPlace(order))] : order.shippingAddress ? ["Dirección", esc(order.shippingAddress)] : null,

@@ -52,6 +52,7 @@ export async function orderDetailsMjml(order) {
       ${paragraph(pickupPlace(order) ? `<strong>Recogida</strong>` : "<strong>Entrega</strong>", { padding: "8px 0 0" })}
       ${metaList([
         order.recipientName ? ["Recibe", `${esc(order.recipientName)} (otra persona)`] : ["Recibe", "La misma persona que compra"],
+        !order.recipientName && order.customerIdNumber ? [ID_TYPE_LABEL[order.customerIdType] ?? "Documento", `${esc(order.customerIdNumber)} (compruébalo al entregar)`] : null,
         order.recipientName && order.recipientPhone ? ["Teléfono de quien recibe", esc(order.recipientPhone)] : null,
         order.recipientName && order.recipientIdNumber ? [ID_TYPE_LABEL[order.recipientIdType] ?? "Documento", `${esc(order.recipientIdNumber)} (compruébalo al entregar)`] : null,
         order.pointName ? ["Punto de venta", esc(order.pointName)] : null,

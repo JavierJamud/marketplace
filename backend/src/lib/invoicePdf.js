@@ -106,8 +106,9 @@ export async function generateInvoiceDocument(invoice, { preview = false, events
   let y = doc.y + 4;
   y = facts([["Domicilio", issuer.address]], ix, y, iw);
   const half = (iw - 12) / 2;
-  const left = facts([["Teléfono", issuer.phone], ["NIT / ID fiscal", issuer.taxId], ["Código", issuer.companyCode]], ix, y, half);
-  const right = facts([["Correo", issuer.email], ["Licencia / registro", issuer.license], ["Contrato N.º", issuer.contractNumber]], ix + half + 12, y, half);
+  // Los datos personales del responsable salen solo si la tienda lo eligió (por defecto sí); si no, solo los de la empresa.
+  const left = facts([["Teléfono", issuer.phone], ["NIT / ID fiscal", issuer.taxId], ["Tipo de entidad", issuer.entityType], ["Código", issuer.companyCode], ["Responsable", issuer.ownerName]], ix, y, half);
+  const right = facts([["Correo", issuer.email], ["Licencia / registro", issuer.license], ["Contrato N.º", issuer.contractNumber], ["CI del responsable", issuer.ownerIdNumber]], ix + half + 12, y, half);
   y = Math.max(left, right, M + logoSize) + 12;
 
   // ---------------- título

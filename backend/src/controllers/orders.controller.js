@@ -65,6 +65,10 @@ export const createOrderSchema = z.object({
   recipientIdType: z.enum(["CU_ID", "PASSPORT", "OTHER"]).optional(),
   recipientIdNumber: z.string().trim().max(30).optional(),
   customerEmail: z.string().email("Falta un correo válido.").max(254),
+  // Documento de quien compra y recibe. En el carrito web es obligatorio si recibe él mismo (createOrder); en pedidos manuales y
+  // de socios es opcional.
+  customerIdType: z.enum(["CU_ID", "PASSPORT", "OTHER"]).optional(),
+  customerIdNumber: z.string().trim().max(30).optional(),
   // Topes de tamaño en todo lo que escribe el cliente: es una ruta pública. Sin ellos un pedido podía traer miles de líneas,
   // una dirección o unas opciones de cualquier tamaño (se guardan en el pedido y salen en correos y PDF), o una cantidad
   // mayor que la columna Int en un producto "disponible siempre" (500 en vez de un aviso). La API de socios ya tenía topes.
@@ -110,6 +114,19 @@ export const createOrderSchema = z.object({
   clientInfo: clientInfoSchema,
 });
 
+// `whose`: "de quien recibe" o "tuyo", para que el aviso diga de quién es el documento.
+function assertValidId(type, number, whose) {
+  if (!String(number ?? "").trim()) throw new AppError(`Falta el número del documento de identidad ${whose} (carné o pasaporte): va en la factura.`, 400);
+  if (!type || !isValidIdNumber(type, number)) {
+    throw new AppError(
+      type === "CU_ID"
+        ? `El carné de identidad ${whose} no es válido: son 11 números y los 6 primeros, la fecha de nacimiento.`
+        : `Escribe un documento de identidad ${whose} válido (6 a 20 letras o números).`,
+      400
+    );
+  }
+}
+
 // En el pedido se guarda en mayúsculas (COD, ONLINE, CASH, TABLE...), como siempre.
 export const channelFor = (code) => code.toUpperCase();
 
@@ -125,17 +142,15 @@ export async function createOrder(req, res) {
     throw new AppError("Estás con una cuenta de vendedor o de administración. Para comprar, cierra sesión y entra con tu cuenta de cliente.", 403, { notCustomer: true });
   }
   const data = createOrderSchema.parse(req.body);
-  // Si recibe otra persona: nombre, teléfono y un documento de identidad válido a su nombre, los tres juntos.
+  // La factura necesita el documento de quien recibe el pedido: si recibe otra persona, el suyo (con su nombre y teléfono, los tres
+  // juntos); si recibe quien compra, el de quien compra. Sin él no se crea el pedido: la tienda no tendría que pedirlo después.
   if (data.recipientName || data.recipientPhone || data.recipientIdNumber) {
     if (!data.recipientName || !data.recipientPhone) throw new AppError("Completa el nombre y el teléfono de quien recibe.", 400);
-    if (!data.recipientIdType || !isValidIdNumber(data.recipientIdType, data.recipientIdNumber)) {
-      throw new AppError(
-        data.recipientIdType === "CU_ID"
-          ? "El carné de identidad de quien recibe no es válido: son 11 números y los 6 primeros, su fecha de nacimiento."
-          : "Escribe un documento de identidad válido de quien recibe (6 a 20 letras o números).",
-        400
-      );
-    }
+    assertValidId(data.recipientIdType, data.recipientIdNumber, "de quien recibe");
+    data.customerIdType = undefined;
+    data.customerIdNumber = undefined;
+  } else {
+    assertValidId(data.customerIdType, data.customerIdNumber, "tuyo");
   }
 
   // Autenticación opcional: si viene una sesión viva, asocia el pedido al cliente (ver resolveSessionUser: el token
@@ -453,6 +468,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         customerName: data.customerName,
         customerPhone: data.customerPhone,
         customerEmail: data.customerEmail,
+        customerIdType: data.customerIdNumber ? data.customerIdType ?? null : null,
+        customerIdNumber: data.customerIdNumber ? data.customerIdNumber.replace(/\s+/g, "").toUpperCase() : null,
         recipientName: data.recipientName ?? null,
         recipientPhone: data.recipientName ? data.recipientPhone : null,
         recipientIdType: data.recipientName ? data.recipientIdType : null,

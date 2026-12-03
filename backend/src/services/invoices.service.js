@@ -14,6 +14,7 @@ import { orderWhereAtPoint } from "../lib/staffPoint.js";
 import { channelLabel } from "../lib/catalog.js";
 import { havanaDay } from "../lib/siteTraffic.js";
 import { contentFingerprint } from "../lib/invoiceFingerprint.js";
+import { findForClient, saveClientSignature } from "../lib/clientSignatures.js";
 
 export const PURGE_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -53,17 +54,28 @@ export async function signatureFromDataUrl(dataUrl) {
   }
 }
 
+// ¿La empresa tiene algún número que la identifique (NIT, número de entidad, código, licencia de TCP o MIPYME)?
+const hasCompanyId = (settings, vendor) => !!(clean(settings.taxId) || clean(settings.companyCode) || clean(settings.license) || clean(vendor?.companyTaxId));
+
 export async function saveSettings(vendorId, data) {
   const current = await getSettingsRow(vendorId);
   if (data.nextNumber !== undefined && data.nextNumber < current.nextNumber) {
     throw new AppError(`El próximo número no puede bajar de ${current.nextNumber}: ya hay facturas hasta ahí.`, 400);
   }
-  const fields = ["legalName", "taxId", "companyCode", "license", "contractNumber", "bankDetails", "paymentTerms", "notes", "signerName", "signerRole"];
+  const fields = ["legalName", "taxId", "companyCode", "license", "contractNumber", "entityType", "bankDetails", "paymentTerms", "notes", "signerName", "signerRole"];
   const values = Object.fromEntries(fields.filter((f) => data[f] !== undefined).map((f) => [f, clean(data[f])]));
   if (data.prefix !== undefined) values.prefix = clean(data.prefix)?.toUpperCase() ?? "F";
   if (data.nextNumber !== undefined) values.nextNumber = data.nextNumber;
   if (data.staffCanUseSignature !== undefined) values.staffCanUseSignature = data.staffCanUseSignature;
   if (data.requireClientSignature !== undefined) values.requireClientSignature = data.requireClientSignature;
+  if (data.showOwnerData !== undefined) {
+    // Sin los datos personales la factura se identifica solo con la empresa: tiene que haber con qué.
+    const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { companyTaxId: true } });
+    if (data.showOwnerData === false && !hasCompanyId({ ...current, ...values }, vendor)) {
+      throw new AppError("Para no mostrar tus datos personales, escribe antes el número de identificación de tu empresa (NIT, número de entidad, TCP, MIPYME...).", 400);
+    }
+    values.showOwnerData = data.showOwnerData;
+  }
   return prisma.vendorInvoiceSettings.upsert({ where: { vendorId }, create: { vendorId, ...values }, update: values });
 }
 
@@ -77,9 +89,14 @@ export async function removeSignature(vendorId) {
   await prisma.vendorInvoiceSettings.updateMany({ where: { vendorId }, data: { signature: null, signatureUpdatedAt: null, staffCanUseSignature: false } });
 }
 
-export function issuerSnapshot(vendor, settings) {
+// `showOwner`: con los datos personales del responsable (nombre y carné) o solo con los de la empresa.
+export function issuerSnapshot(vendor, settings, showOwner = settings.showOwnerData !== false) {
   const site = env.frontendUrl.split(",")[0].trim().replace(/\/+$/, "");
   return {
+    showOwner: !!showOwner,
+    ownerName: showOwner ? clean(vendor.ownerName) : null,
+    ownerIdNumber: showOwner ? clean(vendor.ownerIdNumber) : null,
+    entityType: settings.entityType ?? null,
     companyName: vendor.companyName,
     legalName: settings.legalName ?? null,
     taxId: settings.taxId ?? vendor.companyTaxId ?? null,
@@ -165,6 +182,9 @@ const optionsText = (selected) => {
     .join(" · ");
 };
 
+// "Tipo" del cliente en la factura según el documento que dio en el pedido.
+const ID_KIND = { CU_ID: "Persona natural (carné de identidad)", PASSPORT: "Persona natural (pasaporte)", OTHER: "Persona natural (otro documento)" };
+
 // El borrador de factura de un pedido: sus productos, su descuento, sus puntos usados y su envío, para revisarlo antes de emitir.
 export async function draftFromOrder(order) {
   const items = order.items.map((i) => ({
@@ -197,19 +217,21 @@ export async function draftFromOrder(order) {
     orderCode: order.code,
     pointId: order.pointId,
     pointName: order.pointName,
+    // Si recibió otra persona, la factura va a su nombre y con su documento (es quien recibe y firma); el correo sigue siendo el de
+    // quien compró, para enviársela. Si recibió quien compra, lleva su documento.
     client: {
-      name: order.customerName ?? "",
-      idNumber: "",
-      kind: "",
+      name: (order.recipientName || order.customerName) ?? "",
+      idNumber: (order.recipientName ? order.recipientIdNumber : order.customerIdNumber) ?? "",
+      kind: (order.recipientName ? order.recipientIdType : order.customerIdType) ? ID_KIND[order.recipientName ? order.recipientIdType : order.customerIdType] ?? "" : "",
       address: [order.shippingAddress, province?.name].filter(Boolean).join(", "),
-      phone: order.customerPhone ?? "",
+      phone: (order.recipientName ? order.recipientPhone : order.customerPhone) ?? "",
       email: order.customerEmail ?? "",
       contractNumber: "",
     },
     items,
     adjustments,
     payment: { method: channelLabel(order.channel) || "" },
-    delivery: { receivedByName: order.recipientName ?? "", receivedById: order.recipientIdNumber ?? "" },
+    delivery: { receivedByName: order.recipientName || order.customerName || "", receivedById: (order.recipientName ? order.recipientIdNumber : order.customerIdNumber) ?? "" },
   };
 }
 
@@ -267,6 +289,11 @@ const lockVendor = (tx, vendorId) => tx.$executeRaw`SELECT pg_advisory_xact_lock
 export async function buildInvoice({ vendor, input, order = null, point = null, existing = null }) {
   const settings = await getSettingsRow(vendor.id);
   if (!clean(vendor.companyAddress)) throw new AppError("Completa la dirección de la empresa en Configuración > Facturación y otros antes de emitir facturas.", 400);
+  // Datos personales del responsable en esta factura: lo elegido ahora, si no lo que tenía, si no lo que dice la tienda.
+  const showOwner = input.showOwnerData ?? existing?.issuer?.showOwner ?? settings.showOwnerData !== false;
+  if (!showOwner && !hasCompanyId(settings, vendor)) {
+    throw new AppError("Sin tus datos personales la factura se identifica con los de la empresa: escribe su número de identificación (NIT, número de entidad, TCP, MIPYME...) en Facturas > Datos y firma.", 400);
+  }
 
   const ids = [...new Set(input.items.map((i) => i.productId).filter(Boolean))];
   const products = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, vendorId: vendor.id }, select: { id: true, barcode: true } }) : [];
@@ -317,7 +344,7 @@ export async function buildInvoice({ vendor, input, order = null, point = null, 
       clientIdNumber: client.idNumber,
       clientEmail: client.email,
       client,
-      issuer: issuerSnapshot(vendor, settings),
+      issuer: issuerSnapshot(vendor, settings, showOwner),
       adjustments,
       totals,
       payment,
@@ -368,7 +395,7 @@ export function contentChanged(existing, built) {
 // La firma del cliente: la dibuja en el teléfono al emitir y es solo de ESTA factura (no queda guardada para el cliente: la próxima
 // vez firma de nuevo). Con la opción activada en los datos de facturación, sin ella no se emite. Si luego se cambian los montos o
 // los productos, la firma anterior ya no vale y hay que pedirla otra vez.
-export async function resolveClientSignature({ settings, clientSignature, existing = null, changed = false, remote = null }) {
+export async function resolveClientSignature({ settings, clientSignature, existing = null, changed = false, remote = null, saved = null }) {
   const mode = clientSignature?.mode ?? "NONE";
   // Firma pedida a distancia: la que el cliente ya envió desde su enlace (de este pedido y de estos mismos productos y montos).
   if (mode === "REMOTE" && remote) {
@@ -377,6 +404,12 @@ export async function resolveClientSignature({ settings, clientSignature, existi
     return { clientSignature: taken.clientSignature, clientSignedAt: taken.clientSignedAt, remoteRequestId: taken.requestId };
   }
   if (mode === "DRAWN") return { clientSignature: await signatureFromDataUrl(clientSignature.data), clientSignedAt: new Date() };
+  // La firma que este cliente ya dio a la tienda (autorizó usarla en sus compras relacionadas): se busca por su documento.
+  if (mode === "SAVED" && saved) {
+    const found = await findForClient(saved.vendorId, saved.clientIdNumber);
+    if (!found) throw new AppError("No hay una firma guardada de este cliente. Pídele que firme.", 400, { reason: "CLIENT_SIGNATURE_REQUIRED" });
+    return { clientSignature: Buffer.from(found.signature), clientSignedAt: found.signedAt };
+  }
   if (mode === "KEEP" && existing?.clientSignature && !changed) return { clientSignature: Buffer.from(existing.clientSignature), clientSignedAt: existing.clientSignedAt };
   if (settings.requireClientSignature) {
     throw new AppError(
@@ -433,6 +466,16 @@ export async function assertMatchesOrder({ vendor, orderId, input, rights }) {
   throw new AppError("La factura de un pedido debe coincidir con el pedido: no puedes cambiar productos, cantidades, precios ni descuentos. El intento quedó registrado y se avisó al administrador.", 403);
 }
 
+// La firma que el cliente dibuja al emitir queda guardada en la tienda: la usarán las garantías de ese pedido y sus facturas y
+// garantías futuras. Las de otro modo (a distancia, ya guardada, conservada) ya están guardadas o no son nuevas.
+async function keepDrawnClientSignature(tx, { vendor, input, invoice, orderId }) {
+  if (input.clientSignature?.mode !== "DRAWN" || !invoice.clientSignature) return;
+  await saveClientSignature(tx, {
+    vendorId: vendor.id, orderId, invoiceId: invoice.id, clientName: input.client.name, clientIdNumber: input.client.idNumber,
+    signature: invoice.clientSignature, signedAt: invoice.clientSignedAt ?? new Date(), source: "INVOICE_DRAWN",
+  });
+}
+
 export async function createInvoice({ vendor, input, order, point, rights, userId }) {
   await assertMatchesOrder({ vendor, orderId: order?.id, input, rights });
   const built = await buildInvoice({ vendor, input, order, point });
@@ -440,6 +483,7 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
   const { remoteRequestId, ...clientSign } = await resolveClientSignature({
     settings: built.settings, clientSignature: input.clientSignature,
     remote: order ? { vendorId: vendor.id, orderId: order.id, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
+    saved: { vendorId: vendor.id, clientIdNumber: input.client.idNumber },
   });
   // Un pedido ya descontó sus unidades al confirmarse: su factura nunca vuelve a descontar.
   const deduct = !order && !!input.deductStock;
@@ -457,6 +501,7 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
         include: { items: { orderBy: { position: "asc" } } },
       });
       if (remoteRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: remoteRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
+      await keepDrawnClientSignature(tx, { vendor, input, invoice, orderId: order?.id ?? null });
       // "Guardar esta firma": queda para las próximas.
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
         await tx.vendorInvoiceSettings.update({ where: { vendorId: vendor.id }, data: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });
@@ -495,6 +540,7 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
   const { remoteRequestId, ...clientSign } = await resolveClientSignature({
     settings: built.settings, clientSignature: input.clientSignature, existing, changed: contentChanged(existing, built),
     remote: existing.orderId ? { vendorId: vendor.id, orderId: existing.orderId, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
+    saved: { vendorId: vendor.id, clientIdNumber: input.client.idNumber },
   });
   const deduct = !order && !!input.deductStock;
   const extraPoint = usedPoint && !usedPoint.isMain ? await prisma.salePoint.findFirst({ where: { id: usedPoint.id, vendorId: vendor.id, isMain: false }, select: { id: true, name: true } }) : null;
@@ -516,6 +562,7 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
         include: { items: { orderBy: { position: "asc" } } },
       });
       if (remoteRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: remoteRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
+      await keepDrawnClientSignature(tx, { vendor, input, invoice, orderId: existing.orderId });
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
         await tx.vendorInvoiceSettings.upsert({ where: { vendorId: vendor.id }, create: { vendorId: vendor.id, signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole }, update: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });
       }

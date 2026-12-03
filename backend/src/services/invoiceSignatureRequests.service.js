@@ -9,6 +9,7 @@ import { computeInvoice } from "../lib/invoiceMath.js";
 import { contentFingerprint } from "../lib/invoiceFingerprint.js";
 import { signatureDataUrl, signatureFromDataUrl } from "./invoices.service.js";
 import { sendInvoiceSignatureRequestEmail } from "../lib/email.js";
+import { saveClientSignature, normalizeId } from "../lib/clientSignatures.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const REQUEST_DAYS = 7;
@@ -40,7 +41,7 @@ export async function createRequest({ vendor, order, input, email, userId }) {
   const request = await prisma.invoiceSignatureRequest.create({
     data: {
       tokenHash: hashOf(token), vendorId: vendor.id, orderId: order.id, requestedByUserId: userId ?? null,
-      clientName: input.client.name, email: email.toLowerCase(), contentHash: contentFingerprint(input.items, input.adjustments),
+      clientName: input.client.name, clientIdNumber: normalizeId(input.client.idNumber) || null, email: email.toLowerCase(), contentHash: contentFingerprint(input.items, input.adjustments),
       summary: summaryOf({ vendor, order, input }), expiresAt: new Date(Date.now() + REQUEST_DAYS * DAY_MS),
     },
   });
@@ -114,6 +115,8 @@ export async function signPublic(token, dataUrl, { ip, userAgent }) {
     data: { status: "SIGNED", signature, signedAt: new Date(), signedIp: ip ?? null, signedUserAgent: String(userAgent ?? "").slice(0, 300) || null },
   });
   if (!claimed.count) throw new AppError("Esta firma ya se envió o el enlace venció.", 409);
+  // Al firmar, el cliente autoriza usar su firma en las garantías de este pedido y en sus próximas facturas y garantías con la tienda.
+  await saveClientSignature(prisma, { vendorId: r.vendorId, orderId: r.orderId, clientName: r.clientName, clientIdNumber: r.clientIdNumber, signature, signedAt: new Date(), source: "REMOTE" }).catch(() => {});
   await prisma.vendorNotification
     .create({
       data: {

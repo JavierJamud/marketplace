@@ -11,7 +11,8 @@ import { useUnsavedGuard } from "../../../lib/unsavedGuard.jsx";
 import { SignatureModal } from "./SignatureModal.jsx";
 import { INVOICE_SETTINGS_KEY, todayInCuba } from "../../../lib/invoices.js";
 
-const FIELDS = ["legalName", "taxId", "companyCode", "license", "contractNumber", "bankDetails", "paymentTerms", "notes", "prefix", "signerName", "signerRole"];
+const ENTITY_TYPES = ["MIPYME", "TCP (trabajo por cuenta propia)", "Cooperativa no agropecuaria", "Empresa estatal", "Sociedad mercantil", "Persona natural"];
+const FIELDS = ["legalName", "taxId", "entityType", "companyCode", "license", "contractNumber", "bankDetails", "paymentTerms", "notes", "prefix", "signerName", "signerRole"];
 const draftFrom = (settings) => ({ ...Object.fromEntries(FIELDS.map((f) => [f, settings[f] ?? ""])), nextNumber: String(settings.nextNumber ?? 1) });
 const card = "mb-4 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-4 sm:p-5";
 const area = "w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3 text-body-md text-on-surface outline-none focus:border-tertiary-accent";
@@ -74,6 +75,12 @@ export function InvoiceSettingsForm({ data }) {
     onError: fail("No se pudo guardar."),
   });
 
+  const ownerData = useMutation({
+    mutationFn: async (value) => (await api.put("/vendor-invoices/settings", { showOwnerData: value })).data,
+    onSuccess: apply,
+    onError: fail("No se pudo guardar."),
+  });
+
   const clientSignature = useMutation({
     mutationFn: async (value) => (await api.put("/vendor-invoices/settings", { requireClientSignature: value })).data,
     onSuccess: apply,
@@ -101,7 +108,11 @@ export function InvoiceSettingsForm({ data }) {
             {!store.address && <p role="alert" className="mb-3 rounded-lg bg-[#fff1d6] px-3 py-2 text-[13px] text-[#4a3000]">Falta la dirección de la empresa: sin ella no puedes emitir facturas.</p>}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input label="Razón social" maxLength={160} value={form.legalName} onChange={set("legalName")} placeholder={store.companyName} />
-              <Input label="NIT o identificación fiscal" maxLength={40} value={form.taxId} onChange={set("taxId")} placeholder={store.taxId ?? ""} />
+              <Input label="NIT o número de identificación de la empresa" maxLength={40} value={form.taxId} onChange={set("taxId")} placeholder={store.taxId ?? "NIT o número de entidad"} />
+              <div>
+                <Input label="Tipo de entidad" list="inv-entity-types" maxLength={60} value={form.entityType} onChange={set("entityType")} placeholder="MIPYME, TCP..." />
+                <datalist id="inv-entity-types">{ENTITY_TYPES.map((t) => <option key={t} value={t} />)}</datalist>
+              </div>
               <Input label="Número de contrato de la empresa" maxLength={60} value={form.contractNumber} onChange={set("contractNumber")} />
               <Input label="Código de la empresa" maxLength={60} value={form.companyCode} onChange={set("companyCode")} />
               <Input label="Licencia o registro comercial" maxLength={60} value={form.license} onChange={set("license")} />
@@ -170,6 +181,20 @@ export function InvoiceSettingsForm({ data }) {
           </>
         )}
       </section>
+
+      {owner && (
+        <section className={card} aria-labelledby="inv-owner-data">
+          <div className="flex items-start justify-between gap-3">
+            <span className="min-w-0">
+              <h2 id="inv-owner-data" className="text-[16px] font-bold text-on-surface">Mis datos personales en la factura</h2>
+              <span className="block text-[12.5px] text-outline">
+                Encendido, la factura muestra el nombre y el carné del responsable de la tienda junto a los datos de la empresa. Apagado, solo muestra los de la empresa: nombre, dirección, número de identificación y tipo de entidad. También lo puedes cambiar en cada factura.
+              </span>
+            </span>
+            <ToggleSwitch isActive={settings.showOwnerData !== false} disabled={ownerData.isPending} onToggle={() => ownerData.mutate(settings.showOwnerData === false)} label="Mostrar mis datos personales en las facturas" />
+          </div>
+        </section>
+      )}
 
       {owner && (
         <section className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-[22px]" aria-labelledby="inv-client-sign-setting">

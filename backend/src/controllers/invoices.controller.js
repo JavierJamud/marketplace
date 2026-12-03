@@ -8,6 +8,7 @@ import { sendDocumentEmail } from "../lib/email.js";
 import { invoiceEmail, warrantyEmail } from "../templates/documentEmail.js";
 import { recordOrderEvent } from "../lib/orderEvents.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
+import { findForOrder, present as presentSignature } from "../lib/clientSignatures.js";
 
 // Bloque 29: factura/garantía solo tienen sentido sobre un pedido que
 // realmente se vendió (stock ya descontado en confirmOrderSale) — un
@@ -58,6 +59,8 @@ const warrantyBaseFields = {
   // el producto original se haya borrado/desactivado después del pedido.
   orderItemIds: z.array(z.string()).min(1, "Elige al menos un producto para la garantía."),
   warrantyDays: z.number().int().positive("Los días de garantía deben ser un número positivo."),
+  // Poner en el certificado la firma que el cliente dio a la tienda (la de este pedido o la de sus compras anteriores).
+  useClientSignature: z.boolean().default(true),
 };
 const warrantySchema = z.object(warrantyBaseFields);
 const warrantyEmailSchema = z.object({ ...warrantyBaseFields, sendTo: z.string().email("Ingresa un correo válido.") });
@@ -124,6 +127,19 @@ export async function emailInvoice(req, res) {
   res.status(201).json({ ok: true });
 }
 
+// La firma del cliente para el certificado: la que dio en este pedido o, si no, la última suya en la tienda.
+async function warrantySignature(vendor, order, wanted) {
+  if (!wanted) return null;
+  const found = await findForOrder(vendor.id, order);
+  return found ? { image: Buffer.from(found.signature), signedAt: found.signedAt, name: found.clientName, idNumber: found.clientIdNumber } : null;
+}
+
+// ¿Hay una firma guardada para el pedido? La ventana de la garantía la muestra antes de generarla.
+export async function getOrderClientSignature(req, res) {
+  const { vendor, order } = await loadConfirmedOrderForVendor(req.user.id, req.params.id);
+  res.json({ signature: presentSignature(await findForOrder(vendor.id, order)) });
+}
+
 function selectWarrantyItems(order, orderItemIds) {
   const selected = order.items.filter((i) => orderItemIds.includes(i.id));
   if (selected.length === 0) throw new AppError("Ninguno de los productos elegidos pertenece a este pedido.", 400);
@@ -155,7 +171,7 @@ export async function downloadWarranty(req, res) {
   assertWarrantySectionComplete(vendor);
   const items = selectWarrantyItems(order, data.orderItemIds);
 
-  const pdfBuffer = await generateWarrantyPdf({ vendor, order, items: pdfItemsFrom(items), warrantyDays: data.warrantyDays, customer: resolveCustomer(data, order), ...(await pdfContext(order)) });
+  const pdfBuffer = await generateWarrantyPdf({ vendor, order, items: pdfItemsFrom(items), warrantyDays: data.warrantyDays, customer: resolveCustomer(data, order), clientSignature: await warrantySignature(vendor, order, data.useClientSignature), ...(await pdfContext(order)) });
   await recordDocumentMovement(req, { vendor, order, type: "WARRANTY_DOWNLOADED", action: "warranty_generated", description: "Generó la garantía", detail: `${data.warrantyDays} días` });
 
   res.setHeader("Content-Type", "application/pdf");
@@ -172,7 +188,7 @@ export async function emailWarranty(req, res) {
   const items = selectWarrantyItems(order, data.orderItemIds);
   const customer = resolveCustomer(data, order);
 
-  const pdfBuffer = await generateWarrantyPdf({ vendor, order, items: pdfItemsFrom(items), warrantyDays: data.warrantyDays, customer, ...(await pdfContext(order)) });
+  const pdfBuffer = await generateWarrantyPdf({ vendor, order, items: pdfItemsFrom(items), warrantyDays: data.warrantyDays, customer, clientSignature: await warrantySignature(vendor, order, data.useClientSignature), ...(await pdfContext(order)) });
   const { subject, html } = await warrantyEmail({ vendor, order, customerName: customer.name, warrantyDays: data.warrantyDays });
 
   const result = await sendDocumentEmail({
