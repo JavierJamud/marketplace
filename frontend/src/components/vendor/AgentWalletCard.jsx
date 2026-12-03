@@ -4,7 +4,7 @@ import toast from "../../lib/toast.jsx";
 import { formatPrice } from "../../lib/format.js";
 import { Button } from "../ui/Button.jsx";
 
-const KIND = { COMMISSION: "Comisión", REVERSAL: "Pedido anulado", PAYOUT: "Pago recibido", ADJUSTMENT: "Ajuste de la tienda", BLOCKED: "Comisión no acreditada" };
+const KIND = { COMMISSION: "Comisión", FUNDS: "Fondos de la tienda", REVERSAL: "Pedido anulado", PAYOUT: "Pago recibido", ADJUSTMENT: "Ajuste de la tienda", BLOCKED: "Comisión no acreditada" };
 const REQ_STATUS = {
   PENDING: { label: "Esperando a la tienda", style: { background: "rgba(255,159,0,0.2)", color: "#7a4a00" } },
   PAID: { label: "Pagado", style: { background: "rgba(12,174,83,0.12)", color: "#087A38" } },
@@ -42,7 +42,7 @@ export function WalletHistory({ entries }) {
             </p>
           )}
           {e.note && <p className="mt-0.5 text-[12.5px] text-on-surface-variant">{e.note}</p>}
-          {(e.kind === "PAYOUT" || e.kind === "ADJUSTMENT") && <p className="mt-0.5 text-[11.5px] text-outline">Registrado por {e.registeredBy ?? "la tienda"}</p>}
+          {(e.kind === "PAYOUT" || e.kind === "ADJUSTMENT" || e.kind === "FUNDS") && <p className="mt-0.5 text-[11.5px] text-outline">Registrado por {e.registeredBy ?? "la tienda"}</p>}
         </li>
       ))}
     </ul>
@@ -98,18 +98,20 @@ export function AgentBalances() {
   });
 
   if (!data) return null;
-  const { balances, requests } = data;
-  const canAsk = balances.some((b) => b.available > 0);
+  const { balances, requests, payoutDay } = data;
+  const payoutOpen = payoutDay?.open !== false;
+  const canAsk = payoutOpen && balances.some((b) => b.available > 0);
   const groups = groupRequests(requests);
 
   return (
     <div>
       {balances.length === 0 ? (
         <p className="rounded-xl border border-dashed border-outline-variant p-5 text-[13.5px] text-on-surface-variant">
-          Todavía no tienes comisiones. Ganas cuando un pedido atendido por ti llega a Entregado y el producto paga comisión.
+          Todavía no tienes comisiones. {data.commissionPercent > 0 ? `Ganas el ${data.commissionPercent} % de cada venta hecha con tu código cuando el pedido llega a Entregado.` : "Ganas cuando un pedido atendido por ti llega a Entregado."}
         </p>
       ) : (
         <div className="mb-3 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-4">
+          {data.commissionPercent > 0 && <p className="mb-2 text-[12.5px] font-semibold text-on-surface-variant">Ganas el {data.commissionPercent} % de cada venta hecha con tu código.</p>}
           <ul className="mb-3 divide-y divide-surface-container-high">
             {balances.map((b) => (
               <li key={b.currency} className="py-2">
@@ -132,7 +134,11 @@ export function AgentBalances() {
             {request.isPending ? "Enviando..." : "Pedir todo mi fondo"}
           </Button>
           <p className="mt-2 text-[12px] text-outline">
-            {canAsk ? "Pides el total de todas tus monedas de una vez. La tienda te lo paga y lo registra." : "No tienes saldo libre para pedir ahora."}
+            {canAsk
+              ? "Pides el total de todas tus monedas de una vez. La tienda te lo paga y lo registra."
+              : !payoutOpen
+                ? `El fondo se pide los sábados. El próximo: ${payoutDay.nextLabel}. Te avisamos por WhatsApp ese día.`
+                : "No tienes saldo libre para pedir ahora."}
           </p>
           {balances.some((b) => b.processing > 0) && (
             <p className="mt-2 text-[12px] text-outline">

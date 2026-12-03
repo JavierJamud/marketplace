@@ -4,7 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity } from "../lib/activityLog.js";
-import { addEntries, assertWalletIntact, lockStaff, moneyText, round2, tamperedEntries, walletBalances } from "../lib/agentWallet.js";
+import { addEntries, assertWalletIntact, lockStaff, moneyText, payoutWindow, round2, tamperedEntries, walletBalances } from "../lib/agentWallet.js";
 import { sendStaffPayoutRequestEmail, sendStaffPayoutResolvedEmail } from "../lib/email.js";
 
 // Billetera del agente: lo que gana por sus ventas, en cada moneda, con su historial; y la solicitud de pago.
@@ -46,8 +46,11 @@ async function walletOf(vendorStaffId, { entriesTake = 100, withIntegrity = fals
     prisma.staffWalletEntry.findMany({ where: { vendorStaffId }, orderBy: { createdAt: "desc" }, take: entriesTake }),
     prisma.staffPayoutRequest.findMany({ where: { vendorStaffId }, orderBy: { createdAt: "desc" }, take: 40 }),
   ]);
+  const own = await prisma.vendorStaff.findUnique({ where: { id: vendorStaffId }, select: { commissionPercent: true } });
   return {
+    commissionPercent: own?.commissionPercent != null ? Number(own.commissionPercent) : null,
     balances,
+    payoutDay: payoutWindow(),
     entries: await presentEntries(entries),
     requests: requests.map(presentRequest),
     ...(withIntegrity ? { integrity: { ok: (await tamperedEntries(vendorStaffId)).length === 0 } } : {}),
@@ -68,13 +71,16 @@ export async function getMyWalletSummary(req, res) {
     walletBalances(staff.id),
     prisma.staffPayoutRequest.count({ where: { vendorStaffId: staff.id, status: "PENDING" } }),
   ]);
-  res.json({ balances, hasPendingRequest: pendingBatches > 0 });
+  res.json({ balances, payoutDay: payoutWindow(), hasPendingRequest: pendingBatches > 0 });
 }
 
 // Pide TODO el fondo de una vez: una solicitud por cada moneda con saldo disponible, agrupadas bajo un mismo envío. La tienda las
 // atiende juntas. El monto lo calcula el servidor con el saldo del libro: el agente no escribe ninguna cifra.
 export async function requestPayoutAll(req, res) {
   const staff = await myStaff(req);
+  // El fondo se pide solo los sábados: el resto de la semana se ve, pero no se pide.
+  const window = payoutWindow();
+  if (!window.open) throw new AppError(`Los pagos se piden los sábados. Podrás pedir el tuyo el ${window.nextLabel}.`, 409, { reason: "PAYOUT_CLOSED", nextLabel: window.nextLabel });
   const created = await prisma.$transaction(async (tx) => {
     await lockStaff(tx, staff.id);
     await assertWalletIntact(staff.id, { db: tx, AppErrorClass: AppError });
@@ -182,6 +188,60 @@ export async function getStaffWallet(req, res) {
   const staff = await prisma.vendorStaff.findFirst({ where: { id: req.params.id, vendorId: vendor.id }, select: { id: true, agentCode: true } });
   if (!staff) throw new AppError("Usuario no encontrado.", 404);
   res.json({ ...(await walletOf(staff.id, { entriesTake: 200, withIntegrity: true })), agentCode: staff.agentCode });
+}
+
+// Fondos manuales: la tienda le suma dinero a un usuario (un bono, un pago por adelantado, una venta fuera del sistema). Quedan
+// disponibles al instante, sin el plazo de reclamo de las comisiones, con su nota y a nombre de quien los registró.
+const fundsSchema = z.object({
+  currency: z.string().trim().min(1).max(12),
+  amount: z.number().positive("El monto tiene que ser mayor que cero.").max(100_000_000, "El monto es demasiado grande."),
+  note: z.string().trim().min(3, "Escribe para qué son estos fondos.").max(300),
+});
+
+export async function addFunds(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const data = fundsSchema.parse(req.body);
+  const staff = await prisma.vendorStaff.findFirst({ where: { id: req.params.id, vendorId: vendor.id }, include: { user: { select: { fullName: true } } } });
+  if (!staff) throw new AppError("Usuario no encontrado.", 404);
+  const amount = round2(data.amount);
+  const currency = data.currency.toUpperCase();
+  await prisma.$transaction(async (tx) => {
+    await lockStaff(tx, staff.id);
+    await assertWalletIntact(staff.id, { db: tx, AppErrorClass: AppError });
+    await addEntries([{ vendorStaffId: staff.id, vendorId: vendor.id, kind: "FUNDS", currency, amount, note: data.note, createdById: req.user.id }], tx);
+  });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "staff_wallet_funds_added", description: `Agregó ${moneyText(amount, currency)} a la billetera de ${staff.user.fullName}: ${data.note}`, meta: { staffId: staff.id } });
+  res.status(201).json(await walletOf(staff.id, { entriesTake: 200, withIntegrity: true }));
+}
+
+// Cuánto tiene acumulado cada usuario del equipo (para la tienda y para la administración): comisión, en proceso, disponible y pedido.
+export async function teamWallets(vendorId) {
+  const staff = await prisma.vendorStaff.findMany({
+    where: { vendorId, OR: [{ staffType: "SALES_AGENT" }, { walletEntries: { some: {} } }] },
+    select: { id: true, agentCode: true, isActive: true, commissionPercent: true, user: { select: { fullName: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  const rows = [];
+  for (const s of staff) {
+    rows.push({
+      staffId: s.id, name: s.user.fullName, agentCode: s.agentCode, isActive: s.isActive,
+      commissionPercent: s.commissionPercent != null ? Number(s.commissionPercent) : null,
+      balances: await walletBalances(s.id),
+    });
+  }
+  return rows;
+}
+
+export async function listTeamWallets(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  res.json({ team: await teamWallets(vendor.id) });
+}
+
+// La administración consulta lo mismo de cualquier tienda.
+export async function adminListTeamWallets(req, res) {
+  const vendor = await prisma.vendor.findUnique({ where: { id: req.params.id }, select: { id: true } });
+  if (!vendor) throw new AppError("Tienda no encontrada.", 404);
+  res.json({ team: await teamWallets(vendor.id) });
 }
 
 const adjustSchema = z.object({

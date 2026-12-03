@@ -9,6 +9,8 @@ import { Button } from "../ui/Button.jsx";
 import { Input } from "../ui/Input.jsx";
 import { Select } from "../ui/Select.jsx";
 import { PhoneInput } from "../ui/PhoneInput.jsx";
+import { IdentityFields, InvoiceDataNotice } from "../checkout/IdentityFields.jsx";
+import { isValidId } from "../../lib/idDocument.js";
 
 // Registrar un pedido que no llegó por el carrito (llamada, WhatsApp, venta en persona).
 // mode "owner": la tienda lo registra y se crea de una vez (puede decir qué agente atendió la venta).
@@ -23,7 +25,11 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
   });
   const { data: provinces } = useQuery({ queryKey: ["provinces"], queryFn: async () => (await api.get("/locations/provinces")).data.provinces });
 
-  const [form, setForm] = useState({ customerName: "", customerPhone: "", customerEmail: "", provinceId: "", municipalityId: "", address: "", channel: "", agentId: "" });
+  const [form, setForm] = useState({
+    customerName: "", customerPhone: "", customerEmail: "", provinceId: "", municipalityId: "", address: "", channel: "", agentId: "",
+    // Documento de quien recibe (va en la factura): el del cliente, o el de otra persona si recibe ella.
+    idType: "CU_ID", idNumber: "", forSomeoneElse: false, recipientName: "", recipientPhone: "", recipientIdType: "CU_ID", recipientIdNumber: "",
+  });
   const [lines, setLines] = useState([{ productId: "", quantity: 1, size: "" }]);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
@@ -58,6 +64,9 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
         customerName: form.customerName.trim(),
         customerPhone: form.customerPhone,
         customerEmail: form.customerEmail.trim() || undefined,
+        ...(form.forSomeoneElse
+          ? { recipientName: form.recipientName.trim(), recipientPhone: form.recipientPhone, recipientIdType: form.recipientIdType, recipientIdNumber: form.recipientIdNumber.replace(/\s+/g, "").toUpperCase() }
+          : { customerIdType: form.idType, customerIdNumber: form.idNumber.replace(/\s+/g, "").toUpperCase() }),
         shippingProvinceId: form.provinceId || undefined,
         shippingMunicipalityId: form.municipalityId || undefined,
         shippingAddress: [municipalityName, form.address.trim()].filter(Boolean).join(", ") || undefined,
@@ -78,7 +87,10 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
 
   const lineErrors = lines.some((l) => l.productId && (productOf(l.productId)?.sizes?.length ?? 0) > 0 && !l.size);
   const ready =
-    form.customerName.trim().length > 1 && /^\+\d{7,15}$/.test(form.customerPhone) && !!channel && !!form.provinceId && form.address.trim().length > 2 &&
+    form.customerName.trim().length > 1 && /^\+\d{7,15}$/.test(form.customerPhone) && !!channel &&
+    (form.forSomeoneElse
+      ? form.recipientName.trim().length > 1 && /^\+\d{7,15}$/.test(form.recipientPhone) && isValidId(form.recipientIdType, form.recipientIdNumber)
+      : isValidId(form.idType, form.idNumber)) && !!form.provinceId && form.address.trim().length > 2 &&
     lines.some((l) => l.productId) && !lineErrors && Number(lines.find((l) => l.productId)?.quantity) > 0;
 
   return (
@@ -106,6 +118,34 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
             <Input label="Nombre del cliente" value={form.customerName} onChange={(e) => set({ customerName: e.target.value })} />
             <PhoneInput label="Teléfono del cliente" value={form.customerPhone} onChange={(v) => set({ customerPhone: v })} anyCountry />
             <Input label="Correo del cliente (opcional)" type="email" value={form.customerEmail} onChange={(e) => set({ customerEmail: e.target.value })} />
+
+            <fieldset className="flex flex-col gap-3 rounded-xl border border-surface-container-high p-3">
+              <legend className="px-1 text-[13px] font-bold text-on-surface">¿Quién recibe el pedido?</legend>
+              <InvoiceDataNotice forOther={form.forSomeoneElse} staff />
+              <div role="radiogroup" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {[[false, "Lo recibe el cliente"], [true, "Otra persona"]].map(([value, text]) => (
+                  <button
+                    key={text}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.forSomeoneElse === value}
+                    onClick={() => set({ forSomeoneElse: value })}
+                    className={`min-h-11 rounded-lg border-2 px-3 text-left text-[13.5px] font-semibold ${form.forSomeoneElse === value ? "border-primary bg-primary/[0.04] text-on-surface" : "border-outline-variant text-on-surface-variant"}`}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+              {form.forSomeoneElse ? (
+                <>
+                  <Input label="Nombre y apellido de quien recibe" value={form.recipientName} onChange={(e) => set({ recipientName: e.target.value })} />
+                  <PhoneInput label="Teléfono de quien recibe" value={form.recipientPhone} onChange={(v) => set({ recipientPhone: v })} anyCountry />
+                  <IdentityFields id="mo-recibe-documento" who="de quien recibe" type={form.recipientIdType} number={form.recipientIdNumber} onChange={({ type, number }) => set({ recipientIdType: type, recipientIdNumber: number })} />
+                </>
+              ) : (
+                <IdentityFields id="mo-documento" who="del cliente" type={form.idType} number={form.idNumber} onChange={({ type, number }) => set({ idType: type, idNumber: number })} />
+              )}
+            </fieldset>
 
             <fieldset className="flex flex-col gap-2.5 rounded-xl border border-surface-container-high p-3">
               <legend className="px-1 text-[13px] font-bold text-on-surface">Productos</legend>

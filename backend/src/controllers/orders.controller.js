@@ -28,7 +28,7 @@ import { getOrderFollowUpPolicy } from "./settings.controller.js";
 import { projectedAutoCancelAt, reactivateBlocker, reactivateAutoCancelledOrder, resolveOrderNotices } from "../services/orderFollowUp.service.js";
 import { assertVendorAcceptsOrders } from "../services/planBilling.service.js";
 import { findAgentByCode } from "../lib/agentCode.js";
-import { ruleFromProduct, syncOrderCommissions } from "../lib/agentWallet.js";
+import { ruleForAgent, syncOrderCommissions } from "../lib/agentWallet.js";
 
 // Transiciones válidas de estado de pedido — no se puede saltar pasos
 // (ej. de NEW directo a DELIVERED) ni revivir un pedido terminal.
@@ -127,6 +127,20 @@ function assertValidId(type, number, whose) {
   }
 }
 
+// La factura necesita el documento de quien recibe el pedido: si recibe otra persona, el suyo (con su nombre y teléfono, los tres
+// juntos); si recibe quien compra, el de quien compra. Sin él no se crea el pedido: la tienda no tendría que pedirlo después.
+// `self`: cómo se nombra a quien compra en el aviso ("tuyo" en el carrito, "del cliente" cuando lo registra la tienda).
+export function assertOrderIdentity(data, { self = "tuyo" } = {}) {
+  if (data.recipientName || data.recipientPhone || data.recipientIdNumber) {
+    if (!data.recipientName || !data.recipientPhone) throw new AppError("Completa el nombre y el teléfono de quien recibe.", 400);
+    assertValidId(data.recipientIdType, data.recipientIdNumber, "de quien recibe");
+    data.customerIdType = undefined;
+    data.customerIdNumber = undefined;
+  } else {
+    assertValidId(data.customerIdType, data.customerIdNumber, self);
+  }
+}
+
 // En el pedido se guarda en mayúsculas (COD, ONLINE, CASH, TABLE...), como siempre.
 export const channelFor = (code) => code.toUpperCase();
 
@@ -142,16 +156,7 @@ export async function createOrder(req, res) {
     throw new AppError("Estás con una cuenta de vendedor o de administración. Para comprar, cierra sesión y entra con tu cuenta de cliente.", 403, { notCustomer: true });
   }
   const data = createOrderSchema.parse(req.body);
-  // La factura necesita el documento de quien recibe el pedido: si recibe otra persona, el suyo (con su nombre y teléfono, los tres
-  // juntos); si recibe quien compra, el de quien compra. Sin él no se crea el pedido: la tienda no tendría que pedirlo después.
-  if (data.recipientName || data.recipientPhone || data.recipientIdNumber) {
-    if (!data.recipientName || !data.recipientPhone) throw new AppError("Completa el nombre y el teléfono de quien recibe.", 400);
-    assertValidId(data.recipientIdType, data.recipientIdNumber, "de quien recibe");
-    data.customerIdType = undefined;
-    data.customerIdNumber = undefined;
-  } else {
-    assertValidId(data.customerIdType, data.customerIdNumber, "tuyo");
-  }
+  assertOrderIdentity(data);
 
   // Autenticación opcional: si viene una sesión viva, asocia el pedido al cliente (ver resolveSessionUser: el token
   // de reto 2FA o el de una sesión cerrada no cuentan, así nadie gasta puntos ajenos sin el segundo factor).
@@ -392,6 +397,10 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   // manipulación. Bloque 55: si el producto tiene precios por cantidad
   // (mayoreo), acá se resuelve el precio POR UNIDAD real según la cantidad
   // pedida — nunca el precio de 1 unidad a secas ni uno que mande el cliente.
+  // Comisión del agente: el porcentaje que la tienda le definió a esa persona (de lo que vende con su código). Sin porcentaje
+  // definido (usuarios anteriores) sigue valiendo la comisión de cada producto.
+  const agentPercent = agent ? (await prisma.vendorStaff.findUnique({ where: { id: agent.id }, select: { commissionPercent: true } }))?.commissionPercent : null;
+  const ruleFor = (product) => (agent ? ruleForAgent(agentPercent, product) : null);
   const orderItems = data.items.map((i) => {
     const product = productById[i.productId];
     return {
@@ -402,8 +411,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
       quantity: i.quantity,
       selectedOptions: i.selectedOptions ?? null,
       size: i.size ?? null,
-      // Con agente, la comisión del producto tal como está hoy queda guardada en la línea: cambiarla después no toca esta venta.
-      ...(agent && ruleFromProduct(product) ? { commissionRule: ruleFromProduct(product) } : {}),
+      // Con agente, su porcentaje tal como está hoy queda guardado en la línea: cambiarlo después no toca esta venta.
+      ...(ruleFor(product) ? { commissionRule: ruleFor(product) } : {}),
     };
   });
   const subtotal = orderItems.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);

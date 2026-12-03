@@ -6,6 +6,7 @@ import * as adminOrders from "../controllers/adminOrders.controller.js";
 import { Router } from "express";
 import * as supportAccess from "../controllers/supportAccess.controller.js";
 import * as adminController from "../controllers/admin.controller.js";
+import * as agentWalletController from "../controllers/agentWallet.controller.js";
 import * as announcementsController from "../controllers/announcements.controller.js";
 import * as campaignsController from "../controllers/campaigns.controller.js";
 import * as integrationsController from "../controllers/integrations.controller.js";
@@ -135,6 +136,7 @@ router.get("/vendors/:id/table-orders", adminController.getVendorTableOrders);
 // vendedor"): mismas capacidades de vendorStaff.routes.js, tomando el
 // vendorId/staffId de la URL en vez de resolverlo del propio dueño.
 router.get("/vendors/:id/staff", adminController.listVendorStaff);
+router.get("/vendors/:id/staff-wallets", agentWalletController.adminListTeamWallets);
 router.patch("/vendor-staff/:id", requireActionCode("VENDOR_CHANGE"), adminController.updateVendorStaffByAdmin);
 router.post("/vendor-staff/:id/reset-password", requireActionCode("ACCOUNT_ACCESS_CHANGE"), adminController.resetVendorStaffPasswordByAdmin);
 router.get("/vendor-staff/:id/activity", adminController.getVendorStaffActivityByAdmin);

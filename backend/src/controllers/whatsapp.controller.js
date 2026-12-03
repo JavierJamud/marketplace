@@ -17,7 +17,10 @@ const PER_ACCOUNT_HOURLY = 15;
 
 // "staff-invite": el número de alguien a quien la tienda va a dar de alta (todavía no es usuario); lo pide el dueño con `phone`.
 // `ask`: solo para "staff-invite". La plataforma le escribe al número y la persona responde ACEPTAR o RECHAZAR (en vez de enviar un código).
-const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff", "staff-invite"]), staffId: z.string().max(40).optional(), phone: z.string().max(30).optional(), ask: z.boolean().optional() });
+const targetSchema = z.object({ target: z.enum(["user", "vendor", "staff", "staff-invite"]), staffId: z.string().max(40).optional(), phone: z.string().max(30).optional(), ask: z.boolean().optional(), long: z.boolean().optional() });
+
+// Horas que vale el código que la tienda le pasa a una persona de su equipo (la ventana de conversación de WhatsApp es de 24 h).
+const LONG_HOURS = 24;
 
 
 // A quién se le confirma el número: la cuenta que hizo la solicitud, o la tienda de la que esa cuenta es dueña.
@@ -96,9 +99,11 @@ export async function getStatus(req, res) {
 }
 
 export async function startVerification(req, res) {
-  const { target, staffId, phone, ask } = targetSchema.parse(req.body);
+  const { target, staffId, phone, ask, long } = targetSchema.parse(req.body);
   const subject = await subjectOf(req, target, staffId, phone);
   if (!subject.phone) throw new AppError("Primero guarda un número de teléfono.", 400);
+  // El código largo (24 horas, con el mensaje listo para mandárselo a la persona) lo pide el dueño para alguien de su equipo.
+  const longCode = !!long && subject.target === "STAFF" && req.user.role === "VENDOR";
   // Un usuario nuevo no puede usar un número que ya tiene otra cuenta ni uno de la lista negra: se dice antes de pedir el código.
   if (subject.target === "STAFF_INVITE") {
     await assertNotBlacklisted({ phone: subject.phone });
@@ -140,16 +145,38 @@ export async function startVerification(req, res) {
   }
 
   const code = newCode();
+  const minutes = longCode ? LONG_HOURS * 60 : CODE_MINUTES;
   const verification = await prisma.whatsappVerification.create({
     data: {
       target: subject.target, userId: subject.userId, vendorId: subject.vendorId, phone: subject.phone,
-      codeHash: hashCode(code), expiresAt: new Date(Date.now() + CODE_MINUTES * 60 * 1000),
+      codeHash: hashCode(code), expiresAt: new Date(Date.now() + minutes * 60 * 1000),
     },
   });
   const platformPhone = normalizePhone(session.phone);
   // El mensaje ya va escrito: en WhatsApp la persona solo toca Enviar.
   const link = `https://wa.me/${platformPhone.slice(1)}?text=${encodeURIComponent(`Verificar mi WhatsApp: ${code}`)}`;
-  res.json({ id: verification.id, code, phone: subject.phone, platformPhone, link, expiresInSec: CODE_MINUTES * 60 });
+  const out = { id: verification.id, code, phone: subject.phone, platformPhone, link, expiresInSec: minutes * 60 };
+  if (longCode) {
+    // Lo que la tienda le manda a la persona (desde su propio WhatsApp, por ejemplo) para que ella nos envíe el código.
+    const [person, vendor] = await Promise.all([
+      prisma.user.findUnique({ where: { id: subject.userId }, select: { fullName: true } }),
+      prisma.vendor.findUnique({ where: { id: subject.vendorId }, select: { companyName: true } }),
+    ]);
+    const first = (person?.fullName ?? "").trim().split(/\s+/)[0] || "hola";
+    const message = [
+      `Hola ${first}, soy de ${vendor?.companyName ?? "la tienda"}. Para recibir tus avisos por WhatsApp en Baznova, envía este mensaje al número de Baznova ${platformPhone}, desde este mismo WhatsApp:`,
+      "",
+      `Verificar mi WhatsApp: ${code}`,
+      "",
+      `Tienes ${LONG_HOURS} horas. O toca este enlace y solo pulsa Enviar: ${link}`,
+    ].join("\n");
+    out.long = true;
+    out.hours = LONG_HOURS;
+    out.message = message;
+    // Abre WhatsApp con ese texto hacia la persona, para mandárselo desde el teléfono de la tienda.
+    out.personLink = `https://wa.me/${subject.phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`;
+  }
+  res.json(out);
 }
 
 // Cómo va una verificación. La pantalla pregunta cada pocos segundos mientras espera el mensaje.

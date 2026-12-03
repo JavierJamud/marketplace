@@ -97,6 +97,20 @@ export function StaffWalletSection({ staffId }) {
   const { data } = useQuery({ queryKey: ["staff-wallet", staffId], queryFn: async () => (await api.get(`/vendor-staff/${staffId}/wallet`)).data });
   const [adjusting, setAdjusting] = useState(false);
   const [form, setForm] = useState({ currency: "", amount: "", note: "" });
+  // Fondos manuales: dinero que la tienda le suma a la persona, disponible al instante.
+  const [adding, setAdding] = useState(false);
+  const [funds, setFunds] = useState({ currency: "", amount: "", note: "" });
+  const addFunds = useMutation({
+    mutationFn: async () => (await api.post(`/vendor-staff/${staffId}/wallet/funds`, { currency: funds.currency.trim().toUpperCase(), amount: Number(funds.amount), note: funds.note.trim() })).data,
+    onSuccess: () => {
+      toast.success("Fondos agregados.", "Ya están disponibles en su billetera.");
+      setAdding(false);
+      setFunds({ currency: "", amount: "", note: "" });
+      queryClient.invalidateQueries({ queryKey: ["staff-wallet", staffId] });
+      queryClient.invalidateQueries({ queryKey: ["team-funds"] });
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudieron agregar los fondos."),
+  });
 
   const adjust = useMutation({
     mutationFn: async () => (await api.post(`/vendor-staff/${staffId}/wallet/adjust`, { currency: form.currency.trim().toUpperCase(), amount: Number(form.amount), note: form.note.trim() })).data,
@@ -119,9 +133,14 @@ export function StaffWalletSection({ staffId }) {
       )}
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="text-[14px] font-bold text-on-surface">Billetera de comisiones</h4>
-        <button type="button" onClick={() => setAdjusting((v) => !v)} className="min-h-11 px-1 text-[12.5px] font-bold text-tertiary-accent">
-          {adjusting ? "Cerrar ajuste" : "Hacer un ajuste"}
-        </button>
+        <div className="flex flex-wrap items-center justify-end gap-x-3">
+          <button type="button" onClick={() => { setAdding((v) => !v); setAdjusting(false); }} className="min-h-11 px-1 text-[12.5px] font-bold text-tertiary-accent">
+            {adding ? "Cerrar" : "Agregar fondos"}
+          </button>
+          <button type="button" onClick={() => { setAdjusting((v) => !v); setAdding(false); }} className="min-h-11 px-1 text-[12.5px] font-bold text-tertiary-accent">
+            {adjusting ? "Cerrar ajuste" : "Hacer un ajuste"}
+          </button>
+        </div>
       </div>
       {data.balances.length > 0 ? (
         <ul className="mb-3 flex flex-wrap gap-2">
@@ -139,6 +158,23 @@ export function StaffWalletSection({ staffId }) {
         </ul>
       ) : (
         <p className="mb-3 text-[13px] text-on-surface-variant">Todavía no ha ganado comisiones.</p>
+      )}
+
+      {adding && (
+        <div className="mb-3 rounded-xl border border-surface-container-high p-3.5">
+          <p className="mb-2 text-[12.5px] text-on-surface-variant">Suma dinero a su billetera. Queda disponible al instante, sin esperar el plazo de reclamo, y en su historial con tu nota.</p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Input label="Moneda" value={funds.currency} onChange={(e) => setFunds({ ...funds, currency: e.target.value })} placeholder="CUP, USD..." />
+            <Input label="Monto" type="number" min="0" step="0.01" inputMode="decimal" value={funds.amount} onChange={(e) => setFunds({ ...funds, amount: e.target.value })} />
+          </div>
+          <label className="mt-2.5 block">
+            <span className="mb-1 block text-label-md text-on-surface-variant">Para qué son (obligatorio)</span>
+            <textarea value={funds.note} maxLength={300} rows={2} onChange={(e) => setFunds({ ...funds, note: e.target.value })} className="w-full rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 text-[14px] outline-none focus:border-primary-container" />
+          </label>
+          <Button className="mt-3" size="sm" disabled={!funds.currency.trim() || !(Number(funds.amount) > 0) || funds.note.trim().length < 3 || addFunds.isPending} onClick={() => addFunds.mutate()}>
+            {addFunds.isPending ? "Agregando..." : "Agregar fondos"}
+          </Button>
+        </div>
       )}
 
       {adjusting && (

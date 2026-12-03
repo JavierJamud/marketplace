@@ -267,8 +267,9 @@ export async function generateInvoiceDocument(invoice, { preview = false, events
   const colW = (W - 24) / 3;
   const blocks = [
     { title: "Emite", rows: [["Nombre", invoice.signerName], ["Cargo", invoice.signerRole]], signature: invoice.signature },
-    { title: "Entrega", rows: [["Nombre", delivery.deliveredByName], ["CI", delivery.deliveredById], ["Cargo", delivery.deliveredByRole]] },
-    { title: "Recibe", rows: [["Nombre", delivery.receivedByName || (invoice.clientSignature ? invoice.clientName : null)], ["CI", delivery.receivedById], ["Cargo", delivery.receivedByRole]], signature: invoice.clientSignature, signedAt: invoice.clientSignedAt },
+    // Quien entrega firma por su propio enlace (no es la firma del dueño). Quien recibe no lleva cargo: solo recibe.
+    { title: "Entrega", rows: [["Nombre", delivery.deliveredByName], ["CI", delivery.deliveredById], ["Tel.", delivery.deliveredByPhone], ["Cargo", delivery.deliveredByRole]], signature: invoice.delivererSignature, signedAt: invoice.delivererSignedAt },
+    { title: "Recibe", rows: [["Nombre", delivery.receivedByName || (invoice.clientSignature ? invoice.clientName : null)], ["CI", delivery.receivedById], ["Tel.", delivery.receivedByPhone]], signature: invoice.clientSignature, signedAt: invoice.clientSignedAt },
   ];
   blocks.forEach((b, i) => {
     const x = M + i * (colW + 12);
@@ -282,7 +283,7 @@ export async function generateInvoiceDocument(invoice, { preview = false, events
     const lineY = sy + sigH - 22;
     if (b.signature) doc.image(Buffer.from(b.signature), x + 6, lineY - 50, { fit: [colW - 12, 48], align: "center", valign: "bottom" });
     doc.moveTo(x, lineY).lineTo(x + colW, lineY).lineWidth(0.9).strokeColor(accent).stroke();
-    doc.font("Helvetica-Bold").fontSize(8.5).fillColor(INK).text(b.title === "Recibe" ? (b.signedAt ? `Firma digital del cliente · ${dayTime(b.signedAt)}` : "Firma y fecha") : "Firma", x, lineY + 5, { width: colW, lineBreak: false, ellipsis: true });
+    doc.font("Helvetica-Bold").fontSize(8.5).fillColor(INK).text(b.signedAt ? `Firma digital · ${dayTime(b.signedAt)}` : b.title === "Recibe" ? "Firma y fecha" : "Firma", x, lineY + 5, { width: colW, lineBreak: false, ellipsis: true });
   });
   doc.y = sy + sigH;
 

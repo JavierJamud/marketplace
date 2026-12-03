@@ -3,7 +3,7 @@ import { orderTotalLabel, orderPointText } from "../../lib/shipping.js";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
-import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock, Plus } from "lucide-react";
+import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock, Plus, UserPlus } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
@@ -22,6 +22,7 @@ import { StockRiskModal } from "../../components/StockRiskModal.jsx";
 import { DocumentModal } from "../../components/DocumentModal.jsx";
 import { TableOrderDetailModal } from "../../components/vendor/TableOrderDetailModal.jsx";
 import { OrderDetailModal } from "../../components/vendor/OrderDetailModal.jsx";
+import { AssignSaleModal } from "../../components/vendor/AssignSaleModal.jsx";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { channelLabel } from "../../lib/catalog.js";
@@ -176,6 +177,9 @@ export default function VendorOrders() {
   const canManage = canWriteSection(staffSectionPermissions ?? null, "pedidos");
   // Registrar un pedido manual y aprobar los de los agentes es solo del dueño de la tienda (el servidor lo exige igual).
   const isOwner = !isStaff && !isSupportMode;
+  // Asignar un pedido a un usuario del equipo (solo el dueño).
+  const [assignTarget, setAssignTarget] = useState(null);
+  const { data: team } = useQuery({ queryKey: ["my-staff"], queryFn: async () => (await api.get("/vendor-staff")).data.staff, enabled: isOwner, staleTime: 60 * 1000 });
   const [registering, setRegistering] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [channelFilter, setChannelFilter] = useState("all");
@@ -863,6 +867,14 @@ export default function VendorOrders() {
                       >
                         <FileText className="h-3.5 w-3.5" /> Factura
                       </button>
+                      {isOwner && !o.isTable && (
+                        <button
+                          onClick={() => setAssignTarget(o.raw)}
+                          className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" /> {o.raw?.agentName ? "Cambiar usuario" : "Asignar a un usuario"}
+                        </button>
+                      )}
                       <button
                         onClick={() => setDocTarget({ kind: "warranty", order: o.raw })}
                         className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
@@ -954,6 +966,7 @@ export default function VendorOrders() {
         <TableOrderDetailModal orderId={viewTarget.rawId} tableLabel={viewTarget.tableLabel} onClose={() => setViewTarget(null)} />
       )}
       {viewTarget && !viewTarget.isTable && <OrderDetailModal order={viewTarget} onClose={() => setViewTarget(null)} />}
+      {assignTarget && <AssignSaleModal staffList={team ?? []} order={assignTarget} onClose={() => setAssignTarget(null)} />}
 
       {/* Bloque 197 (pedido explícito — "quiero poder agregar una función
           para eliminar pedido, eso [en realidad] no elimina el pedido, lo

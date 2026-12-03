@@ -24,6 +24,8 @@ router.post("/shipping-quote", shippingQuoteRateLimit, ordersController.quoteShi
 router.get("/agent-code/status", ordersRateLimit, agentOrders.agentCodeStatus);
 router.post("/agent-code/check", ordersRateLimit, agentOrders.checkAgentCode);
 // Pedidos manuales y propuestas de pedido de los agentes: solo el dueño de la tienda los registra y los aprueba.
+router.get("/assignable", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.listAssignableOrders);
+router.post("/:id/assign-agent", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.assignOrderToAgent);
 router.get("/manual/catalog", authenticate, requireRole("VENDOR"), agentOrders.getManualCatalog);
 router.post("/manual", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.createManualOrder);
 router.get("/agent-drafts", authenticate, requireRole("VENDOR"), agentOrders.listAgentDrafts);

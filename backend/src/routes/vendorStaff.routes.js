@@ -60,7 +60,9 @@ router.patch("/:id", authenticate, ownerOnly, vendorStaffController.updateMyStaf
 router.post("/:id/photo", authenticate, ownerOnly, staffPhotoUpload.single("photo"), vendorStaffController.uploadMyStaffPhoto);
 router.post("/:id/reset-password", authenticate, ownerOnly, vendorStaffController.resetMyStaffPassword);
 router.post("/:id/resend-invite", authenticate, ownerOnly, vendorStaffController.resendMyStaffInvite);
+router.get("/wallets", authenticate, requireRole("VENDOR"), agentWallet.listTeamWallets);
 router.get("/:id/wallet", authenticate, requireRole("VENDOR"), agentWallet.getStaffWallet);
+router.post("/:id/wallet/funds", authenticate, ownerOnly, agentWallet.addFunds);
 router.post("/:id/wallet/adjust", authenticate, ownerOnly, agentWallet.adjustWallet);
 router.get("/:id/activity", authenticate, ownerOnly, vendorStaffController.getMyStaffActivity);
 router.get("/:id/sessions", authenticate, ownerOnly, vendorStaffController.getMyStaffSessions);

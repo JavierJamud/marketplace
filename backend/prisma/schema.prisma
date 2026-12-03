@@ -1826,6 +1826,9 @@ model VendorStaff {
   // Fase 2 de agentes: código único (AG-XXXXXX) con el que el cliente dice quién lo atendió al comprar. No da descuento: solo
   // ata el pedido a este usuario. `canCreateOrders`: la tienda le dio permiso de proponer pedidos (los aprueba la tienda).
   agentCode       String?  @unique
+  // Porcentaje de comisión de este usuario sobre lo que vende con su código (se define al crearlo y se puede cambiar). null = sin
+  // definir: sigue valiendo la comisión que tenga cada producto (forma anterior). 0 = no gana comisión.
+  commissionPercent Decimal? @db.Decimal(5, 2)
   canCreateOrders Boolean  @default(false)
   // Firma digital propia (PNG), que el usuario registra una vez en su perfil. Va en las facturas que él emite. Privada.
   signature          Bytes?
@@ -5325,6 +5328,9 @@ model Invoice {
   // Firma del cliente en el teléfono al emitir (PNG). Es de ESTA factura: no se guarda para el cliente ni se reutiliza.
   clientSignature     Bytes?
   clientSignedAt      DateTime?
+  // Firma digital de quien entrega la mercancía (la pide la tienda por correo; no es la del dueño).
+  delivererSignature  Bytes?
+  delivererSignedAt   DateTime?
   stockDeducted       Boolean   @default(false)
   version             Int       @default(1)
   createdByUserId     String?
@@ -5422,6 +5428,8 @@ model InvoiceSignatureRequest {
   clientName        String
   // Documento del cliente que firma: con él la firma queda guardada para sus próximas compras en la tienda.
   clientIdNumber    String?
+  // CLIENT: firma de quien recibe la compra. DELIVERER: firma de quien entrega la mercancía (clientName lleva su nombre).
+  role              String    @default("CLIENT")
   email             String
   contentHash       String
   summary           Json

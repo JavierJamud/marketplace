@@ -1,11 +1,14 @@
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity } from "../lib/activityLog.js";
 import { findAgentByCode } from "../lib/agentCode.js";
 import { activeCodes } from "../lib/catalog.js";
-import { createOrderSchema, placeOrder } from "./orders.controller.js";
+import { assertOrderIdentity, createOrderSchema, placeOrder } from "./orders.controller.js";
+import { ruleForAgent, syncOrderCommissions } from "../lib/agentWallet.js";
+import { notifyAgentOfOrder } from "../lib/agentOrderNotices.js";
 
 // Fase 2 de agentes: pedidos que no llegan por el carrito (llamada, WhatsApp, venta en persona).
 // - La tienda registra un pedido manual y se crea de una vez.
@@ -73,6 +76,7 @@ export async function getAgentCatalog(req, res) {
 export async function createManualOrder(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   const { agentId, ...data } = manualOrderSchema.parse(req.body);
+  assertOrderIdentity(data, { self: "del cliente" });
   let agentOverride = null;
   if (agentId) {
     const staff = await prisma.vendorStaff.findFirst({ where: { id: agentId, vendorId: vendor.id }, select: { id: true, agentCode: true, userId: true, user: { select: { fullName: true } } } });
@@ -86,6 +90,61 @@ export async function createManualOrder(req, res) {
     meta: { orderId: order.id, code: order.code, agentId: agentOverride?.id ?? null },
   });
   res.status(201).json({ order });
+}
+
+// --- Asignar una venta a un usuario --------------------------------------------------------------------------------------------
+// La tienda ata un pedido ya hecho a un usuario del equipo (por ejemplo una venta que el cliente hizo sin escribir su código). El
+// usuario gana su porcentaje cuando el pedido se entrega. Solo mientras no se haya acreditado ninguna comisión de ese pedido.
+
+// Pedidos recientes que todavía no tienen usuario, para elegir cuál asignar.
+export async function listAssignableOrders(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const orders = await prisma.order.findMany({
+    where: { vendorId: vendor.id, agentId: null, status: { not: "CANCELLED" }, tableNumber: null, createdAt: { gt: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) } },
+    orderBy: { createdAt: "desc" },
+    take: 60,
+    select: { id: true, code: true, status: true, createdAt: true, customerName: true, total: true, items: { select: { name: true, quantity: true, currency: true } } },
+  });
+  res.json({
+    orders: orders.map((o) => ({
+      id: o.id, code: o.code, status: o.status, createdAt: o.createdAt, customerName: o.customerName, total: Number(o.total),
+      currency: o.items.find((i) => i.currency)?.currency ?? vendor.currency,
+      items: o.items.slice(0, 3).map((i) => `${i.quantity} × ${i.name}`).join(", ") + (o.items.length > 3 ? ` y ${o.items.length - 3} más` : ""),
+    })),
+  });
+}
+
+const assignSchema = z.object({ agentId: z.string().min(1).max(40).nullable() });
+
+export async function assignOrderToAgent(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const { agentId } = assignSchema.parse(req.body);
+  const order = await prisma.order.findFirst({ where: { id: req.params.id, vendorId: vendor.id }, include: { items: { include: { product: true } } } });
+  if (!order) throw new AppError("Pedido no encontrado.", 404);
+  if (order.status === "CANCELLED") throw new AppError("Ese pedido está anulado: no se puede asignar.", 409);
+  // Con una comisión ya acreditada (o devuelta) el pedido queda como está: cambiarlo movería dinero de la billetera.
+  if (await prisma.staffWalletEntry.count({ where: { orderId: order.id } })) {
+    throw new AppError("De este pedido ya se acreditó una comisión: no se puede cambiar su usuario. Si hay un error, haz un ajuste en su billetera.", 409);
+  }
+  let staff = null;
+  if (agentId) {
+    staff = await prisma.vendorStaff.findFirst({ where: { id: agentId, vendorId: vendor.id, isActive: true }, include: { user: { select: { fullName: true } } } });
+    if (!staff) throw new AppError("Ese usuario no está activo en tu equipo.", 400);
+    if (!staff.agentCode) throw new AppError("Ese usuario todavía no tiene código de agente.", 400);
+  }
+  await prisma.$transaction([
+    prisma.order.update({ where: { id: order.id }, data: { agentId: staff?.id ?? null, agentCode: staff?.agentCode ?? null, agentName: staff?.user.fullName ?? null } }),
+    ...order.items.map((i) => prisma.orderItem.update({ where: { id: i.id }, data: { commissionRule: (staff ? ruleForAgent(staff.commissionPercent, i.product ?? {}) : null) ?? Prisma.DbNull } })),
+  ]);
+  logActivity({
+    actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "order_assigned_to_agent",
+    description: staff ? `Asignó el pedido ${order.code} a ${staff.user.fullName}` : `Quitó el usuario del pedido ${order.code}`,
+    meta: { orderId: order.id, agentId: staff?.id ?? null },
+  });
+  // Ya entregado: la comisión se acredita ahora. Si no, se le avisa al usuario como a cualquier pedido con su código.
+  if (staff && order.status === "DELIVERED") await syncOrderCommissions(order.id);
+  else if (staff) void notifyAgentOfOrder(order.id);
+  res.json({ ok: true, agentName: staff?.user.fullName ?? null });
 }
 
 // --- Propuestas de pedido de un agente ---------------------------------------------------------------------------------
@@ -129,6 +188,7 @@ export async function createAgentDraft(req, res) {
   const staff = await myAgent(req);
   if (!staff.canCreateOrders) throw new AppError("La tienda no te dio permiso para crear pedidos.", 403);
   const { agentId: _ignored, ...data } = manualOrderSchema.parse(req.body);
+  assertOrderIdentity(data, { self: "del cliente" });
   // El agente solo puede ofrecer productos de su tienda (el resto de las reglas se comprueban al aprobar).
   const productIds = [...new Set(data.items.map((i) => i.productId))];
   const found = await prisma.product.count({ where: { id: { in: productIds }, vendorId: staff.vendorId, isActive: true } });

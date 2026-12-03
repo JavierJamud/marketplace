@@ -104,7 +104,7 @@ export function StaffPhoneCheck({ phone, value, onChange, onAvailability }) {
   if (availability && !available) {
     return (
       <p className="rounded-xl bg-[#fff1d6] px-3 py-2.5 text-[12.5px] text-[#4a3000]">
-        Ahora mismo no se pueden verificar números de WhatsApp. Puedes crear el usuario igual: el número quedará sin confirmar y no recibirá avisos por WhatsApp hasta que lo verifique.
+        Ahora mismo no se pueden verificar números de WhatsApp. Puedes crear el usuario igual: el número queda sin confirmar y no recibe avisos por WhatsApp hasta que lo verifique. Cuando se pueda, genera desde su ficha el mensaje con el código de 24 horas.
       </p>
     );
   }
@@ -148,10 +148,11 @@ export function StaffPhoneCheck({ phone, value, onChange, onAvailability }) {
   return (
     <div className="rounded-xl border border-surface-container-high bg-surface-container/40 p-3.5">
       <p className="mb-2 flex items-center gap-1.5 text-[13px] font-bold text-on-surface">
-        <MessageCircle className="h-4 w-4 text-tertiary-accent" aria-hidden="true" /> Confirma su WhatsApp
+        <MessageCircle className="h-4 w-4 text-tertiary-accent" aria-hidden="true" /> Confirma su WhatsApp (opcional)
       </p>
       <p className="mb-3 text-[12.5px] leading-5 text-on-surface-variant">
-        Le enviamos un mensaje al <span className="whitespace-nowrap font-semibold">{clean}</span> y la persona solo responde <strong>ACEPTAR</strong>.
+        Si está conectada ahora, le enviamos un mensaje al <span className="whitespace-nowrap font-semibold">{clean}</span> y solo responde <strong>ACEPTAR</strong>.
+        Si no, <strong>crea el usuario igual</strong>: al terminar te damos un mensaje para pasárselo y tiene 24 horas para enviarnos el código.
       </p>
       {error && <p role="alert" className="mb-2 text-[13px] font-semibold text-error">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">

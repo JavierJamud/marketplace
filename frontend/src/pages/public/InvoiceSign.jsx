@@ -107,10 +107,11 @@ export default function InvoiceSign() {
   if (data.status === "EXPIRED") return <Shell><Notice icon={Clock} title="El enlace venció" text="Pídele a la tienda que te envíe uno nuevo para firmar." /></Shell>;
   if (data.status === "CANCELLED") return <Shell><Notice icon={Info} title="La tienda cambió esta petición" text="Este enlace ya no sirve. Si te falta firmar, pídele uno nuevo a la tienda." /></Shell>;
   if (data.status === "SIGNED" || send.isSuccess) {
-    return <Shell><Notice celebrate icon={CheckCircle2} tone="text-verified-dark" title="¡Firma enviada!" text={`Gracias. ${data.summary.vendorName} ya recibió tu firma y la agregará a tu factura. Puedes cerrar esta página.`} /></Shell>;
+    return <Shell><Notice celebrate icon={CheckCircle2} tone="text-verified-dark" title="¡Firma enviada!" text={`Gracias. ${data.summary.vendorName} ya recibió tu firma y la agregará a la factura. Puedes cerrar esta página.`} /></Shell>;
   }
 
   const s = data.summary;
+  const deliverer = data.role === "DELIVERER";
   const errorText = send.error?.response?.data?.error ?? (send.isError ? "No se pudo enviar. Revisa tu conexión y prueba de nuevo." : null);
 
   return (
@@ -119,13 +120,13 @@ export default function InvoiceSign() {
         <span className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-tertiary-accent/10 text-tertiary-accent">
           <FileSignature className="h-6 w-6" aria-hidden="true" />
         </span>
-        <h1 className="text-[22px] font-extrabold leading-tight text-on-surface">Firma tu compra</h1>
+        <h1 className="text-[22px] font-extrabold leading-tight text-on-surface">{deliverer ? "Firma la entrega" : "Firma tu compra"}</h1>
         <p className="mt-1 text-[14px] text-on-surface-variant">
-          Hola {s.clientName}, <strong className="text-on-surface">{s.vendorName}</strong> necesita tu firma para el pedido <strong className="text-on-surface">{s.orderCode}</strong>.
+          Hola {deliverer ? data.signerName : s.clientName}, <strong className="text-on-surface">{s.vendorName}</strong> necesita tu firma {deliverer ? "como la persona que entrega" : "para"} el pedido <strong className="text-on-surface">{s.orderCode}</strong>.
         </p>
 
         <section className="mt-4" aria-label="Productos comprados">
-          <h2 className="mb-1.5 text-[13px] font-bold uppercase tracking-wide text-outline">Lo que compraste</h2>
+          <h2 className="mb-1.5 text-[13px] font-bold uppercase tracking-wide text-outline">{deliverer ? "Lo que entregas" : "Lo que compraste"}</h2>
           <ul className="divide-y divide-surface-container-high rounded-xl border border-surface-container-high">
             {s.items.map((i, n) => (
               <li key={n} className="flex items-start justify-between gap-3 px-3 py-2.5 text-[13.5px]">
@@ -141,18 +142,26 @@ export default function InvoiceSign() {
           <ShieldCheck className="mt-0.5 h-5 w-5 flex-shrink-0" aria-hidden="true" />
           <div>
             <p className="font-bold">Antes de firmar, ten en cuenta</p>
+            {deliverer ? (
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                <li>Tu firma queda en la <strong>factura</strong> como constancia de que entregaste estos productos.</li>
+                <li>Es solo para esta factura: no se guarda para otras.</li>
+                <li>Revisa que los productos sean los que entregas.</li>
+              </ul>
+            ) : (
             <ul className="mt-1 list-disc space-y-1 pl-4">
               <li>Tu firma debe coincidir con la que aparece en tu <strong>carné de identidad</strong>.</li>
               <li>Se usará en la <strong>factura</strong> como constancia de que adquiriste estos productos en una empresa registrada legalmente.</li>
               <li>La tienda guardará tu firma y la usará también en las <strong>garantías</strong> de esta compra y en tus <strong>próximas facturas y garantías</strong> con ella.</li>
               <li>Revisa que los productos y el total sean los de tu compra.</li>
             </ul>
+            )}
           </div>
         </aside>
 
         <label className="mt-4 flex min-h-11 cursor-pointer items-start gap-2.5 text-[13.5px] text-on-surface">
           <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 accent-tertiary-accent" />
-          <span>Confirmo que estos productos son los de mi compra y autorizo a la tienda a usar mi firma en mis garantías y facturas.</span>
+          <span>{deliverer ? "Confirmo que entrego estos productos." : "Confirmo que estos productos son los de mi compra y autorizo a la tienda a usar mi firma en mis garantías y facturas."}</span>
         </label>
 
         <div className={confirmed ? "" : "pointer-events-none opacity-50"} aria-disabled={!confirmed}>

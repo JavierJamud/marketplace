@@ -35,6 +35,7 @@ export const WHATSAPP_KINDS = [
   { key: "VENDOR:orders", label: "Tiendas: pedidos nuevos", hint: "Pedido nuevo, pedido cambiado o cancelado por el cliente y problemas con un pedido." },
   { key: "VENDOR:orders_pending", label: "Tiendas: pedidos pendientes", hint: "Pedidos que siguen sin confirmar o van atrasados: recordatorio, aviso antes de cerrarse solo y pedido cerrado." },
   { key: "VENDOR:tables", label: "Tiendas: mesas (al personal)", hint: "A los meseros que la tienda eligió: cuenta abierta desde el QR, cada consumo que se suma y el recordatorio de una cuenta sin cobrar. Un restaurante activo envía muchos: revisa los topes por hora y por día." },
+  { key: "VENDOR:wallet", label: "Tiendas: fondo de comisiones (al equipo)", hint: "A los usuarios que ganan comisiones: cuando se libera una comisión y los sábados, el día de pedir el pago. Solo a quien confirmó su número." },
   { key: "VENDOR:stock", label: "Tiendas: stock bajo", hint: "Productos que se están agotando." },
   { key: "VENDOR:customers", label: "Tiendas: clientes nuevos", hint: "Cuando alguien le compra por primera vez." },
   { key: "VENDOR:messages", label: "Tiendas: mensajes", hint: "Mensajes nuevos en el chat del panel." },
@@ -215,6 +216,12 @@ export async function enqueueAgentOrderNotice({ phone, userId, vendorId, refCode
   const key = await enqueueNotice({ phone, kind: "VENDOR:orders", audience: "VENDOR", userId, vendorId, refCode, render, ttlMs, limits: { hourly: 30, daily: 120 } });
   if (!key) return null;
   return prisma.whatsappMessage.findFirst({ where: { dedupeKey: key }, select: { id: true } });
+}
+
+// Aviso del fondo de comisiones a un usuario del equipo (se liberó una comisión, o es sábado y ya puede pedir). Solo al número que
+// confirmó. Devuelve la llave o null si no quedó en la cola.
+export async function enqueueAgentFundNotice({ phone, userId, vendorId, refCode, render }) {
+  return enqueueNotice({ phone, kind: "VENDOR:wallet", audience: "VENDOR", userId, vendorId, refCode, render, ttlMs: 20 * 60 * 60 * 1000 });
 }
 
 // Aviso de una mesa a quienes la tienda eligió (services/tableNotify.service.js decide a quién). `data` alimenta la plantilla;

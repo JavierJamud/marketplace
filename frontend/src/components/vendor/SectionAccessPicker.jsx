@@ -20,7 +20,10 @@ const LEVELS = [
   { value: "manage", label: "Leer y escribir" },
 ];
 
-export function SectionAccessPicker({ sections, permissions, onToggleSection, onSetLevel }) {
+// Alcance en Pedidos y Facturas: "solo su parte" (lo que lleva su código de vendedor) o "toda la tienda". Solo se muestra si quien
+// llama pasa `onScopeChange`; `scopeLocked` lo deja fijo en "solo su parte" (los agentes de ventas siempre ven solo lo suyo).
+export function SectionAccessPicker({ sections, permissions, onToggleSection, onSetLevel, scopeOwn = true, onScopeChange = null, scopeLocked = false }) {
+  const showScope = !!onScopeChange && (sections.includes("pedidos") || sections.includes("facturas"));
   return (
     <fieldset>
       <legend className="mb-1.5 text-label-md font-semibold text-on-surface">¿A qué secciones tiene acceso?</legend>
@@ -63,6 +66,35 @@ export function SectionAccessPicker({ sections, permissions, onToggleSection, on
       <p className="mt-1.5 text-xs text-on-surface-variant">
         "Solo lectura" deja ver la sección pero no crear, editar, borrar ni cambiar nada dentro de ella.
       </p>
+
+      {showScope && (
+        <div role="radiogroup" aria-label="Alcance en Pedidos y Facturas" className="mt-3 rounded-md border border-outline-variant p-3">
+          <p className="mb-1.5 text-[13px] font-semibold text-on-surface">Qué pedidos y facturas ve</p>
+          {[
+            [true, "Solo su parte como vendedor", "Ve únicamente los pedidos y las facturas que llevan su código de agente. No ve los de la tienda ni los de otros."],
+            [false, "Toda la tienda", "Ve los pedidos y las facturas de toda la tienda (según su permiso de lectura o escritura)."],
+          ].map(([own, title, text]) => {
+            const selected = scopeLocked ? own : scopeOwn === own;
+            return (
+              <label key={title} className={`mb-1.5 flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 last:mb-0 ${selected ? "border-tertiary-accent bg-tertiary-accent/5" : "border-outline-variant"} ${scopeLocked && !own ? "cursor-not-allowed opacity-50" : ""}`}>
+                <input
+                  type="radio"
+                  name="scope-own"
+                  checked={selected}
+                  disabled={scopeLocked}
+                  onChange={() => onScopeChange(own)}
+                  className="mt-0.5 h-4 w-4 flex-shrink-0 accent-tertiary-accent"
+                />
+                <span>
+                  <span className="block text-[13px] font-semibold text-on-surface">{title}</span>
+                  <span className="block text-[12px] text-on-surface-variant">{text}</span>
+                </span>
+              </label>
+            );
+          })}
+          {scopeLocked && <p className="mt-1 text-[12px] text-outline">Un agente de ventas siempre ve solo lo suyo.</p>}
+        </div>
+      )}
     </fieldset>
   );
 }

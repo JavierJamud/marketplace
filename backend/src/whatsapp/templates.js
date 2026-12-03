@@ -628,6 +628,14 @@ export function agentOrderText({ code, customer, items, more, total, url }, ref)
   ], ref);
 }
 
+// Fondo de comisiones de un usuario del equipo. kind: "SATURDAY" (hoy puede pedir) o "RELEASED" (se liberó algo y lo pide el sábado).
+export function agentFundText({ kind, amounts, availableLabel, nextLabel, url, store }, ref) {
+  const lines = kind === "SATURDAY"
+    ? [heading("💰", "Hoy puedes pedir tu fondo"), `Tienes disponible: *${clean(availableLabel, 120)}*`, store ? `Tienda: ${clean(store, 60)}` : null, "", `Entra a tu panel y pulsa "Pedir todo mi fondo": ${link(url)}`]
+    : [heading("✅", "Se liberó una comisión"), `Ya pasó el plazo de reclamo de: *${clean(amounts, 120)}*`, `Total que podrás pedir: ${clean(availableLabel, 120)}`, `Los pagos se piden los sábados. El próximo: ${clean(nextLabel, 40)}.`, "", `Míralo en tu panel: ${link(url)}`];
+  return withFooter(tidy(lines), ref);
+}
+
 // Respuestas a quien verifica su número (services/whatsappVerify.service.js). La persona escribió primero: son cortas.
 export function verifiedReplyText({ target, storeName }) {
   const what = target === "STAFF"

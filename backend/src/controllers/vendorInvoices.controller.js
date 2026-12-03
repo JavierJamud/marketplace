@@ -19,7 +19,7 @@ import { recordOrderEvent } from "../lib/orderEvents.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { generateInvoiceDocument } from "../lib/invoicePdf.js";
 import * as service from "../services/invoices.service.js";
-import { findForClient, present as presentSignature } from "../lib/clientSignatures.js";
+import { deleteSaved, findForClient, listSaved, present as presentSignature, dataUrlOf } from "../lib/clientSignatures.js";
 
 const text = (max) => z.string().trim().max(max).nullish();
 const STAFF_ROLE_LABEL = { SALES_AGENT: "Agente de ventas", WAITER: "Mesero" };
@@ -65,11 +65,13 @@ const invoiceSchema = z.object({
   items: z.array(itemSchema).min(1, "La factura necesita al menos un producto.").max(200, "Una factura puede tener hasta 200 líneas."),
   adjustments: z.array(adjustmentSchema).max(20, "Hasta 20 cargos o descuentos.").default([]),
   payment: z.object({ method: text(80), terms: text(600), bankDetails: text(1000), notes: text(1000) }).default({}),
-  delivery: z.object({ deliveredByName: text(100), deliveredById: text(40), deliveredByRole: text(60), receivedByName: text(100), receivedById: text(40), receivedByRole: text(60) }).default({}),
+  delivery: z.object({ deliveredByName: text(100), deliveredById: text(40), deliveredByPhone: text(30), deliveredByRole: text(60), receivedByName: text(100), receivedById: text(40), receivedByPhone: text(30), receivedByRole: text(60) }).default({}),
   signature: z.object({ mode: z.enum(["NONE", "SAVED", "DRAWN", "KEEP"]), data: z.string().max(500_000).optional(), save: z.boolean().optional(), signerName: text(100), signerRole: text(60) }).default({ mode: "NONE" }),
   // Firma del cliente en el teléfono (solo de esta factura). KEEP: la que ya tenía, si no cambió nada.
   clientSignature: z.object({ mode: z.enum(["NONE", "DRAWN", "KEEP", "REMOTE", "SAVED"]), data: z.string().max(500_000).optional(), requestId: z.string().max(40).optional() }).default({ mode: "NONE" }),
   deductStock: z.boolean().default(false),
+  // Firma de quien entrega (pedida por correo): REMOTE la usa, KEEP conserva la que ya tenía la factura.
+  delivererSignature: z.object({ mode: z.enum(["NONE", "KEEP", "REMOTE", "DRAWN"]), requestId: z.string().max(40).optional(), data: z.string().max(500_000).optional() }).default({ mode: "NONE" }),
   // Datos personales del responsable en esta factura (si no viene, lo que decide la tienda).
   showOwnerData: z.boolean().optional(),
 });
@@ -176,6 +178,8 @@ const row = (i) => ({
   version: i.version,
   signed: !!i.signature,
   clientSigned: !!i.clientSignature,
+  delivererSigned: !!i.delivererSignature,
+  delivererSignedAt: i.delivererSignedAt,
   clientSignedAt: i.clientSignedAt,
   lastSentAt: i.lastSentAt,
   lastSentTo: i.lastSentTo,
@@ -228,7 +232,21 @@ export async function getSettings(req, res) {
   const ctx = await context(req);
   const { signature, vendorId: _v, ...settings } = ctx.settings;
   const [points, emailAllowed] = await Promise.all([registerPoints(ctx.vendor.id), storeEmailsAllowed(ctx.vendor.id)]);
+  // Quién puede entregar: el dueño y las personas activas del equipo (su correo sirve para pedirles la firma). Solo lo ve quien
+  // maneja facturas: es la lista de correos del equipo.
+  let team = [];
+  if (ctx.owner || ctx.canManual || ctx.canOrder) {
+    const [boss, staff] = await Promise.all([
+      prisma.user.findUnique({ where: { id: ctx.vendor.userId }, select: { fullName: true, email: true } }),
+      prisma.vendorStaff.findMany({ where: { vendorId: ctx.vendor.id, isActive: true }, select: { staffType: true, user: { select: { fullName: true, email: true } } }, orderBy: { createdAt: "asc" } }),
+    ]);
+    team = [
+      ...(boss?.email ? [{ name: boss.fullName || ctx.vendor.companyName, email: boss.email, role: "Dueño" }] : []),
+      ...staff.filter((s) => s.user?.email).map((s) => ({ name: s.user.fullName, email: s.user.email, role: STAFF_ROLE_LABEL[s.staffType] ?? "Equipo" })),
+    ];
+  }
   res.json({
+    team,
     settings,
     store: { companyName: ctx.vendor.companyName, address: ctx.vendor.companyAddress, taxId: ctx.vendor.companyTaxId, phone: ctx.vendor.whatsapp, email: ctx.vendor.email, currency: ctx.vendor.currency },
     // Quien tiene su propia firma ve esa; el resto, la del dueño si puede usarla.
@@ -464,13 +482,38 @@ export async function publicInvoice(req, res) {
 // la factura de ese pedido al emitirla, siempre que los productos y montos sean los mismos que el cliente vio.
 const signatureRequestSchema = invoiceSchema
   .pick({ client: true, items: true, adjustments: true })
-  .extend({ orderId: z.string().min(1).max(40), email: z.string().trim().email("Escribe un correo válido.").max(254) });
+  .extend({
+    orderId: z.string().min(1).max(40),
+    email: z.string().trim().email("Escribe un correo válido.").max(254),
+    // Quién va a firmar: quien recibe (por defecto) o quien entrega la mercancía.
+    role: z.enum(["CLIENT", "DELIVERER"]).default("CLIENT"),
+    signerName: z.string().trim().max(100).nullish(),
+  });
 
 // ¿Este cliente ya firmó en la tienda? Si sí, se puede usar su firma guardada en vez de pedírsela otra vez.
 export async function getClientSignature(req, res) {
   const ctx = await context(req);
   const idNumber = z.string().trim().min(3).max(40).parse(req.query.idNumber);
   res.json({ signature: presentSignature(await findForClient(ctx.vendor.id, idNumber)) });
+}
+
+// Firmas de clientes guardadas en la tienda: solo el dueño las ve y las borra.
+export async function listClientSignatures(req, res) {
+  const ctx = await context(req);
+  if (!ctx.owner) throw new AppError("Solo el dueño de la tienda ve las firmas guardadas de sus clientes.", 403);
+  const rows = await listSaved(ctx.vendor.id);
+  res.json({ signatures: rows.map((r) => ({ name: r.clientName, idNumber: r.clientIdNumber, signedAt: r.signedAt, count: r.count, image: dataUrlOf(r.signature) })) });
+}
+
+// El cliente pide que se quite su firma: se borra la guardada. Las facturas ya emitidas no cambian.
+export async function deleteClientSignature(req, res) {
+  const ctx = await context(req);
+  if (!ctx.owner) throw new AppError("Solo el dueño de la tienda borra la firma guardada de un cliente.", 403);
+  const idNumber = z.string().trim().min(3).max(40).parse(req.query.idNumber);
+  const removed = await deleteSaved(ctx.vendor.id, idNumber);
+  if (!removed) throw new AppError("Ese cliente no tiene una firma guardada.", 404);
+  logActivity({ actorId: req.user.id, actorRole: actorRoleForVendorAction(req), vendorId: ctx.vendor.id, action: "client_signature_deleted", description: `Borró la firma guardada del cliente con documento ${idNumber.slice(0, 3)}…`, meta: { removed } });
+  res.json({ ok: true, removed });
 }
 
 export async function createSignatureRequest(req, res) {
@@ -480,7 +523,7 @@ export async function createSignatureRequest(req, res) {
   assertCan(ctx, data.orderId);
   const order = await service.loadOrder(ctx.vendor.id, data.orderId, ctx.point, ctx.ownAgentId);
   await service.assertMatchesOrder({ vendor: ctx.vendor, orderId: order.id, input: data, rights: ctx.rights });
-  const request = await signatures.createRequest({ vendor: ctx.vendor, order, input: data, email: data.email, userId: req.user.id });
+  const request = await signatures.createRequest({ vendor: ctx.vendor, order, input: data, email: data.email, userId: req.user.id, role: data.role, person: data.signerName });
   res.status(201).json({ request });
 }
 

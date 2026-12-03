@@ -32,6 +32,30 @@ export async function findForClient(vendorId, idNumber) {
   return prisma.clientSignature.findFirst({ where: { vendorId, clientIdNumber: id }, orderBy: { signedAt: "desc" } });
 }
 
+// Los clientes con firma guardada en la tienda, uno por documento (la más reciente de cada uno).
+export async function listSaved(vendorId) {
+  const rows = await prisma.clientSignature.findMany({ where: { vendorId }, orderBy: { signedAt: "desc" }, take: 500 });
+  const seen = new Map();
+  for (const r of rows) {
+    const cur = seen.get(r.clientIdNumber);
+    if (cur) cur.count += 1;
+    else seen.set(r.clientIdNumber, { ...r, count: 1 });
+  }
+  return [...seen.values()];
+}
+
+// Borra las firmas guardadas de un cliente en la tienda (por si lo pide). No toca las facturas ya emitidas: son documentos
+// firmados y siguen como estaban. Las copias que quedaron en las peticiones de firma también se vacían.
+export async function deleteSaved(vendorId, idNumber) {
+  const id = normalizeId(idNumber);
+  if (!id) return 0;
+  const [saved] = await prisma.$transaction([
+    prisma.clientSignature.deleteMany({ where: { vendorId, clientIdNumber: id } }),
+    prisma.invoiceSignatureRequest.updateMany({ where: { vendorId, clientIdNumber: id, role: "CLIENT" }, data: { signature: null } }),
+  ]);
+  return saved.count;
+}
+
 export const dataUrlOf = (bytes) => (bytes ? `data:image/png;base64,${Buffer.from(bytes).toString("base64")}` : null);
 
 // Lo que se muestra al panel (con la imagen para que la tienda vea qué firma va a usar).

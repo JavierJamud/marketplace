@@ -13,6 +13,7 @@ import { STAFF_TYPES, STAFF_TYPE_DEFAULT_SECTIONS, staffTypeLabel } from "../../
 import { UnsavedChangesModal } from "../UnsavedChangesModal.jsx";
 import { useDirtyModal } from "../../lib/useDirtyModal.js";
 import { ListSkeleton } from "../ui/Skeleton.jsx";
+import { TeamFunds } from "../vendor/TeamFunds.jsx";
 
 function imgUrl(path) {
   if (!path) return null;
@@ -347,6 +348,8 @@ export function AdminVendorStaffModal({ vendor, onClose }) {
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <TeamFunds url={`/admin/vendors/${vendor.id}/staff-wallets`} queryKey={["admin-team-funds", vendor.id]} title="Fondos acumulados" />
 
         {isLoading && <ListSkeleton />}
         {staff?.length === 0 && <p className="text-body-md text-on-surface-variant">Esta tienda todavía no creó ningún usuario de sistema.</p>}

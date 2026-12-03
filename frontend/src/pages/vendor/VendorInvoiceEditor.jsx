@@ -16,6 +16,7 @@ import { InvoiceDetail } from "../../components/vendor/invoices/InvoiceDetail.js
 import { PdfModal } from "../../components/vendor/invoices/PdfModal.jsx";
 import { SignatureModal } from "../../components/vendor/invoices/SignatureModal.jsx";
 import { RemoteSignaturePanel } from "../../components/vendor/invoices/RemoteSignaturePanel.jsx";
+import { DeliveryWizard } from "../../components/vendor/invoices/DeliveryWizard.jsx";
 import { ProductPicker } from "../../components/vendor/invoices/ProductPicker.jsx";
 import { EmailSend, WhatsAppSend } from "../../components/vendor/invoices/SendInvoice.jsx";
 import { FRESH, INVOICES_KEY, INVOICE_SETTINGS_KEY, fetchInvoicePdf, invoiceFileName, money, saveBlob, todayInCuba, totalsLabel } from "../../lib/invoices.js";
@@ -54,7 +55,7 @@ function initialForm({ settings, source, editing }) {
   const payment = editing
     ? { method: "", terms: "", bankDetails: "", notes: "", ...Object.fromEntries(Object.entries(src.payment ?? {}).map(([k, v]) => [k, v ?? ""])) }
     : { method: src.payment?.method ?? "", terms: s.paymentTerms ?? "", bankDetails: s.bankDetails ?? "", notes: s.notes ?? "" };
-  const delivery = Object.fromEntries(["deliveredByName", "deliveredById", "deliveredByRole", "receivedByName", "receivedById", "receivedByRole"].map((f) => [f, src.delivery?.[f] ?? ""]));
+  const delivery = Object.fromEntries(["deliveredByName", "deliveredById", "deliveredByPhone", "deliveredByRole", "receivedByName", "receivedById", "receivedByPhone", "receivedByRole"].map((f) => [f, src.delivery?.[f] ?? ""]));
   const canSaved = settings.permissions.useSignature;
   // Con su propia firma registrada, el usuario del equipo firma con ella (también al editar: quien modifica responde por la factura).
   const ownSig = settings.permissions.ownSignature;
@@ -73,6 +74,8 @@ function initialForm({ settings, source, editing }) {
     signature: { mode: signatureMode, data: null, save: false, signerName: (editing ? src.signerName : s.signerName) ?? "", signerRole: (editing ? src.signerRole : s.signerRole) ?? "" },
     // La firma del cliente es solo de esta factura: la dibuja en el teléfono al emitir.
     clientSignature: { mode: editing && src.clientSigned ? "KEEP" : "NONE", data: null, requestId: null, snapshot: null, email: "" },
+    // Firma de quien entrega: llega por un enlace a su correo (no es la del dueño).
+    delivererSignature: { mode: editing && src.delivererSigned ? "KEEP" : "NONE", requestId: null, snapshot: null, email: "" },
   };
 }
 
@@ -95,6 +98,16 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
   const [sendEmail, setSendEmail] = useState(emailAllowed);
   const [sendWhatsApp, setSendWhatsApp] = useState(false);
   const [clientSearch, setClientSearch] = useState(false);
+  const [wizard, setWizard] = useState(false);
+  // Quién entrega, elegido del equipo (índice en settings.team) o "" para escribir a otra persona.
+  const [delivererPick, setDelivererPick] = useState("");
+  const team = settings.team ?? [];
+  const delivererEmail = delivererPick !== "" ? team[Number(delivererPick)]?.email ?? "" : "";
+  const pickDeliverer = (value) => {
+    setDelivererPick(value);
+    const t = value === "" ? null : team[Number(value)];
+    if (t) set({ delivery: { ...form.delivery, deliveredByName: t.name, deliveredByRole: t.role }, delivererSignature: { mode: "NONE", requestId: null, snapshot: null, email: "" } });
+  };
   const [done, setDone] = useState(null);
   const [leaveTo, setLeaveTo] = useState(null);
 
@@ -133,6 +146,16 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved, savedSignature.isFetching]);
 
+  // El cliente pidió que se quite su firma: solo el dueño la borra (las facturas ya emitidas no cambian).
+  const forgetSignature = useMutation({
+    mutationFn: async () => (await api.delete("/vendor-invoices/client-signature", { params: { idNumber: clientIdForSignature } })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [...INVOICES_KEY, "client-signature"] });
+      queryClient.invalidateQueries({ queryKey: ["client-signatures"] });
+      toast.success("Firma borrada.", "El cliente tendrá que firmar de nuevo.");
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo borrar la firma."),
+  });
   const useClient = (c) => {
     set({ client: Object.fromEntries(Object.keys(form.client).map((f) => [f, c[f] ?? ""])) });
     setClientSearch(false);
@@ -189,6 +212,10 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
     signature: form.signature.mode === "DRAWN" ? form.signature : { mode: form.signature.mode, signerName: form.signature.signerName, signerRole: form.signature.signerRole },
     clientSignature: form.clientSignature.mode === "DRAWN" ? { mode: "DRAWN", data: form.clientSignature.data } : form.clientSignature.mode === "REMOTE" ? { mode: "REMOTE", requestId: form.clientSignature.requestId } : { mode: form.clientSignature.mode },
     deductStock: deducting,
+    delivererSignature:
+      form.delivererSignature.mode === "REMOTE" ? { mode: "REMOTE", requestId: form.delivererSignature.requestId }
+      : form.delivererSignature.mode === "DRAWN" && form.delivererSignature.data ? { mode: "DRAWN", data: form.delivererSignature.data }
+      : { mode: form.delivererSignature.mode === "KEEP" ? "KEEP" : "NONE" },
     // Solo el dueño lo decide; para el resto vale lo de la tienda.
     showOwnerData: permissions.owner ? form.showOwnerData : undefined,
   });
@@ -488,17 +515,73 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
 
           <details className={card} open={Object.values(form.delivery).some(Boolean) || undefined}>
             <summary className="flex min-h-11 cursor-pointer items-center text-[16px] font-bold text-on-surface">Quién entrega y quién recibe (opcional)</summary>
-            <p className="mb-3 text-[12.5px] text-outline">Salen en la factura con una línea para que firmen a mano.</p>
-            {[["Entrega", "delivered"], ["Recibe", "received"]].map(([title, prefix]) => (
-              <fieldset key={prefix} className="mb-3">
-                <legend className="mb-1.5 text-[13px] font-bold text-on-surface">{title}</legend>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <Input label="Nombre" maxLength={100} value={form.delivery[`${prefix}ByName`]} onChange={setIn("delivery", `${prefix}ByName`)} />
-                  <Input label="Carné de identidad" maxLength={40} value={form.delivery[`${prefix}ById`]} onChange={setIn("delivery", `${prefix}ById`)} />
-                  <Input label="Cargo" maxLength={60} value={form.delivery[`${prefix}ByRole`]} onChange={setIn("delivery", `${prefix}ByRole`)} />
+            <p className="mb-3 text-[12.5px] text-outline">Salen en la factura con su línea de firma. Quien entrega puede firmar aquí mismo o desde un enlace que le llega al correo.</p>
+            <div className="mb-3 rounded-xl border border-tertiary-accent/30 bg-tertiary-accent/[0.06] p-3">
+              <p className="text-[13px] font-bold text-on-surface">Firmar la entrega ahora, paso a paso</p>
+              <p className="mb-2 text-[12.5px] text-on-surface-variant">Primero los datos y la firma de quien entrega y después los de quien recibe. Pásale el teléfono a cada persona.</p>
+              <Button type="button" variant="outline" onClick={() => setWizard(true)}>Empezar</Button>
+            </div>
+            <fieldset className="mb-3">
+              <legend className="mb-1.5 text-[13px] font-bold text-on-surface">Entrega</legend>
+              {team.length > 0 && (
+                <div className="mb-2">
+                  <Select label="Quién entrega" value={delivererPick} onChange={(e) => pickDeliverer(e.target.value)}>
+                    <option value="">Escribir a otra persona</option>
+                    {team.map((t, n) => (
+                      <option key={`${t.email}-${n}`} value={n}>{t.name} · {t.role}</option>
+                    ))}
+                  </Select>
                 </div>
-              </fieldset>
-            ))}
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Input label="Nombre" maxLength={100} value={form.delivery.deliveredByName} onChange={setIn("delivery", "deliveredByName")} />
+                <Input label="Carné, pasaporte o ID" maxLength={40} value={form.delivery.deliveredById} onChange={setIn("delivery", "deliveredById")} />
+                <Input label="Teléfono" type="tel" inputMode="tel" maxLength={30} value={form.delivery.deliveredByPhone} onChange={setIn("delivery", "deliveredByPhone")} />
+                <Input label="Cargo" maxLength={60} value={form.delivery.deliveredByRole} onChange={setIn("delivery", "deliveredByRole")} />
+              </div>
+              {(orderId ?? existing?.orderId) && (
+                <div className="mt-3 rounded-xl border border-surface-container-high bg-surface-container/40 p-3">
+                  <p className="text-[13px] font-bold text-on-surface">Firma de quien entrega (opcional)</p>
+                  <p className="mb-2 text-[12.5px] text-on-surface-variant">No se usa la firma del dueño: a quien entrega le llega un enlace a su correo para que firme él.</p>
+                  {form.delivererSignature.mode === "DRAWN" && form.delivererSignature.data ? (
+                    <div>
+                      <div className="mb-2 rounded-lg bg-white p-2">
+                        <img src={form.delivererSignature.data} alt="Firma de quien entrega" className="mx-auto max-h-20 max-w-full" />
+                      </div>
+                      <Button type="button" variant="outline" onClick={() => set({ delivererSignature: { mode: "NONE", requestId: null, snapshot: null, email: "" } })}>Quitar firma</Button>
+                    </div>
+                  ) : form.delivererSignature.mode === "KEEP" ? (
+                    <div>
+                      <p className="mb-2 rounded-lg bg-verified/10 px-3 py-2 text-[13px] font-semibold text-verified-dark">
+                        Quien entrega ya firmó{existing?.delivererSignedAt ? ` el ${new Date(existing.delivererSignedAt).toLocaleDateString("es-CU")}` : ""}. Si cambias productos o montos, tendrá que firmar de nuevo.
+                      </p>
+                      <Button type="button" variant="outline" onClick={() => set({ delivererSignature: { mode: "NONE", requestId: null, snapshot: null, email: "" } })}>Pedir otra firma</Button>
+                    </div>
+                  ) : (
+                    <RemoteSignaturePanel
+                      key={delivererPick}
+                      role="DELIVERER"
+                      orderId={orderId ?? existing?.orderId}
+                      clientName={form.delivery.deliveredByName.trim()}
+                      clientEmail={delivererEmail}
+                      snapshot={JSON.stringify([lines.map((l) => [l.description.trim(), l.quantity, l.price, l.currency]), adjustments])}
+                      blockedReason={!form.delivery.deliveredByName.trim() ? "Primero escribe el nombre de quien entrega." : !form.client.name.trim() || form.items.length === 0 ? "Primero completa el cliente y los productos." : null}
+                      requestBody={() => ({ client: payload().client, items: payload().items, adjustments: payload().adjustments })}
+                      value={form.delivererSignature}
+                      onChange={(next) => set({ delivererSignature: next })}
+                    />
+                  )}
+                </div>
+              )}
+            </fieldset>
+            <fieldset className="mb-3">
+              <legend className="mb-1.5 text-[13px] font-bold text-on-surface">Recibe</legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <Input label="Nombre" maxLength={100} value={form.delivery.receivedByName} onChange={setIn("delivery", "receivedByName")} />
+                <Input label="Carné, pasaporte o ID" maxLength={40} value={form.delivery.receivedById} onChange={setIn("delivery", "receivedById")} />
+                <Input label="Teléfono" type="tel" inputMode="tel" maxLength={30} value={form.delivery.receivedByPhone} onChange={setIn("delivery", "receivedByPhone")} />
+              </div>
+            </fieldset>
           </details>
 
           {permissions.owner && (
@@ -568,7 +651,14 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
                 {form.clientSignature.mode === "SAVED" ? (
                   <p className="text-[12.5px] font-semibold text-verified-dark">Esta factura saldrá con esa firma.</p>
                 ) : (
-                  <Button type="button" onClick={() => set({ clientSignature: { mode: "SAVED", data: null, requestId: null, snapshot: null, email: "" } })}>Usar su firma guardada</Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" onClick={() => set({ clientSignature: { mode: "SAVED", data: null, requestId: null, snapshot: null, email: "" } })}>Usar su firma guardada</Button>
+                    {permissions.owner && (
+                      <Button type="button" variant="outline" className="!text-error" disabled={forgetSignature.isPending} onClick={() => forgetSignature.mutate()}>
+                        {forgetSignature.isPending ? "Borrando..." : "Borrar firma guardada"}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -651,6 +741,23 @@ function EditorForm({ settings, source, existing, orderId, orderCode }) {
             setSigning(false);
           }}
           onClose={() => setSigning(false)}
+        />
+      )}
+      {wizard && (
+        <DeliveryWizard
+          team={team}
+          receiver={{ name: form.delivery.receivedByName || form.client.name, idNumber: form.delivery.receivedById || form.client.idNumber, phone: form.delivery.receivedByPhone || form.client.phone }}
+          delivery={form.delivery}
+          onClose={() => setWizard(false)}
+          onDone={(r) => {
+            set({
+              delivery: { ...form.delivery, ...r.delivery },
+              client: { ...form.client, name: r.receiver.name, idNumber: r.receiver.idNumber, phone: r.receiver.phone },
+              delivererSignature: { mode: "DRAWN", data: r.delivererSignature, requestId: null, snapshot: null, email: "" },
+              clientSignature: { mode: "DRAWN", data: r.clientSignature },
+            });
+            setWizard(false);
+          }}
         />
       )}
       {clientSigning && (

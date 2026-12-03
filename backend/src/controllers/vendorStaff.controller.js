@@ -127,6 +127,12 @@ const createStaffSchema = z.object({
   whatsappCheckId: z.string().max(40).optional(),
   // Fase 2: puede proponer pedidos (la tienda los aprueba). "true"/"false" por el FormData.
   canCreateOrders: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
+  // Porcentaje que gana de lo que vende con su código (0 a 100; "" = sin definir). Llega como texto por el FormData.
+  commissionPercent: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : Number(v.replace(",", "."))))
+    .pipe(z.number({ invalid_type_error: "El porcentaje de comisión no es válido." }).min(0, "El porcentaje no puede ser negativo.").max(100, "El porcentaje no puede pasar de 100.").nullable()),
   // Bloque 183: llega como JSON stringificado dentro de un FormData (va
   // junto con la foto, multipart/form-data) — nunca un array real en el
   // body de multer.
@@ -178,19 +184,15 @@ async function assertStaffSlotFree(vendor) {
 // en true) — la persona la define ella misma la primera vez que intenta
 // entrar (ver login()/auth.controller.js), nunca el vendedor la escribe
 // por ella.
-// Comprobación previa del WhatsApp de un usuario nuevo. Devuelve la fila verificada, o null si no hay teléfono o si la
-// plataforma no puede enviar códigos ahora. Con teléfono, y códigos disponibles, sin comprobación no se crea.
+// Comprobación previa del WhatsApp de un usuario nuevo. Es opcional: devuelve la fila verificada si la tienda ya confirmó el número
+// antes de crearlo; si no, null y el usuario se crea con el número sin confirmar. Después se confirma con el mensaje de 24 horas
+// (la persona envía el código al número de la plataforma) y el panel se actualiza solo.
 async function checkInvitePhone(ownerUserId, phone, checkId) {
   const raw = phone?.trim();
-  if (!raw) return null;
-  const session = await getSession();
-  const available = canSendNow(session) && kindEnabled(session, "verify");
-  const row = checkId
-    ? await prisma.whatsappVerification.findFirst({ where: { id: checkId, userId: ownerUserId, target: "STAFF_INVITE", verifiedAt: { not: null } } })
-    : null;
+  if (!raw || !checkId) return null;
+  const row = await prisma.whatsappVerification.findFirst({ where: { id: checkId, userId: ownerUserId, target: "STAFF_INVITE", verifiedAt: { not: null } } });
   if (row && samePhone(row.phone, raw) && Date.now() - row.verifiedAt.getTime() < 2 * 60 * 60 * 1000) return row;
-  if (!available) return null;
-  throw new AppError("Confirma el WhatsApp de este número antes de crear al usuario: envíale el mensaje de confirmación y que responda ACEPTAR.", 409, { reason: "PHONE_NOT_VERIFIED" });
+  return null;
 }
 
 // Invitación por correo y, si ya confirmó su número, por WhatsApp. Un fallo de envío nunca deshace el alta.
@@ -268,9 +270,11 @@ export async function createMyStaff(req, res) {
         inviteSentAt: new Date(),
         agentCode: await newAgentCode(tx),
         canCreateOrders: data.canCreateOrders,
+        commissionPercent: data.commissionPercent,
         staffType: data.staffType,
         receivesOrderNotifications,
-        ordersOnlyOwn: data.staffType === "SALES_AGENT",
+        // Un agente de ventas siempre ve solo lo suyo; los demás, lo que la tienda elija (por defecto solo su parte).
+        ordersOnlyOwn: data.staffType === "SALES_AGENT" || data.ordersOnlyOwn,
         whatsappTables: data.whatsappTables,
         pointId: data.pointId,
         createdByUserId: req.user.id,
@@ -328,6 +332,8 @@ const updateStaffSchema = z.object({
   ordersOnlyOwn: z.boolean().optional(),
   whatsappTables: z.boolean().optional(),
   canCreateOrders: z.boolean().optional(),
+  // Porcentaje de comisión de sus ventas (0 a 100); null = sin definir.
+  commissionPercent: z.number().min(0, "El porcentaje no puede ser negativo.").max(100, "El porcentaje no puede pasar de 100.").nullable().optional(),
   // null = toda la tienda.
   pointId: z.string().max(40).nullable().optional(),
 });
@@ -399,10 +405,18 @@ export async function updateMyStaff(req, res) {
         ...(data.staffType !== undefined ? { staffType: data.staffType } : {}),
         ...(data.receivesOrderNotifications !== undefined ? { receivesOrderNotifications: data.receivesOrderNotifications } : {}),
         // El agente de ventas siempre ve solo lo suyo; quien deja de serlo, vuelve a ver lo de sus secciones.
-        ...(data.staffType !== undefined ? { ordersOnlyOwn: data.staffType === "SALES_AGENT" } : {}),
+        // El agente de ventas siempre ve solo lo suyo; en los demás vale lo que elija la tienda. Quien deja de ser agente vuelve a lo que diga la tienda.
+        ...(data.staffType === "SALES_AGENT" || data.staffType === undefined && staff.staffType === "SALES_AGENT"
+          ? { ordersOnlyOwn: true }
+          : data.ordersOnlyOwn !== undefined
+            ? { ordersOnlyOwn: data.ordersOnlyOwn }
+            : data.staffType !== undefined
+              ? { ordersOnlyOwn: false }
+              : {}),
         ...(data.whatsappTables !== undefined ? { whatsappTables: data.whatsappTables } : {}),
         ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
         ...(data.canCreateOrders !== undefined ? { canCreateOrders: data.canCreateOrders } : {}),
+        ...(data.commissionPercent !== undefined ? { commissionPercent: data.commissionPercent } : {}),
         sectionPermissions: pruneSectionPermissions(nextSections, nextPermissions),
       },
     }),
@@ -540,6 +554,7 @@ export async function getMyStaffProfile(req, res) {
     signature: signatureDataUrl(staff.signature),
     signatureUpdatedAt: staff.signatureUpdatedAt,
     agentCode: staff.agentCode,
+    commissionPercent: staff.commissionPercent != null ? Number(staff.commissionPercent) : null,
     canCreateOrders: staff.canCreateOrders,
     fullName: staff.user.fullName,
     email: staff.user.email,

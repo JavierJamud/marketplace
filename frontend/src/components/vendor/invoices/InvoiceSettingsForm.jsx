@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "../../../lib/toast.jsx";
 import { api } from "../../../lib/api.js";
 import { Button } from "../../ui/Button.jsx";
@@ -16,6 +16,65 @@ const FIELDS = ["legalName", "taxId", "entityType", "companyCode", "license", "c
 const draftFrom = (settings) => ({ ...Object.fromEntries(FIELDS.map((f) => [f, settings[f] ?? ""])), nextNumber: String(settings.nextNumber ?? 1) });
 const card = "mb-4 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-4 sm:p-5";
 const area = "w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3 text-body-md text-on-surface outline-none focus:border-tertiary-accent";
+
+// Firmas que los clientes dieron a la tienda: se usan en sus garantías y en sus próximas facturas. El dueño puede quitar la de un
+// cliente que lo pida; las facturas ya emitidas no cambian.
+function SavedClientSignatures() {
+  const queryClient = useQueryClient();
+  const [target, setTarget] = useState(null);
+  const list = useQuery({
+    queryKey: ["client-signatures"],
+    queryFn: async () => (await api.get("/vendor-invoices/client-signatures")).data.signatures,
+    staleTime: 10_000,
+  });
+  const remove = useMutation({
+    mutationFn: async (idNumber) => (await api.delete("/vendor-invoices/client-signature", { params: { idNumber } })).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["client-signatures"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-invoices"] });
+      setTarget(null);
+      toast.success("Firma borrada.", "Ya no se usará en nuevas facturas ni garantías.");
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo borrar la firma."),
+  });
+  const rows = list.data ?? [];
+  return (
+    <section className={card} aria-labelledby="inv-saved-sigs">
+      <h2 id="inv-saved-sigs" className="mb-1 text-[16px] font-bold text-on-surface">Firmas guardadas de clientes</h2>
+      <p className="mb-3 text-[12.5px] text-outline">
+        Al firmar, el cliente autoriza que la tienda guarde su firma y la use en sus garantías y en sus próximas facturas. Si un cliente pide que la quites, bórrala aquí. Las facturas ya emitidas no cambian.
+      </p>
+      {list.isPending ? (
+        <p className="text-[13px] text-on-surface-variant">Cargando...</p>
+      ) : rows.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-outline-variant p-4 text-[13px] text-on-surface-variant">Todavía no hay firmas guardadas.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {rows.map((r) => (
+            <li key={r.idNumber} className="flex items-center gap-3 rounded-xl border border-surface-container-high p-2.5">
+              <img src={r.image} alt={`Firma de ${r.name}`} className="h-12 w-20 flex-shrink-0 rounded bg-white object-contain" />
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-[13.5px] font-semibold text-on-surface">{r.name}</span>
+                <span className="block text-[12px] text-outline">{r.idNumber} · firmó el {new Date(r.signedAt).toLocaleDateString("es-CU")}</span>
+              </span>
+              <Button type="button" variant="outline" className="!text-error" onClick={() => setTarget(r)}>Borrar</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmModal
+        open={!!target}
+        danger
+        title="¿Borrar la firma guardada?"
+        message={target ? `Se borra la firma de ${target.name}. Sus facturas ya emitidas no cambian. La próxima vez tendrá que firmar de nuevo.` : ""}
+        confirmLabel={remove.isPending ? "Borrando..." : "Sí, borrar"}
+        confirmDisabled={remove.isPending}
+        onConfirm={() => remove.mutate(target.idNumber)}
+        onCancel={() => setTarget(null)}
+      />
+    </section>
+  );
+}
 
 // Datos que salen en todas las facturas y la firma digital del dueño. Solo el dueño los cambia.
 export function InvoiceSettingsForm({ data }) {
@@ -209,6 +268,8 @@ export function InvoiceSettingsForm({ data }) {
           </div>
         </section>
       )}
+
+      {owner && <SavedClientSignatures />}
 
       {signing && <SignatureModal title="Tu firma" signerName={settings.signerName} signerRole={settings.signerRole} useLabel="Guardar firma" busy={sign.isPending} onUse={(v) => sign.mutate(v)} onClose={() => setSigning(false)} />}
       <ConfirmModal

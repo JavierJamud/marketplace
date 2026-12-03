@@ -12,7 +12,11 @@ const when = (d) => new Date(d).toLocaleString("es-CU", { day: "numeric", month:
 // Firma del cliente a distancia: se le manda un enlace por correo (el suyo u otro), él firma desde su teléfono y la firma llega
 // sola a esta factura. `snapshot` es lo que se va a facturar (productos y montos): si cambia después de pedirla, esa firma ya no
 // vale y hay que pedirla otra vez. `value` = { mode, requestId, snapshot, email }; `onChange` guarda el estado en el formulario.
-export function RemoteSignaturePanel({ orderId, clientName, clientEmail, snapshot, requestBody, blockedReason = null, value, onChange }) {
+// `role`: "CLIENT" (quien recibe) o "DELIVERER" (quien entrega la mercancía: su firma es solo de esta factura). `clientName` es el
+// nombre de quien firma.
+export function RemoteSignaturePanel({ orderId, clientName, clientEmail, snapshot, requestBody, blockedReason = null, value, onChange, role = "CLIENT" }) {
+  const deliverer = role === "DELIVERER";
+  const who = deliverer ? "quien entrega" : "el cliente";
   const [email, setEmail] = useState(value.email ?? clientEmail ?? "");
   const requestId = value.requestId ?? null;
   const stale = !!requestId && value.snapshot !== snapshot;
@@ -35,7 +39,7 @@ export function RemoteSignaturePanel({ orderId, clientName, clientEmail, snapsho
   }, [signed]);
 
   const send = useMutation({
-    mutationFn: async () => (await api.post("/vendor-invoices/signature-requests", { ...requestBody(), orderId, email: email.trim() })).data.request,
+    mutationFn: async () => (await api.post("/vendor-invoices/signature-requests", { ...requestBody(), orderId, email: email.trim(), role, signerName: deliverer ? clientName : undefined })).data.request,
     onSuccess: (r) => {
       onChange({ mode: "NONE", data: null, requestId: r.id, snapshot, email: email.trim() });
       toast.success(r.emailSentAt ? `Enviamos el enlace a ${email.trim()}.` : "Se creó la petición, pero el correo no salió. Pulsa Reenviar.");
@@ -63,7 +67,7 @@ export function RemoteSignaturePanel({ orderId, clientName, clientEmail, snapsho
     return (
       <div className="rounded-xl border border-verified/30 bg-verified/10 p-3.5">
         <p className="flex items-center gap-1.5 text-[13.5px] font-bold text-verified-dark">
-          <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> {clientName || "El cliente"} firmó el {when(request.signedAt)}
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> {clientName || (deliverer ? "Quien entrega" : "El cliente")} firmó el {when(request.signedAt)}
         </p>
         {request.signature && (
           <div className="mt-2 rounded-lg bg-white p-2">
@@ -79,11 +83,11 @@ export function RemoteSignaturePanel({ orderId, clientName, clientEmail, snapsho
     <div className="flex flex-col gap-3">
       {stale && (
         <p role="alert" className="flex items-start gap-2 rounded-lg bg-[#fff1d6] px-3 py-2 text-[13px] text-[#4a3000]">
-          <XCircle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" /> Cambiaste productos o montos después de pedir la firma: el cliente tiene que firmar otra vez.
+          <XCircle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" /> Cambiaste productos o montos después de pedir la firma: {who} tiene que firmar otra vez.
         </p>
       )}
-      <Input label="Correo del cliente" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cliente@correo.com" />
-      <p className="-mt-2 text-[12px] text-outline">Va al correo del cliente; si firma otra persona, escribe el suyo.</p>
+      <Input label={deliverer ? "Correo de quien entrega" : "Correo del cliente"} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={deliverer ? "entrega@correo.com" : "cliente@correo.com"} />
+      <p className="-mt-2 text-[12px] text-outline">{deliverer ? "Le llega un enlace para que firme como quien entrega. Si es de tu equipo, ya sale su correo." : "Va al correo del cliente; si firma otra persona, escribe el suyo."}</p>
 
       {!requestId || stale || request?.status === "CANCELLED" ? (
         <>
@@ -96,7 +100,7 @@ export function RemoteSignaturePanel({ orderId, clientName, clientEmail, snapsho
         <div className="rounded-xl border border-surface-container-high bg-surface-container/50 p-3.5">
           <p className="flex items-center gap-1.5 text-[13.5px] font-bold text-on-surface">
             <Clock className="h-4 w-4 text-tertiary-accent" aria-hidden="true" />
-            {request?.status === "EXPIRED" ? "El enlace venció." : "Esperando la firma del cliente..."}
+            {request?.status === "EXPIRED" ? "El enlace venció." : `Esperando la firma de ${who}...`}
           </p>
           <p className="mt-0.5 text-[12.5px] text-on-surface-variant">
             {request?.emailSentAt ? `Enlace enviado a ${request.email} · ${when(request.emailSentAt)}.` : "El correo no salió todavía: pulsa Reenviar."} Esta pantalla se actualiza sola cuando firme.

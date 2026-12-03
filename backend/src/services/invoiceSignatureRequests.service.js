@@ -33,16 +33,17 @@ function summaryOf({ vendor, order, input }) {
 }
 
 // La tienda pide la firma. Un pedido tiene una sola petición vigente: la anterior sin usar se cancela.
-export async function createRequest({ vendor, order, input, email, userId }) {
+// `role`: "CLIENT" (quien recibe) o "DELIVERER" (quien entrega; `person` es su nombre). Cada pedido tiene una petición vigente por rol.
+export async function createRequest({ vendor, order, input, email, userId, role = "CLIENT", person = null }) {
   const { errors } = computeInvoice(input.items, input.adjustments ?? []);
   if (errors.length) throw new AppError(errors[0], 400);
-  await prisma.invoiceSignatureRequest.updateMany({ where: { vendorId: vendor.id, orderId: order.id, invoiceId: null, status: { in: ["PENDING", "SIGNED"] } }, data: { status: "CANCELLED" } });
+  await prisma.invoiceSignatureRequest.updateMany({ where: { vendorId: vendor.id, orderId: order.id, role, invoiceId: null, status: { in: ["PENDING", "SIGNED"] } }, data: { status: "CANCELLED" } });
   const token = newToken();
   const request = await prisma.invoiceSignatureRequest.create({
     data: {
       tokenHash: hashOf(token), vendorId: vendor.id, orderId: order.id, requestedByUserId: userId ?? null,
-      clientName: input.client.name, clientIdNumber: normalizeId(input.client.idNumber) || null, email: email.toLowerCase(), contentHash: contentFingerprint(input.items, input.adjustments),
-      summary: summaryOf({ vendor, order, input }), expiresAt: new Date(Date.now() + REQUEST_DAYS * DAY_MS),
+      role, clientName: role === "DELIVERER" ? person || "Quien entrega" : input.client.name, clientIdNumber: role === "DELIVERER" ? null : normalizeId(input.client.idNumber) || null, email: email.toLowerCase(), contentHash: contentFingerprint(input.items, input.adjustments),
+      summary: { ...summaryOf({ vendor, order, input }), role }, expiresAt: new Date(Date.now() + REQUEST_DAYS * DAY_MS),
     },
   });
   await deliver(request, token);
@@ -52,7 +53,7 @@ export async function createRequest({ vendor, order, input, email, userId }) {
 async function deliver(request, token) {
   const summary = request.summary;
   const result = await sendInvoiceSignatureRequestEmail({
-    to: request.email, vendorId: request.vendorId, vendorName: summary.vendorName, clientName: request.clientName, orderCode: summary.orderCode,
+    to: request.email, vendorId: request.vendorId, vendorName: summary.vendorName, clientName: request.clientName, orderCode: summary.orderCode, role: request.role,
     items: summary.items, totals: summary.totals, url: linkFor(token), expiresAt: request.expiresAt,
   }).catch((err) => ({ ok: false, error: err?.message }));
   await prisma.invoiceSignatureRequest.update({ where: { id: request.id }, data: { emailSentAt: result?.ok ? new Date() : null } });
@@ -61,7 +62,7 @@ async function deliver(request, token) {
 
 function present(r, { withSignature = false } = {}) {
   return {
-    id: r.id, orderId: r.orderId, email: r.email, status: effectiveStatus(r), expiresAt: r.expiresAt, emailSentAt: r.emailSentAt, signedAt: r.signedAt,
+    id: r.id, orderId: r.orderId, role: r.role, email: r.email, status: effectiveStatus(r), expiresAt: r.expiresAt, emailSentAt: r.emailSentAt, signedAt: r.signedAt,
     used: !!r.invoiceId, ...(withSignature && r.signature ? { signature: signatureDataUrl(r.signature) } : {}),
   };
 }
@@ -99,7 +100,7 @@ export async function publicInfo(token) {
   const r = await prisma.invoiceSignatureRequest.findUnique({ where: { tokenHash: hashOf(String(token ?? "")) } });
   if (!r) throw new AppError("Este enlace no existe o ya no sirve.", 404);
   const status = effectiveStatus(r);
-  return { status, summary: r.summary, expiresAt: r.expiresAt, signedAt: r.signedAt };
+  return { status, role: r.role, signerName: r.clientName, summary: r.summary, expiresAt: r.expiresAt, signedAt: r.signedAt };
 }
 
 export async function signPublic(token, dataUrl, { ip, userAgent }) {
@@ -116,12 +117,14 @@ export async function signPublic(token, dataUrl, { ip, userAgent }) {
   });
   if (!claimed.count) throw new AppError("Esta firma ya se envió o el enlace venció.", 409);
   // Al firmar, el cliente autoriza usar su firma en las garantías de este pedido y en sus próximas facturas y garantías con la tienda.
-  await saveClientSignature(prisma, { vendorId: r.vendorId, orderId: r.orderId, clientName: r.clientName, clientIdNumber: r.clientIdNumber, signature, signedAt: new Date(), source: "REMOTE" }).catch(() => {});
+  // La de quien entrega es solo de esta factura.
+  if (r.role !== "DELIVERER") await saveClientSignature(prisma, { vendorId: r.vendorId, orderId: r.orderId, clientName: r.clientName, clientIdNumber: r.clientIdNumber, signature, signedAt: new Date(), source: "REMOTE" }).catch(() => {});
   await prisma.vendorNotification
     .create({
       data: {
         vendorId: r.vendorId, type: "INVOICE_CLIENT_SIGNED", refCode: r.summary.orderCode,
-        title: "Tu cliente firmó el documento", body: `${r.clientName} firmó el pedido ${r.summary.orderCode}. Ya puedes emitir su factura.`,
+        title: r.role === "DELIVERER" ? "Quien entrega firmó el documento" : "Tu cliente firmó el documento",
+        body: r.role === "DELIVERER" ? `${r.clientName} firmó como quien entrega el pedido ${r.summary.orderCode}.` : `${r.clientName} firmó el pedido ${r.summary.orderCode}. Ya puedes emitir su factura.`,
       },
     })
     .catch(() => {});
@@ -130,12 +133,14 @@ export async function signPublic(token, dataUrl, { ip, userAgent }) {
 
 // --- Uso al emitir la factura ----------------------------------------------------------------------------------------------
 // Devuelve la firma recibida si corresponde a este pedido y a lo que se va a facturar.
-export async function takeForInvoice({ vendorId, requestId, orderId, fingerprint }) {
+export async function takeForInvoice({ vendorId, requestId, orderId, fingerprint, role = "CLIENT" }) {
   const r = requestId ? await prisma.invoiceSignatureRequest.findFirst({ where: { id: String(requestId), vendorId } }) : null;
   const fail = (message, reason = "CLIENT_SIGNATURE_REQUIRED") => new AppError(message, 400, { reason });
-  if (!r || r.orderId !== orderId || r.status !== "SIGNED" || !r.signature) throw fail("El cliente todavía no firmó. Espera su firma o elige firmar aquí.");
+  if (!r || r.orderId !== orderId || r.role !== role || r.status !== "SIGNED" || !r.signature) {
+    throw fail(role === "DELIVERER" ? "Quien entrega todavía no firmó. Espera su firma o quítala." : "El cliente todavía no firmó. Espera su firma o elige firmar aquí.");
+  }
   if (r.invoiceId) throw fail("Esa firma ya se usó en otra factura. Pide una nueva.");
-  if (r.contentHash !== fingerprint) throw fail("Cambiaste productos o montos después de pedir la firma: el cliente tiene que firmar de nuevo.", "CLIENT_SIGNATURE_STALE");
+  if (r.contentHash !== fingerprint) throw fail(`Cambiaste productos o montos después de pedir la firma: ${role === "DELIVERER" ? "quien entrega" : "el cliente"} tiene que firmar de nuevo.`, "CLIENT_SIGNATURE_STALE");
   return { clientSignature: Buffer.from(r.signature), clientSignedAt: r.signedAt, requestId: r.id };
 }
 

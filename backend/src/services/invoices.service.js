@@ -325,7 +325,7 @@ export async function buildInvoice({ vendor, input, order = null, point = null, 
 
   const client = Object.fromEntries(["name", "idNumber", "kind", "address", "phone", "email", "contractNumber"].map((f) => [f, clean(input.client[f])]));
   const payment = Object.fromEntries(["method", "terms", "bankDetails", "notes"].map((f) => [f, clean(input.payment?.[f])]));
-  const delivery = Object.fromEntries(["deliveredByName", "deliveredById", "deliveredByRole", "receivedByName", "receivedById", "receivedByRole"].map((f) => [f, clean(input.delivery?.[f])]));
+  const delivery = Object.fromEntries(["deliveredByName", "deliveredById", "deliveredByPhone", "deliveredByRole", "receivedByName", "receivedById", "receivedByPhone", "receivedByRole"].map((f) => [f, clean(input.delivery?.[f])]));
   const issueDate = input.issueDate ? new Date(`${input.issueDate}T00:00:00Z`) : existing?.issueDate ?? havanaDay();
   if (Number.isNaN(issueDate.getTime()) || issueDate.getUTCFullYear() < 2000 || issueDate.getTime() > havanaDay().getTime() + DAY_MS) {
     throw new AppError("La fecha de la factura no es válida: no puede ser futura.", 400);
@@ -423,6 +423,21 @@ export async function resolveClientSignature({ settings, clientSignature, existi
   return { clientSignature: null, clientSignedAt: null };
 }
 
+// La firma de quien entrega: solo llega por el enlace del correo (nunca se usa la firma del dueño en su lugar). Es opcional. Si la
+// factura cambia de productos o montos después de firmada, esa firma ya no vale y se quita.
+export async function resolveDelivererSignature({ delivererSignature, existing = null, changed = false, remote = null }) {
+  const mode = delivererSignature?.mode ?? "NONE";
+  if (mode === "REMOTE" && remote) {
+    const { takeForInvoice } = await import("./invoiceSignatureRequests.service.js");
+    const taken = await takeForInvoice({ vendorId: remote.vendorId, requestId: delivererSignature.requestId, orderId: remote.orderId, fingerprint: remote.fingerprint, role: "DELIVERER" });
+    return { delivererSignature: taken.clientSignature, delivererSignedAt: taken.clientSignedAt, delivererRequestId: taken.requestId };
+  }
+  // Firmó aquí mismo, en el teléfono de la tienda, al emitir. Es solo de esta factura (no se guarda para otras).
+  if (mode === "DRAWN") return { delivererSignature: await signatureFromDataUrl(delivererSignature.data), delivererSignedAt: new Date() };
+  if (mode === "KEEP" && existing?.delivererSignature && !changed) return { delivererSignature: Buffer.from(existing.delivererSignature), delivererSignedAt: existing.delivererSignedAt };
+  return { delivererSignature: null, delivererSignedAt: null };
+}
+
 async function nextNumber(tx, vendorId, issueDate) {
   await tx.vendorInvoiceSettings.upsert({ where: { vendorId }, create: { vendorId }, update: {} });
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -480,6 +495,10 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
   await assertMatchesOrder({ vendor, orderId: order?.id, input, rights });
   const built = await buildInvoice({ vendor, input, order, point });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing: null, rights });
+  const { delivererRequestId, ...delivererSign } = await resolveDelivererSignature({
+    delivererSignature: input.delivererSignature,
+    remote: order ? { vendorId: vendor.id, orderId: order.id, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
+  });
   const { remoteRequestId, ...clientSign } = await resolveClientSignature({
     settings: built.settings, clientSignature: input.clientSignature,
     remote: order ? { vendorId: vendor.id, orderId: order.id, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
@@ -497,10 +516,11 @@ export async function createInvoice({ vendor, input, order, point, rights, userI
       const items = [];
       for (const item of built.items) items.push({ ...item, stockTaken: deduct ? await takeStock(tx, vendor.id, extraPoint, item) : 0 });
       const invoice = await tx.invoice.create({
-        data: { ...built.data, ...sign, ...clientSign, vendorId: vendor.id, number, stockDeducted: deduct, createdByUserId: userId, items: { create: items } },
+        data: { ...built.data, ...sign, ...clientSign, ...delivererSign, vendorId: vendor.id, number, stockDeducted: deduct, createdByUserId: userId, items: { create: items } },
         include: { items: { orderBy: { position: "asc" } } },
       });
       if (remoteRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: remoteRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
+      if (delivererRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: delivererRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
       await keepDrawnClientSignature(tx, { vendor, input, invoice, orderId: order?.id ?? null });
       // "Guardar esta firma": queda para las próximas.
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
@@ -537,6 +557,10 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
   const usedPoint = order ? keepPoint : point ?? keepPoint;
   const built = await buildInvoice({ vendor, input, order, point: usedPoint, existing });
   const sign = await resolveSignature({ settings: built.settings, signature: input.signature, existing, rights });
+  const { delivererRequestId, ...delivererSign } = await resolveDelivererSignature({
+    delivererSignature: input.delivererSignature, existing, changed: contentChanged(existing, built),
+    remote: existing.orderId ? { vendorId: vendor.id, orderId: existing.orderId, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
+  });
   const { remoteRequestId, ...clientSign } = await resolveClientSignature({
     settings: built.settings, clientSignature: input.clientSignature, existing, changed: contentChanged(existing, built),
     remote: existing.orderId ? { vendorId: vendor.id, orderId: existing.orderId, fingerprint: contentFingerprint(input.items, input.adjustments) } : null,
@@ -558,10 +582,11 @@ export async function updateInvoice({ vendor, invoiceId, input, point, rights, a
       for (const item of built.items) items.push({ ...item, stockTaken: deduct ? await takeStock(tx, vendor.id, extraPoint, item) : 0 });
       const invoice = await tx.invoice.update({
         where: { id: existing.id },
-        data: { ...built.data, ...sign, ...clientSign, stockDeducted: deduct, items: { create: items } },
+        data: { ...built.data, ...sign, ...clientSign, ...delivererSign, stockDeducted: deduct, items: { create: items } },
         include: { items: { orderBy: { position: "asc" } } },
       });
       if (remoteRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: remoteRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
+      if (delivererRequestId) await tx.invoiceSignatureRequest.updateMany({ where: { id: delivererRequestId, invoiceId: null }, data: { invoiceId: invoice.id } });
       await keepDrawnClientSignature(tx, { vendor, input, invoice, orderId: existing.orderId });
       if (input.signature?.mode === "DRAWN" && input.signature.save && rights.owner) {
         await tx.vendorInvoiceSettings.upsert({ where: { vendorId: vendor.id }, create: { vendorId: vendor.id, signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole }, update: { signature: sign.signature, signatureUpdatedAt: new Date(), signerName: sign.signerName, signerRole: sign.signerRole } });

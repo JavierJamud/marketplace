@@ -19,6 +19,10 @@ import {
   Eye,
   Users,
   Mail,
+  ClipboardList,
+  Wallet,
+  Banknote,
+  ShoppingBag,
 } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
@@ -35,8 +39,14 @@ import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { WhatsappVerifyCard } from "../../components/WhatsappVerifyCard.jsx";
 import { StaffPhoneCheck } from "../../components/vendor/StaffPhoneCheck.jsx";
 import { StaffPayoutsPanel, StaffWalletSection } from "../../components/vendor/StaffPayoutsPanel.jsx";
+import { TeamFunds } from "../../components/vendor/TeamFunds.jsx";
+import { StaffWhatsappPending } from "../../components/vendor/StaffWhatsappPending.jsx";
+import { AssignSaleModal } from "../../components/vendor/AssignSaleModal.jsx";
+import { AddFundsModal } from "../../components/vendor/AddFundsModal.jsx";
+import { formatPrice } from "../../lib/format.js";
 import { TeamActivityPanel } from "../../components/vendor/TeamActivityPanel.jsx";
 import { SectionAccessPicker } from "../../components/vendor/SectionAccessPicker.jsx";
+import { CommissionPercentField, percentValid } from "../../components/vendor/CommissionPercentField.jsx";
 import { vendorSectionLabel } from "../../lib/vendorSections.js";
 import { STAFF_TYPES, STAFF_TYPE_DEFAULT_SECTIONS, staffTypeLabel } from "../../lib/staffTypes.js";
 import { FormSkeleton, ListSkeleton, PanelSkeleton } from "../../components/ui/Skeleton.jsx";
@@ -145,16 +155,6 @@ function StaffPhoneFields({ isRestaurant, phone, onPhone, whatsappOn, onWhatsapp
   );
 }
 
-// Agente que solo ve los pedidos que llevan su código: el servidor le oculta los demás (lista, facturas, buscador y avisos).
-// Los avisos de sus pedidos le llegan por pantalla y por WhatsApp; si el WhatsApp no sale, por correo.
-function OwnOrdersOnlyToggle() {
-  return (
-    <p className="rounded-2xl border border-outline-variant px-3 py-2.5 text-[12.5px] leading-5 text-on-surface-variant">
-      <span className="font-semibold text-on-surface">Un agente de ventas solo ve los pedidos con su código</span>, también los anteriores, y le llegan avisos por pantalla, WhatsApp y correo. Para que no vea datos de la tienda, no le des Dashboard, Clientes ni Reportes.
-    </p>
-  );
-}
-
 // Permiso de proponer pedidos (fase 2 de agentes): el usuario registra una venta por llamada o en persona y la tienda la aprueba.
 function CanCreateOrdersToggle({ checked, onChange }) {
   return (
@@ -184,9 +184,28 @@ function StaffWhatsappModal({ staff, onClose }) {
             <X className="h-4 w-4" />
           </button>
         </div>
-        <WhatsappVerifyCard target="staff" staffId={staff.id} otherPerson={firstName} variant="step" onVerified={onClose} onSkip={onClose} />
-        <p className="mt-3 text-[12px] text-outline">También se puede verificar después desde su ficha, o {firstName} desde "Mi perfil".</p>
+        <StaffWhatsappPending staffId={staff.id} firstName={firstName} onVerified={onClose} onSkip={onClose} />
+        <p className="mt-3 text-[12px] text-outline">También se puede hacer después desde su ficha, o {firstName} desde "Mi perfil".</p>
       </div>
+    </div>
+  );
+}
+
+// WhatsApp sin verificar de alguien de la tienda: botón para generar el mensaje de 24 horas que se le pasa a la persona.
+function StaffWhatsappBlock({ staff }) {
+  const [open, setOpen] = useState(false);
+  const first = staff.fullName.trim().split(/\s+/)[0];
+  return (
+    <div className="rounded-xl border border-surface-container-high p-3.5">
+      <p className="text-[13.5px] font-bold text-on-surface">WhatsApp sin verificar</p>
+      <p className="mb-2 text-[12.5px] text-on-surface-variant">
+        Mientras no lo verifique, {first} no recibe avisos por WhatsApp (pedidos, fondos). Verificarlo no necesita que esté conectada ahora: le pasas un mensaje con un código y tiene 24 horas para enviarlo.
+      </p>
+      {open ? (
+        <StaffWhatsappPending staffId={staff.id} firstName={first} onVerified={() => setOpen(false)} onSkip={() => setOpen(false)} />
+      ) : (
+        <Button size="sm" onClick={() => setOpen(true)}>Generar el mensaje para {first}</Button>
+      )}
     </div>
   );
 }
@@ -244,6 +263,9 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   const [whatsappTouched, setWhatsappTouched] = useState(false);
   const [canCreateOrders, setCanCreateOrders] = useState(false);
   const [ordersOnlyOwn, setOrdersOnlyOwn] = useState(true);
+  const [scopeTouched, setScopeTouched] = useState(false);
+  // Porcentaje que gana de sus ventas (solo agentes de ventas).
+  const [commissionPercent, setCommissionPercent] = useState("");
 
   const create = useMutation({
     mutationFn: async () => {
@@ -255,7 +277,8 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       formData.append("pointId", pointId);
       formData.append("receivesOrderNotifications", String(receivesOrderNotifications));
       formData.append("canCreateOrders", String(canCreateOrders));
-      formData.append("ordersOnlyOwn", String(staffType === "SALES_AGENT" && ordersOnlyOwn));
+      if (staffType === "SALES_AGENT") formData.append("commissionPercent", commissionPercent.replace(",", "."));
+      formData.append("ordersOnlyOwn", String(staffType === "SALES_AGENT" || ordersOnlyOwn));
       formData.append("whatsappTables", String(isRestaurant && whatsappTables && hasWhatsappNumber(phone)));
       formData.append("allowedSections", JSON.stringify(sections));
       formData.append("sectionPermissions", JSON.stringify(permissions));
@@ -273,10 +296,21 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
     // Fuera de restaurantes no hay meseros: quien recibe la sección Pedidos es quien atiende los pedidos, así que la casilla
     // de avisos se marca sola al darle esa sección (en restaurantes sigue el criterio del Bloque 205, por tipo de usuario).
     if (key === "pedidos" && !isRestaurant && !notifTouched && !sections.includes(key)) setReceivesOrderNotifications(true);
+    // Una sección nueva arranca en "Solo lectura": el dueño sube a "Leer y escribir" solo si lo decide.
+    if (!sections.includes(key)) setPermissions((prev) => ({ ...prev, [key]: prev[key] ?? "view" }));
     setSections((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
   }
   function setLevel(key, level) {
     setPermissions((prev) => ({ ...prev, [key]: level }));
+  }
+  // Poder proponer pedidos pide ver los pedidos propios, sus facturas y los productos: se le dan en "Solo lectura" (el dueño
+  // le sube Facturas o Pedidos a "Leer y escribir" si quiere que facture él mismo).
+  function changeCanCreateOrders(on) {
+    setCanCreateOrders(on);
+    if (!on) return;
+    const needed = ["pedidos", "facturas", "productos"];
+    setSections((prev) => [...new Set([...prev, ...needed])]);
+    setPermissions((prev) => ({ ...Object.fromEntries(needed.map((k) => [k, "view"])), ...prev }));
   }
   // Bloque 200 (pedido explícito — "cuando se crea un usuario con agente de
   // ventas, automáticamente se debe habilitar una sección en el perfil del
@@ -288,7 +322,10 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   function handleStaffTypeChange(next) {
     setStaffType(next);
     const defaults = STAFF_TYPE_DEFAULT_SECTIONS[next] ?? [];
+    // Las secciones propias del tipo (mesas del mesero, productos asignados del agente) quedan con el permiso completo que su trabajo necesita.
     if (defaults.length > 0) setSections((prev) => [...new Set([...prev, ...defaults])]);
+    // Un mesero atiende pedidos de la tienda; los demás, por defecto, ven solo lo suyo (el dueño lo cambia abajo).
+    if (!scopeTouched) setOrdersOnlyOwn(next !== "WAITER");
     // A un mesero se le ofrecen ya encendidos los avisos de mesas por WhatsApp (el dueño puede apagarlos).
     if (isRestaurant && !whatsappTouched) setWhatsappTables(next === "WAITER");
     // Un agente que solo ve los pedidos con su código arranca recibiendo el aviso de cada uno (si no lo toca el dueño).
@@ -303,18 +340,19 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   // podrán ver la sección de mi perfil"): ya no exige sections.length > 0.
   // Con teléfono, el número tiene que estar verificado por WhatsApp (salvo que la plataforma no pueda enviar códigos ahora).
   const phoneFilled = phone.trim().length > 0;
-  const phoneOk = !phoneFilled || (hasWhatsappNumber(phone) && (Boolean(phoneCheck) || waAvailable === false));
-  const canSubmit = fullName.trim().length > 1 && /\S+@\S+\.\S+/.test(email) && phoneOk;
+  // Verificar el WhatsApp antes ya no es obligatorio: se crea y, al terminar, se le pasa un mensaje con un código de 24 horas.
+  const phoneOk = !phoneFilled || hasWhatsappNumber(phone);
+  const canSubmit = fullName.trim().length > 1 && /\S+@\S+\.\S+/.test(email) && phoneOk && (staffType !== "SALES_AGENT" || percentValid(commissionPercent));
 
   // Bloque 196: snapshot del borrador (blanco, siempre "crear nuevo") con el
   // que se abrió el modal — photoBlob es un Blob (no serializa bien contra
   // sí mismo con JSON.stringify), así que se compara su sola presencia, no
   // su contenido.
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, commissionPercent })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, commissionPercent }) !==
     initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSubmit ? () => create.mutateAsync() : undefined });
 
@@ -384,10 +422,21 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             hasOrdersSection={sections.includes("pedidos")}
             ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
           />
-          <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
-          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle />}
+          <CanCreateOrdersToggle checked={canCreateOrders} onChange={changeCanCreateOrders} />
+          {staffType === "SALES_AGENT" && <CommissionPercentField value={commissionPercent} onChange={setCommissionPercent} />}
 
-          <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
+          <SectionAccessPicker
+            sections={sections}
+            permissions={permissions}
+            onToggleSection={toggleSection}
+            onSetLevel={setLevel}
+            scopeOwn={ordersOnlyOwn}
+            scopeLocked={staffType === "SALES_AGENT"}
+            onScopeChange={(own) => {
+              setScopeTouched(true);
+              setOrdersOnlyOwn(own);
+            }}
+          />
 
           {/* Bloque 202: "Agentes de Ventas"/"Productos Asignados" ya no
               vive acá — un agente de ventas recién creado no tiene nada
@@ -441,6 +490,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   const [whatsappTables, setWhatsappTables] = useState(!!staff.whatsappTables);
   const [canCreateOrders, setCanCreateOrders] = useState(!!staff.canCreateOrders);
   const [ordersOnlyOwn, setOrdersOnlyOwn] = useState(!!staff.ordersOnlyOwn);
+  const [commissionPercent, setCommissionPercent] = useState(staff.commissionPercent != null ? String(Number(staff.commissionPercent)) : "");
   // El personal que ya tenía Pedidos en una tienda que no es restaurante quedó con el aviso apagado: la casilla no se mostraba
   // y el servidor solo lo encendía para meseros. Como la sección ya viene marcada, toggleSection no lo enciende solo; se le
   // explica al dueño hasta que toque la casilla (sin migración de datos, para no encender avisos que nadie pidió).
@@ -460,7 +510,8 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
           pointId: pointId || null,
           receivesOrderNotifications,
           canCreateOrders,
-          ordersOnlyOwn: staffType === "SALES_AGENT" && ordersOnlyOwn,
+          ...(staffType === "SALES_AGENT" && percentValid(commissionPercent) ? { commissionPercent: Number(commissionPercent.replace(",", ".")) } : {}),
+          ordersOnlyOwn: staffType === "SALES_AGENT" || ordersOnlyOwn,
           ...(isRestaurant ? { whatsappTables: whatsappTables && hasWhatsappNumber(phone) } : {}),
           allowedSections: sections,
           sectionPermissions: permissions,
@@ -483,14 +534,24 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   function toggleSection(key) {
     // Mismo criterio que al crear: fuera de restaurantes, darle Pedidos marca la casilla de avisos si nadie la tocó.
     if (key === "pedidos" && !isRestaurant && !notifTouched && !sections.includes(key)) setReceivesOrderNotifications(true);
+    // Una sección que se agrega arranca en "Solo lectura".
+    if (!sections.includes(key)) setPermissions((prev) => ({ ...prev, [key]: prev[key] ?? "view" }));
     setSections((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
   }
   function setLevel(key, level) {
     setPermissions((prev) => ({ ...prev, [key]: level }));
   }
+  function changeCanCreateOrders(on) {
+    setCanCreateOrders(on);
+    if (!on) return;
+    const needed = ["pedidos", "facturas", "productos"].filter((k) => !sections.includes(k));
+    if (needed.length === 0) return;
+    setSections((prev) => [...new Set([...prev, ...needed])]);
+    setPermissions((prev) => ({ ...Object.fromEntries(needed.map((k) => [k, "view"])), ...prev }));
+  }
   function handleStaffTypeChange(next) {
     setStaffType(next);
-    const defaults = STAFF_TYPE_DEFAULT_SECTIONS[next] ?? [];
+    const defaults = (STAFF_TYPE_DEFAULT_SECTIONS[next] ?? []).filter((k) => !sections.includes(k));
     if (defaults.length > 0) setSections((prev) => [...new Set([...prev, ...defaults])]);
   }
 
@@ -498,14 +559,14 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   // borrador arranca con los datos reales del staff (no en blanco, a
   // diferencia de "crear").
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, ordersOnlyOwn: !!staff.ordersOnlyOwn, hasPhoto: false })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, ordersOnlyOwn: !!staff.ordersOnlyOwn, commissionPercent: staff.commissionPercent != null ? String(Number(staff.commissionPercent)) : "", hasPhoto: false })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, commissionPercent, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   // Bloque 200: ya no exige sections.length > 0 — ver el mismo criterio en
   // CreateStaffModal.
-  const canSaveNow = true;
+  const canSaveNow = staffType !== "SALES_AGENT" || commissionPercent.trim() === "" || percentValid(commissionPercent);
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSaveNow ? () => save.mutateAsync() : undefined });
 
   return (
@@ -545,10 +606,18 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
             ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
             legacyHint={showLegacyNotifHint}
           />
-          <CanCreateOrdersToggle checked={canCreateOrders} onChange={setCanCreateOrders} />
-          {staffType === "SALES_AGENT" && <OwnOrdersOnlyToggle />}
+          <CanCreateOrdersToggle checked={canCreateOrders} onChange={changeCanCreateOrders} />
+          {staffType === "SALES_AGENT" && <CommissionPercentField value={commissionPercent} onChange={setCommissionPercent} legacy={staff.commissionPercent == null && commissionPercent.trim() === ""} />}
 
-          <SectionAccessPicker sections={sections} permissions={permissions} onToggleSection={toggleSection} onSetLevel={setLevel} />
+          <SectionAccessPicker
+            sections={sections}
+            permissions={permissions}
+            onToggleSection={toggleSection}
+            onSetLevel={setLevel}
+            scopeOwn={ordersOnlyOwn}
+            scopeLocked={staffType === "SALES_AGENT"}
+            onScopeChange={setOrdersOnlyOwn}
+          />
 
           <div>
             <span className="mb-1.5 block text-label-md text-on-surface-variant">Foto de perfil</span>
@@ -691,15 +760,15 @@ function StaffStatusChip({ status, isActive }) {
   );
 }
 
-function StaffCard({ staff, onView }) {
+function StaffCard({ staff, wallet, onView, onAssign, onFunds }) {
   const photo = imgUrl(staff.photoUrl);
   const hasSalesStats = staff.allocatedTotal !== undefined;
+  const balances = wallet?.balances ?? [];
+  const quick = "flex min-h-11 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] bg-surface-container px-2.5 text-[12px] font-bold text-on-surface-variant hover:bg-secondary-container hover:text-on-secondary-container";
 
   return (
-    <button
-      onClick={() => onView(staff)}
-      className="flex w-full flex-col gap-3 rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)] p-4 text-left transition hover:border-tertiary-accent/40"
-    >
+    <div className="flex w-full flex-col gap-3 rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)] transition hover:border-tertiary-accent/40">
+      <button type="button" onClick={() => onView(staff)} className="flex flex-col gap-3 text-left" aria-label={`Ver a ${staff.fullName}`}>
       <div className="flex items-center gap-3">
         {photo ? (
           <img src={photo} alt={staff.fullName} className="h-12 w-12 flex-shrink-0 rounded-full object-cover" />
@@ -715,7 +784,7 @@ function StaffCard({ staff, onView }) {
         <StaffStatusChip status={staff.status} isActive={staff.isActive} />
       </div>
 
-      {(staff.whatsappTables || staff.receivesOrderNotifications) && staff.phone && !staff.whatsappConfirmed && (
+      {staff.phone && !staff.whatsappConfirmed && (
         <p className="w-fit rounded-full bg-secondary/10 px-2.5 py-0.5 text-[11px] font-bold text-on-surface">WhatsApp sin confirmar</p>
       )}
 
@@ -726,10 +795,43 @@ function StaffCard({ staff, onView }) {
         </p>
       )}
 
-      <span className="flex w-fit items-center gap-1 rounded-[7px] bg-tertiary-accent/10 px-3 py-1.5 text-[11.5px] font-bold text-tertiary-accent">
-        <Eye className="h-3.5 w-3.5" /> Ver
-      </span>
-    </button>
+      </button>
+
+      {/* Lo que lleva ganado, a la vista: acumulado, disponible y retenido (en proceso). */}
+      {staff.staffType === "SALES_AGENT" || balances.length > 0 ? (
+        <div className="rounded-xl bg-surface-container/60 px-3 py-2">
+          <p className="text-[11.5px] font-bold uppercase tracking-wide text-outline">
+            {staff.commissionPercent != null ? `Gana ${Number(staff.commissionPercent)} % de sus ventas` : "Sin porcentaje definido"}
+          </p>
+          {balances.length === 0 ? (
+            <p className="text-[12.5px] text-on-surface-variant">Todavía no ha ganado nada.</p>
+          ) : (
+            balances.map((b) => (
+              <p key={b.currency} className="text-[12.5px] text-on-surface-variant">
+                <span className="text-[15px] font-extrabold text-on-surface">{formatPrice(b.total, b.currency)}</span> acumulado · {formatPrice(b.available, b.currency)} disponible
+                {b.processing > 0 && <> · <span className="font-semibold text-on-secondary-container">{formatPrice(b.processing, b.currency)} retenido</span></>}
+              </p>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => onView(staff)} className={quick}>
+          <Eye className="h-3.5 w-3.5" aria-hidden="true" /> Ver
+        </button>
+        {staff.isActive && staff.agentCode && (
+          <button type="button" onClick={() => onAssign(staff)} className={quick}>
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" /> Asignar venta
+          </button>
+        )}
+        {staff.isActive && (
+          <button type="button" onClick={() => onFunds(staff)} className={quick}>
+            <Wallet className="h-3.5 w-3.5" aria-hidden="true" /> Agregar fondos
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1120,22 +1222,15 @@ function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onR
         {staff.isActive && <StaffWalletSection staffId={staff.id} />}
 
         {/* Tiendas que no son restaurante: los pedidos nuevos le llegan a su WhatsApp si lo verificó. */}
-        {!isRestaurant && staff.isActive && staff.receivesOrderNotifications && staff.phone && (
+        {!isRestaurant && staff.isActive && staff.phone && (
           <div className="mb-5">
             {staff.whatsappConfirmed ? (
               <p className="flex items-start gap-2 rounded-xl bg-verified/10 px-3 py-2.5 text-[13px] text-on-surface">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-verified-dark" aria-hidden="true" />
-                <span>Recibe los pedidos nuevos también por WhatsApp en el <span className="whitespace-nowrap font-semibold">{staff.phone}</span>.</span>
+                <span>WhatsApp verificado en el <span className="whitespace-nowrap font-semibold">{staff.phone}</span>: recibe sus avisos por ahí.</span>
               </p>
             ) : (
-              <WhatsappVerifyCard
-                target="staff"
-                staffId={staff.id}
-                variant="step"
-                otherPerson={staff.fullName.trim().split(/\s+/)[0]}
-                title="Avisos de pedidos por WhatsApp"
-                about="Cuando entra un pedido nuevo le llega un mensaje con el detalle."
-              />
+              <StaffWhatsappBlock staff={staff} />
             )}
           </div>
         )}
@@ -1795,7 +1890,7 @@ export default function VendorUsers() {
   const [confirmingWhatsapp, setConfirmingWhatsapp] = useState(null);
   // Recién guardado con los avisos de mesas encendidos y el número sin confirmar: se pide el código en ese momento.
   const askWhatsapp = (saved) => {
-    if ((saved?.whatsappTables || saved?.receivesOrderNotifications) && saved?.phone && !saved.whatsappConfirmed) setConfirmingWhatsapp(saved);
+    if (saved?.phone && !saved.whatsappConfirmed) setConfirmingWhatsapp(saved);
   };
 
   const { data, isLoading } = useQuery({
@@ -1819,6 +1914,12 @@ export default function VendorUsers() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["my-staff"] });
 
+  // Lo que lleva ganado cada uno (mismo dato que la tarjeta "Fondos del equipo") y los pagos pedidos esperando.
+  const { data: wallets } = useQuery({ queryKey: ["team-funds"], queryFn: async () => (await api.get("/vendor-staff/wallets")).data.team, refetchInterval: 30000 });
+  const { data: payouts } = useQuery({ queryKey: ["staff-payouts"], queryFn: async () => (await api.get("/vendor-staff/payouts")).data, refetchInterval: 15000 });
+  const [assigning, setAssigning] = useState(null); // { staffId }
+  const [addingFunds, setAddingFunds] = useState(null); // { staffId }
+
   if (isLoading) return <PanelSkeleton />;
 
   const salesStatsById = new Map((salesStaff ?? []).map((s) => [s.id, s]));
@@ -1828,6 +1929,21 @@ export default function VendorUsers() {
   const maxStaff = vendor?.planFeatures?.maxStaffUsers ?? null;
   const activeStaff = mergedStaff.filter((s) => s.isActive).length;
   const staffFull = maxStaff != null && activeStaff >= maxStaff;
+  const walletById = new Map((wallets ?? []).map((w) => [w.staffId, w]));
+  const pendingPayouts = (payouts?.requests ?? []).filter((r) => r.status === "PENDING").length;
+  // Totales del equipo por moneda: acumulado y retenido.
+  const teamTotals = new Map();
+  for (const w of wallets ?? []) {
+    for (const b of w.balances) {
+      const t = teamTotals.get(b.currency) ?? { total: 0, processing: 0 };
+      t.total += b.total;
+      t.processing += b.processing;
+      teamTotals.set(b.currency, t);
+    }
+  }
+  const goTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const defaultCurrency = vendor?.currency ?? "CUP";
+  const activeList = mergedStaff.filter((s) => s.isActive);
 
   return (
     <div>
@@ -1855,8 +1971,45 @@ export default function VendorUsers() {
         </div>
       </div>
 
-      <StaffPayoutsPanel />
-      <StaffReviewsPanel onChanged={() => invalidate()} />
+      {/* Resumen del equipo y accesos rápidos. */}
+      {mergedStaff.length > 0 && (
+        <>
+          <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-3.5">
+              <p className="text-[11.5px] font-bold uppercase tracking-wide text-outline">Usuarios activos</p>
+              <p className="text-[22px] font-extrabold leading-tight text-on-surface">{activeStaff}</p>
+            </div>
+            <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-3.5">
+              <p className="text-[11.5px] font-bold uppercase tracking-wide text-outline">Acumulado del equipo</p>
+              {teamTotals.size === 0 ? <p className="text-[15px] font-bold text-on-surface-variant">Sin comisiones</p> : [...teamTotals].map(([c, t]) => <p key={c} className="text-[17px] font-extrabold leading-tight text-on-surface">{formatPrice(t.total, c)}</p>)}
+            </div>
+            <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-3.5">
+              <p className="text-[11.5px] font-bold uppercase tracking-wide text-outline">Retenido (en proceso)</p>
+              {[...teamTotals].filter(([, t]) => t.processing > 0).length === 0 ? <p className="text-[15px] font-bold text-on-surface-variant">Nada</p> : [...teamTotals].filter(([, t]) => t.processing > 0).map(([c, t]) => <p key={c} className="text-[17px] font-extrabold leading-tight text-on-surface">{formatPrice(t.processing, c)}</p>)}
+            </div>
+            <button type="button" onClick={() => goTo("pagos")} className={`rounded-2xl border p-3.5 text-left ${pendingPayouts ? "border-[#f1c46b] bg-[#fff8e8]" : "border-surface-container-high bg-surface-container-lowest"}`}>
+              <p className="text-[11.5px] font-bold uppercase tracking-wide text-outline">Pagos pedidos</p>
+              <p className="text-[22px] font-extrabold leading-tight text-on-surface">{pendingPayouts}</p>
+            </button>
+          </div>
+
+          <nav aria-label="Accesos rápidos" className="-mx-1 mb-6 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {[
+              [UserPlus, "Crear usuario", () => setCreating(true), staffFull],
+              [ClipboardList, "Asignar una venta", () => setAssigning({ staffId: "" }), activeList.length === 0],
+              [Wallet, "Agregar fondos", () => setAddingFunds({ staffId: "" }), activeList.length === 0],
+              [Banknote, pendingPayouts ? `Pagos pedidos (${pendingPayouts})` : "Pagos pedidos", () => goTo("pagos"), false],
+              [Wallet, "Fondos del equipo", () => goTo("fondos"), false],
+              [ShoppingBag, "Ventas manuales", () => goTo("ventas"), false],
+              [History, "Actividad", () => goTo("actividad"), false],
+            ].map(([Icon, label, onClick, disabled]) => (
+              <button key={label} type="button" onClick={onClick} disabled={disabled} className="flex min-h-11 flex-shrink-0 items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 text-[13px] font-bold text-on-surface hover:bg-surface-container disabled:opacity-50">
+                <Icon className="h-4 w-4 text-tertiary-accent" aria-hidden="true" /> {label}
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
 
       {mergedStaff.length === 0 && (
         <div className="rounded-lg border border-dashed border-outline-variant p-8 text-center text-body-md text-on-surface-variant">
@@ -1864,24 +2017,47 @@ export default function VendorUsers() {
         </div>
       )}
 
-      {mergedStaff.length > 0 && <ManualSalesOversight staffList={mergedStaff} />}
-
-      {/* Bloque 204 (pedido explícito — "los usuarios registrados bajarán
-          hasta el final de esa sección"): antes esta grilla era lo primero
-          debajo del encabezado — ahora va al final, después de todo lo de
-          supervisión/ventas, que es lo que de verdad se usa seguido. */}
+      {/* Los usuarios creados van siempre primero, con lo que llevan ganado y sus accesos rápidos. */}
       {mergedStaff.length > 0 && (
-        <div className="mt-8">
+        <section aria-label="Usuarios registrados">
           <h2 className="mb-3 text-[18px] font-bold text-on-surface">Usuarios registrados</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {mergedStaff.map((staff) => (
-              <StaffCard key={staff.id} staff={staff} onView={(s) => setViewingStaffId(s.id)} />
+            {[...mergedStaff].sort((a, b) => Number(b.isActive) - Number(a.isActive)).map((staff) => (
+              <StaffCard
+                key={staff.id}
+                staff={staff}
+                wallet={walletById.get(staff.id)}
+                onView={(s) => setViewingStaffId(s.id)}
+                onAssign={(s) => setAssigning({ staffId: s.id })}
+                onFunds={(s) => setAddingFunds({ staffId: s.id })}
+              />
             ))}
           </div>
+        </section>
+      )}
+
+      <div id="pagos" className="mt-8 scroll-mt-4">
+        <StaffPayoutsPanel />
+      </div>
+      <div id="fondos" className="scroll-mt-4">
+        <TeamFunds url="/vendor-staff/wallets" queryKey={["team-funds"]} />
+      </div>
+      <StaffReviewsPanel onChanged={() => invalidate()} />
+
+      {mergedStaff.length > 0 && (
+        <div id="ventas" className="scroll-mt-4">
+          <ManualSalesOversight staffList={mergedStaff} />
         </div>
       )}
 
-      {mergedStaff.length > 0 && <TeamActivityPanel staffList={mergedStaff} />}
+      {mergedStaff.length > 0 && (
+        <div id="actividad" className="scroll-mt-4">
+          <TeamActivityPanel staffList={mergedStaff} />
+        </div>
+      )}
+
+      {assigning && <AssignSaleModal staffList={mergedStaff} staffId={assigning.staffId} onClose={() => setAssigning(null)} />}
+      {addingFunds && <AddFundsModal staffList={mergedStaff} staffId={addingFunds.staffId} defaultCurrency={defaultCurrency} onClose={() => setAddingFunds(null)} />}
 
       {creating && (
         <CreateStaffModal

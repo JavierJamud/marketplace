@@ -37,17 +37,20 @@ export function IdentityFields({ id, who, type, number, onChange }) {
 }
 
 // Resumen de lo que se pide y por qué: la factura y la constancia legal de la compra salen con estos datos y se pueden verificar.
-export function InvoiceDataNotice({ forOther }) {
+// `staff`: lo lee la tienda al registrar un pedido a nombre de un cliente (se habla del cliente, no de "tú").
+export function InvoiceDataNotice({ forOther, staff = false }) {
   const items = forOther
     ? ["Nombre y apellidos completos de quien recibe", "Su teléfono", "Su carné de identidad o pasaporte"]
-    : ["Tu nombre y apellidos completos", "Tu teléfono", "Tu carné de identidad o pasaporte"];
+    : staff
+      ? ["Nombre y apellidos completos del cliente", "Su teléfono", "Su carné de identidad o pasaporte"]
+      : ["Tu nombre y apellidos completos", "Tu teléfono", "Tu carné de identidad o pasaporte"];
   return (
     <aside className="mb-3 rounded-xl border border-tertiary-accent/30 bg-tertiary-accent/[0.06] p-3" aria-label="Datos de la factura">
       <p className="flex items-center gap-1.5 text-[13px] font-bold text-on-surface">
-        <ShieldCheck className="h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" /> Datos de tu factura
+        <ShieldCheck className="h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" /> {staff ? "Datos de la factura" : "Datos de tu factura"}
       </p>
       <p className="mt-1 text-[12.5px] leading-[18px] text-on-surface-variant">
-        {forOther ? "Como recibe otra persona, la factura sale a su nombre. Hacen falta:" : "La tienda te hace la factura con estos datos. Hacen falta:"}
+        {forOther ? "Como recibe otra persona, la factura sale a su nombre. Hacen falta:" : staff ? "La factura sale con estos datos del cliente. Hacen falta:" : "La tienda te hace la factura con estos datos. Hacen falta:"}
       </p>
       <ul className="mt-1 list-disc pl-5 text-[12.5px] leading-[18px] text-on-surface">
         {items.map((t) => (
@@ -55,7 +58,7 @@ export function InvoiceDataNotice({ forOther }) {
         ))}
       </ul>
       <p className="mt-1.5 text-[12.5px] font-semibold leading-[18px] text-on-surface">
-        {forOther ? "Tienen que coincidir con el documento de identidad de esa persona. " : "Tienen que coincidir con tu documento de identidad. "}
+        {forOther ? "Tienen que coincidir con el documento de identidad de esa persona. " : staff ? "Tienen que coincidir con el documento de identidad del cliente. " : "Tienen que coincidir con tu documento de identidad. "}
         <span className="font-normal text-on-surface-variant">
           Se usan en la factura y como constancia legal de que esos productos son de quien los recibe, en el punto de venta, la zona o el país donde se entreguen. Pueden ser verificados al entregar.
         </span>

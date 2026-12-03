@@ -97,13 +97,21 @@ export function ruleFromProduct(product) {
     : { mode: "FIXED", value, currency: product.commissionCurrency ?? product.currency };
 }
 
+// La regla que se congela en la línea de un pedido con agente: su porcentaje si la tienda se lo definió (0 = no gana); si todavía no
+// tiene (usuarios anteriores), la comisión que tenga el producto.
+export function ruleForAgent(percent, product) {
+  if (percent === null || percent === undefined) return ruleFromProduct(product);
+  return Number(percent) > 0 ? { mode: "PERCENT", value: Number(percent), currency: product.currency, source: "AGENT" } : null;
+}
+
 // Lo que gana el agente por una línea de pedido: { currency, amount, capped } o null.
 // PERCENT: ese % del importe de la línea (precio unitario × cantidad). FIXED: el monto por cada unidad; si está en la misma
 // moneda de la venta, nunca puede pasar del importe de la línea.
+// `item.factor` (0 a 1): la parte de la línea que de verdad se cobró, después de descuentos y puntos (ver chargedFactors).
 export function commissionFor(rule, item) {
   const value = Number(rule?.value ?? 0);
   if (!rule || !(value > 0)) return null;
-  const lineTotal = round2(Number(item.price) * Number(item.quantity));
+  const lineTotal = round2(Number(item.price) * Number(item.quantity) * (item.factor ?? 1));
   let amount = rule.mode === "PERCENT" ? (lineTotal * value) / 100 : rule.mode === "FIXED" ? value * Number(item.quantity) : 0;
   const currency = rule.mode === "PERCENT" ? item.currency : rule.currency;
   let capped = false;
@@ -135,21 +143,55 @@ export const holdDaysFor = (vendor) => {
   return Number.isInteger(days) && days > 0 ? Math.min(days, MAX_HOLD_DAYS) : DEFAULT_HOLD_DAYS;
 };
 
+// --- Día de pedir el pago ----------------------------------------------------------------------------------------------------
+// Los fondos se piden un solo día a la semana: el sábado (hora de Cuba). El resto de la semana se ve el saldo, pero no se pide.
+const HAVANA = "America/Havana";
+const weekdayOf = (date) => new Intl.DateTimeFormat("en-US", { timeZone: HAVANA, weekday: "short" }).format(date);
+const longDate = (date) => new Intl.DateTimeFormat("es-CU", { timeZone: HAVANA, weekday: "long", day: "numeric", month: "long" }).format(date);
+export const isPayoutDay = (now = new Date()) => weekdayOf(now) === "Sat";
+
+// { open, nextLabel }: si hoy se puede pedir y, si no, cuándo es el próximo sábado ("sábado 12 de diciembre").
+export function payoutWindow(now = new Date()) {
+  if (isPayoutDay(now)) return { open: true, nextLabel: longDate(now) };
+  for (let d = 1; d <= 7; d++) {
+    const day = new Date(now.getTime() + d * DAY_MS);
+    if (isPayoutDay(day)) return { open: false, nextLabel: longDate(day) };
+  }
+  return { open: false, nextLabel: "el próximo sábado" };
+}
+
+// Lo realmente cobrado de cada línea: el importe sin el descuento del código ni los puntos usados, repartido en proporción por moneda.
+// No cuenta el envío (no es venta de producto). Devuelve { moneda: factor }, con el factor entre 0 y 1.
+export function chargedFactors(order) {
+  const subtotal = new Map();
+  for (const i of order.items) subtotal.set(i.currency, (subtotal.get(i.currency) ?? 0) + Number(i.price) * Number(i.quantity));
+  const only = subtotal.size === 1 ? [...subtotal.keys()][0] : null;
+  const discount = new Map();
+  const take = (currency, amount) => discount.set(currency, (discount.get(currency) ?? 0) + amount);
+  if (Number(order.discountAmount) > 0) take(order.discountCode?.currency ?? only ?? order.vendor?.currency, Number(order.discountAmount));
+  if (Number(order.loyaltyDiscount) > 0) take(only ?? order.vendor?.currency, Number(order.loyaltyDiscount));
+  const out = {};
+  for (const [currency, sub] of subtotal) out[currency] = sub > 0 ? Math.min(1, Math.max(0, (sub - (discount.get(currency) ?? 0)) / sub)) : 1;
+  return out;
+}
+
 // Acredita las comisiones de un pedido entregado. Es seguro repetirla: cada línea solo se procesa una vez.
 export async function creditOrderCommissions(orderId) {
-  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, vendor: { select: { warrantyDefaultDays: true } }, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, discountCode: { select: { currency: true } }, vendor: { select: { warrantyDefaultDays: true, currency: true } }, agent: { select: { phone: true, userId: true, user: { select: { email: true } } } } } });
   if (!order?.agentId || order.status !== "DELIVERED") return 0;
   const self = isSelfPurchase(order, order.agent);
   // Desde la entrega (la hora registrada del pedido, o ahora si no hay) más el plazo de reclamo de la tienda.
   const deliveredAt = (await prisma.orderEvent.findFirst({ where: { orderId, type: "DELIVERED" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }))?.createdAt ?? new Date();
   const availableAt = new Date(deliveredAt.getTime() + holdDaysFor(order.vendor) * DAY_MS);
   const rows = [];
+  const factors = chargedFactors(order);
   for (const item of order.items) {
-    const c = commissionFor(item.commissionRule, item);
+    const factor = factors[item.currency] ?? 1;
+    const c = commissionFor(item.commissionRule, { ...item, factor });
     if (!c) continue;
     const base = { vendorStaffId: order.agentId, vendorId: order.vendorId, orderId: order.id, orderItemId: item.id, orderCode: order.code, productName: item.name, quantity: item.quantity, customerName: order.customerName };
     if (self) rows.push({ ...base, kind: "BLOCKED", currency: c.currency, amount: 0, note: "No se acreditó: el pedido está a nombre del propio agente" });
-    else rows.push({ ...base, kind: "COMMISSION", currency: c.currency, amount: c.amount, availableAt, note: c.capped ? "Limitada al importe de la venta" : null });
+    else rows.push({ ...base, kind: "COMMISSION", currency: c.currency, amount: c.amount, availableAt, note: c.capped ? "Limitada al importe de la venta" : factor < 1 ? "Sobre lo cobrado, ya con el descuento del pedido" : null });
   }
   if (!rows.length) return 0;
   const count = await addEntries(rows);
