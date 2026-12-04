@@ -63,19 +63,11 @@ const time = (p) => new Date(p.createdAt ?? 0).getTime();
 const RECENT_DAYS = 90;
 const SHELF_MAX = 10;
 const FIRST_GRID = 8;
-const SORTS = [
-  { id: "recommended", label: "Recomendados" },
-  { id: "newest", label: "Más nuevos" },
-  { id: "priceAsc", label: "Precio: de menor a mayor" },
-  { id: "priceDesc", label: "Precio: de mayor a menor" },
-];
-
 // Catálogo de la tienda, ordenado como en los grandes mercados: arriba lo que más conviene ver (las ofertas de productos, los
-// destacados, lo rebajado y lo nuevo, cada uno en una fila que se desliza) y debajo "Todos los productos", completo, con su
-// conteo y con orden. Una fila nunca reemplaza al listado: los productos siguen todos en la cuadrícula de abajo. Las ofertas de
+// destacados, lo rebajado y lo nuevo, cada uno en una fila que se desliza) y debajo "Todos los productos", completo y con su
+// conteo (sin selector de orden: la tienda ya decide qué va primero). Una fila nunca reemplaza al listado: los productos siguen todos en la cuadrícula de abajo. Las ofertas de
 // toda la tienda se intercalan entre una cosa y otra; la de un producto va pegada a ese producto.
 export function StoreCatalogFeed({ products, vendor, offers = [], OfferCoupon, OfferTag }) {
-  const [sort, setSort] = useState("recommended");
   const { offered, general } = useMemo(() => {
     const byId = new Map(products.map((p) => [p.id, p]));
     const offeredItems = [];
@@ -102,19 +94,11 @@ export function StoreCatalogFeed({ products, vendor, offers = [], OfferCoupon, O
     return list;
   }, [products]);
 
-  const oneCurrency = new Set(products.map((p) => p.currency)).size === 1;
-  const sorted = useMemo(() => {
-    if (sort === "newest") return [...products].sort((a, b) => time(b) - time(a));
-    if (sort === "priceAsc") return [...products].sort((a, b) => Number(a.price) - Number(b.price));
-    if (sort === "priceDesc") return [...products].sort((a, b) => Number(b.price) - Number(a.price));
-    return products;
-  }, [products, sort]);
-
   // Ofertas de toda la tienda: una antes de la lista y otra dentro de ella, después de los primeros productos.
   const before = general.filter((_, i) => i % 2 === 0);
   const inside = general.filter((_, i) => i % 2 === 1);
-  const firstGrid = sorted.slice(0, FIRST_GRID);
-  const restGrid = sorted.slice(FIRST_GRID);
+  const firstGrid = products.slice(0, FIRST_GRID);
+  const restGrid = products.slice(FIRST_GRID);
   const grid = (list) => (
     <div className={PRODUCT_GRID_CLASS}>
       {list.map((p) => (
@@ -140,20 +124,6 @@ export function StoreCatalogFeed({ products, vendor, offers = [], OfferCoupon, O
             <h2 className="font-display text-[20px] font-bold leading-7 text-on-surface md:text-headline-lg">Todos los productos</h2>
             <p className="mt-0.5 text-label-sm text-on-surface-variant">{products.length} {products.length === 1 ? "producto" : "productos"} de {vendor.companyName}</p>
           </div>
-          {products.length > 1 && (
-            <label className="flex items-center gap-2 text-[13px] font-semibold text-on-surface-variant">
-              <span className="flex-shrink-0">Ordenar</span>
-              <select
-                value={sort}
-                onChange={(e) => setSort(e.target.value)}
-                className="min-h-11 rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-[13.5px] font-semibold text-on-surface outline-none focus:border-primary-container"
-              >
-                {SORTS.filter((o) => oneCurrency || !o.id.startsWith("price")).map((o) => (
-                  <option key={o.id} value={o.id}>{o.label}</option>
-                ))}
-              </select>
-            </label>
-          )}
         </div>
         {grid(firstGrid)}
         {restGrid.length > 0 && inside.length > 0 && <OffersSlot offers={inside} vendorName={vendor.companyName} OfferCoupon={OfferCoupon} />}

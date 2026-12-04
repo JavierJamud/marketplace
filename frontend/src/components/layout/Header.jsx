@@ -117,6 +117,12 @@ function AccountMenu({ user, accountHref, panelLabel }) {
 // blanco sobre esa mezcla mide más de 6:1 aun sobre blanco puro (R-25).
 const HEADER_SCROLL_THRESHOLD = 8;
 
+// La barra se esconde hacia arriba al bajar por la página y vuelve a aparecer apenas se sube un poco. Para esconderla hace falta bajar
+// el 3 % del alto de la pantalla (mínimo 12 px) sin cambiar de dirección; para mostrarla basta con subir la mitad de eso. Arriba del
+// todo (dentro de su propio alto) siempre se ve. Así un temblor del dedo o un rebote no la mueve.
+const HIDE_AFTER_PX = 76;
+const HIDE_SCREEN_FRACTION = 0.03;
+
 export function Header() {
   const { items, bump, openCart } = useCart();
   const { user } = useAuth();
@@ -132,6 +138,45 @@ export function Header() {
   // muestran el cristal más transparente mientras se está arriba del todo.
   const darkTop = location.pathname === "/" || location.pathname.startsWith("/tienda/");
   const [scrolled, setScrolled] = useState(!darkTop);
+
+  // Barra escondida al bajar por la página.
+  const [hidden, setHidden] = useState(false);
+  const headerRef = useRef(null);
+  useEffect(() => {
+    let lastY = window.scrollY;
+    let run = 0; // lo que se lleva avanzado en el sentido actual (positivo = bajando)
+    let frame = 0;
+    const step = () => {
+      frame = 0;
+      const y = Math.max(0, window.scrollY);
+      const dy = y - lastY;
+      lastY = y;
+      if (y <= HIDE_AFTER_PX) {
+        run = 0;
+        setHidden(false);
+        return;
+      }
+      if (dy === 0) return;
+      run = run !== 0 && Math.sign(run) === Math.sign(dy) ? run + dy : dy;
+      const hideAt = Math.max(12, window.innerHeight * HIDE_SCREEN_FRACTION);
+      if (run >= hideAt) {
+        // Con el cursor o el foco dentro de la barra (menú abierto, buscando) no se esconde.
+        if (!headerRef.current?.contains(document.activeElement)) setHidden(true);
+      } else if (run <= -hideAt / 2) {
+        setHidden(false);
+      }
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(step);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  // Al cambiar de página vuelve a verse.
+  useEffect(() => setHidden(false), [location.pathname]);
 
   useEffect(() => {
     if (!darkTop) {
@@ -154,7 +199,15 @@ export function Header() {
   const { href: accountHref, label: panelLabel } = !user ? { href: "/cuenta", label: "Mi cuenta" } : panelForRole(user.role);
 
   return (
-    <header data-toast-anchor className="pointer-events-none sticky top-0 z-50 h-[76px]">
+    <header
+      ref={headerRef}
+      data-toast-anchor
+      // Al llegar con el teclado a algo de la barra (Tab) se muestra; al terminar de moverse se avisa a los avisos emergentes (se
+      // colocan debajo de la barra, que ahora puede estar arriba o fuera de la pantalla).
+      onFocus={() => setHidden(false)}
+      onTransitionEnd={(e) => e.target === e.currentTarget && window.dispatchEvent(new Event("scroll"))}
+      className={`pointer-events-none sticky top-0 z-50 h-[76px] transition-transform duration-300 ease-out motion-reduce:transition-none ${hidden ? "-translate-y-[calc(100%+16px)]" : ""}`}
+    >
       <div className="container-app pt-2">
         <div
           data-top={atTop}
