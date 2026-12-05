@@ -63,7 +63,7 @@ function imgUrl(path) {
 const STATUS_LABEL = {
   NEW: "Nuevo",
   PREPARING: "Preparando",
-  READY: "En camino",
+  READY: "Enviado",
   DELIVERED: "Entregado",
   CANCELLED: "Cancelado",
   RECEIVED: "Recibido",
@@ -198,7 +198,7 @@ function SalesChartCard() {
                 setGranularity(g.key);
                 setRange({ from: "", to: "" });
               }}
-              className={`rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-colors ${
+              className={`min-h-10 rounded-full px-3.5 text-[12.5px] font-bold transition-colors ${
                 granularity === g.key && !hasRange ? "bg-tertiary-accent text-white shadow-sm" : "text-on-surface-variant hover:text-on-surface"
               }`}
             >
@@ -209,7 +209,7 @@ function SalesChartCard() {
         <button
           onClick={() => setRangeOpen((o) => !o)}
           title="Filtrar por rango de fechas"
-          className={`flex flex-shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-colors ${
+          className={`flex min-h-10 flex-shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-bold transition-colors ${
             hasRange ? "bg-secondary-container text-on-secondary-container" : "bg-surface-container text-on-surface-variant hover:text-on-surface"
           }`}
         >
@@ -328,7 +328,7 @@ function InventoryDetailModal({ title, subtitle, color, products, badge, onClose
             <h3 className="text-title-lg font-bold text-on-surface">{title}</h3>
             <p className="text-[12.5px] text-outline">{subtitle}</p>
           </div>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -508,7 +508,7 @@ export default function VendorDashboard() {
               </div>
               <Link
                 to="/vendedor/pedidos"
-                className="flex-shrink-0 rounded-full bg-secondary-container px-3 py-1.5 text-[11.5px] font-bold text-on-secondary-container transition hover:brightness-95"
+                className="inline-flex min-h-10 flex-shrink-0 items-center rounded-full bg-secondary-container px-4 text-[12.5px] font-bold text-on-secondary-container transition hover:brightness-95"
               >
                 Atender →
               </Link>

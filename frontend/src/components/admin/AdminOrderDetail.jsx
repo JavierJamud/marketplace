@@ -31,7 +31,7 @@ function actionsFor(o) {
   if (o.status === "NEW") return [{ kind: "confirm", label: "Confirmar venta" }, { kind: "cancel", label: "Rechazar", danger: true }];
   if (o.status === "PREPARING")
     return [
-      { kind: "status", status: "READY", label: "Marcar en camino" },
+      { kind: "status", status: "READY", label: "Marcar enviado o recolectado" },
       { kind: "status", status: "DELIVERED", label: "Marcar entregado" },
       { kind: "cancel", label: "Anular", danger: true },
     ];
@@ -43,7 +43,7 @@ function actionsFor(o) {
 
 const ACTION_COPY = {
   confirm: { title: "¿Confirmar la venta?", message: "Se descuenta el stock y el pedido pasa a \"Vendido\". El cliente recibe el correo de cambio de estado." },
-  READY: { title: "¿Marcar el pedido en camino?", message: "El cliente recibe el aviso de que su pedido va en camino." },
+  READY: { title: "¿Marcar el pedido como enviado o recolectado?", message: "El cliente recibe el aviso de que su pedido salió de la tienda." },
   DELIVERED: { title: "¿Marcar el pedido como entregado?", message: "Se cierra el pedido y, si la tienda tiene programa de puntos, el cliente los gana." },
   cancel: { title: "¿Anular el pedido?", message: "Si ya estaba vendido, el stock vuelve a la tienda. El cliente recibe el aviso con el motivo." },
   reactivate: { title: "¿Reactivar el pedido?", message: "Vuelve a quedar pendiente en el panel de la tienda y el plazo de respuesta empieza de cero. El cliente recibe un aviso." },

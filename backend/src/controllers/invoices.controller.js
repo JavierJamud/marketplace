@@ -8,6 +8,7 @@ import { sendDocumentEmail } from "../lib/email.js";
 import { invoiceEmail, warrantyEmail } from "../templates/documentEmail.js";
 import { recordOrderEvent } from "../lib/orderEvents.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
+import { canInvoiceStatus, invoiceBlockedMessage } from "../lib/orderStatus.js";
 import { findForOrder, present as presentSignature } from "../lib/clientSignatures.js";
 
 // Bloque 29: factura/garantía solo tienen sentido sobre un pedido que
@@ -24,6 +25,8 @@ async function loadConfirmedOrderForVendor(userId, orderId, { delivered = false 
   if (!order || order.vendorId !== vendor.id) throw new AppError("Pedido no encontrado.", 404);
   if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado — confirma la venta antes de generar la factura o garantía.", 400);
   if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado/cancelado, no se puede facturar.", 400);
+  // La factura solo desde que el pedido salió (Enviado o Recolectado) o ya se entregó; la garantía puede darse antes.
+  if (delivered && !canInvoiceStatus(order.status)) throw new AppError(invoiceBlockedMessage(order), 400, { reason: "ORDER_NOT_SENT" });
 
   // Los documentos llevan solo datos de la empresa (nunca los del titular), así que basta con la dirección de la empresa.
   const missing = [];

@@ -13,6 +13,7 @@ import { orderConfirmationEmail } from "../templates/orderConfirmation.js";
 import { newOrderVendorEmail } from "../templates/newOrderVendor.js";
 import { partnerApplicationReceivedEmail, partnerApprovedEmail, partnerKeyChangedEmail, partnerRejectedEmail } from "../templates/partnerNotices.js";
 import { statusUpdateEmail } from "../templates/statusUpdate.js";
+import { reviewInvitationEmail } from "../templates/reviewInvitation.js";
 import { orderCancelledVendorEmail } from "../templates/orderCancelledVendor.js";
 import { orderOverdueVendorEmail } from "../templates/orderOverdueVendor.js";
 import { orderCancelHelpEmail } from "../templates/orderCancelHelp.js";
@@ -292,6 +293,15 @@ export async function sendOrderCancelHelpEmail(order) {
   const result = await sendViaResend({ to: order.customerEmail, subject, html, fromName: order.vendor.companyName });
   await logEmail({ vendorId: order.vendorId, orderId: order.id, type: "STATUS_UPDATE", to: order.customerEmail, subject, result });
   return result?.ok !== false;
+}
+
+// Agradecimiento por la compra con el enlace para reseñar (services/reviewInvitations.service.js). Devuelve el resultado: el caller
+// decide si el envío salió. Va en nombre de la tienda y respeta el plan (correos a clientes).
+export async function sendReviewInvitationEmail({ to, vendorId, orderId, vendorName, ...data }) {
+  const { subject, html } = await reviewInvitationEmail({ vendorName, ...data });
+  const result = await sendViaResend({ to, subject, html, fromName: vendorName });
+  await logEmail({ vendorId, orderId, type: "REVIEW_INVITATION", to, subject, result });
+  return result;
 }
 
 // Envío manual: acá SÍ importa el resultado — el caller (controller) decide

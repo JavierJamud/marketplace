@@ -127,6 +127,8 @@ const createStaffSchema = z.object({
   whatsappCheckId: z.string().max(40).optional(),
   // Fase 2: puede proponer pedidos (la tienda los aprueba). "true"/"false" por el FormData.
   canCreateOrders: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
+  // Puede crear pedidos directo, sin aprobación (no con comisión).
+  directOrders: z.enum(["true", "false"]).optional().transform((v) => v === "true"),
   // Porcentaje que gana de lo que vende con su código (0 a 100; "" = sin definir). Llega como texto por el FormData.
   commissionPercent: z
     .string()
@@ -270,6 +272,7 @@ export async function createMyStaff(req, res) {
         inviteSentAt: new Date(),
         agentCode: await newAgentCode(tx),
         canCreateOrders: data.canCreateOrders,
+        directOrders: data.directOrders && !(Number(data.commissionPercent) > 0),
         commissionPercent: data.commissionPercent,
         staffType: data.staffType,
         receivesOrderNotifications,
@@ -332,6 +335,7 @@ const updateStaffSchema = z.object({
   ordersOnlyOwn: z.boolean().optional(),
   whatsappTables: z.boolean().optional(),
   canCreateOrders: z.boolean().optional(),
+  directOrders: z.boolean().optional(),
   // Porcentaje de comisión de sus ventas (0 a 100); null = sin definir.
   commissionPercent: z.number().min(0, "El porcentaje no puede ser negativo.").max(100, "El porcentaje no puede pasar de 100.").nullable().optional(),
   // null = toda la tienda.
@@ -385,6 +389,11 @@ export async function updateMyStaff(req, res) {
     ? { ...(staff.sectionPermissions ?? {}), ...data.sectionPermissions }
     : staff.sectionPermissions;
 
+  const earnsCommission = Number(data.commissionPercent !== undefined ? data.commissionPercent : staff.commissionPercent) > 0;
+  if (data.directOrders === true && earnsCommission) {
+    throw new AppError("Quien cobra comisión no crea pedidos directo: propone el pedido y la tienda lo aprueba. Quita la comisión primero.", 400);
+  }
+
   const [updatedUser, updatedStaff] = await prisma.$transaction([
     prisma.user.update({
       where: { id: staff.userId },
@@ -417,6 +426,8 @@ export async function updateMyStaff(req, res) {
         ...(data.pointId !== undefined ? { pointId: data.pointId } : {}),
         ...(data.canCreateOrders !== undefined ? { canCreateOrders: data.canCreateOrders } : {}),
         ...(data.commissionPercent !== undefined ? { commissionPercent: data.commissionPercent } : {}),
+        // Quien gana comisión nunca crea pedidos directo: sigue proponiéndolos.
+        ...(earnsCommission ? { directOrders: false } : data.directOrders !== undefined ? { directOrders: data.directOrders } : {}),
         sectionPermissions: pruneSectionPermissions(nextSections, nextPermissions),
       },
     }),
@@ -556,6 +567,7 @@ export async function getMyStaffProfile(req, res) {
     agentCode: staff.agentCode,
     commissionPercent: staff.commissionPercent != null ? Number(staff.commissionPercent) : null,
     canCreateOrders: staff.canCreateOrders,
+    directOrders: staff.directOrders && !(Number(staff.commissionPercent) > 0),
     fullName: staff.user.fullName,
     email: staff.user.email,
     photoUrl: staff.photoUrl,

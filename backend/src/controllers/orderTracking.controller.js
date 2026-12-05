@@ -24,7 +24,7 @@ const EVENT_TEXT = {
   CREATED: "La tienda recibió tu pedido",
   CONFIRMED: "La tienda confirmó tu pedido",
   PREPARING: "Tu pedido está en preparación",
-  READY: "Tu pedido va en camino o está listo para recoger",
+  READY: "Tu pedido salió de la tienda (enviado o recolectado)",
   DELIVERED: "Pedido entregado",
   CANCELLED: "Pedido cancelado",
   AUTO_CANCELLED: "La tienda no alcanzó a confirmarlo a tiempo y se cerró",

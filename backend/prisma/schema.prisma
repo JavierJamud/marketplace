@@ -132,6 +132,8 @@ enum CampaignStatus {
 }
 
 enum EmailType {
+  // Agradecimiento por la compra con el enlace para dejar una reseña (reviewInvitations.service.js).
+  REVIEW_INVITATION
   ORDER_CONFIRMATION
   // Bloque 303: avisos del ciclo de socios de la API (solicitud recibida, aprobada con su credencial, credencial
   // nueva o regenerada, rechazada).
@@ -505,6 +507,10 @@ model Product {
   unlimitedStock Boolean @default(false)
   // Código de barras (EAN, UPC o propio de la tienda) para venderlo escaneando en la caja. Único dentro de cada tienda.
   barcode     String?
+  // Cada unidad lleva su propia serie o código (paneles, equipos con serie). El stock del producto pasa a ser cuántas unidades
+  // están disponibles: no se teclea, se calcula (ver lib/productUnits.js). Apagado = todo funciona como antes.
+  serialTracking Boolean @default(false)
+  units       ProductUnit[]
   // La tienda eligió a mano que este producto ocupe su cupo de productos visibles (ver swapProductQuota). Pesa primero al
   // recalcular el cupo; el tope de cambios por día se cuenta con esta fecha.
   quotaPinnedAt DateTime?
@@ -1291,6 +1297,7 @@ model VendorPlanChange {
 }
 
 model Vendor {
+  productUnits ProductUnit[]
   id          String   @id @default(cuid())
   cartAdds ProductCartAdd[]
   userId      String   @unique
@@ -1671,6 +1678,7 @@ model Vendor {
   commissionHoldDays Int?
   invoiceSignatureRequests InvoiceSignatureRequest[]
   clientSignatures         ClientSignature[]
+  reviewInvitations        ReviewInvitation[]
 }
 
 // Bloque 194 (pedido explícito — "agregar una sección dentro del dashboard
@@ -1833,6 +1841,9 @@ model VendorStaff {
   // definir: sigue valiendo la comisión que tenga cada producto (forma anterior). 0 = no gana comisión.
   commissionPercent Decimal? @db.Decimal(5, 2)
   canCreateOrders Boolean  @default(false)
+  // La tienda le permite crear pedidos directo (como la tienda, sin aprobación). No aplica a quien cobra comisión: esos siguen
+  // proponiendo y la tienda aprueba.
+  directOrders    Boolean  @default(false)
   // Firma digital propia (PNG), que el usuario registra una vez en su perfil. Va en las facturas que él emite. Privada.
   signature          Bytes?
   signatureUpdatedAt DateTime?
@@ -2204,6 +2215,7 @@ model Order {
   // fila completa, y estos datos son solo para el admin.
   requestInfo OrderRequestInfo?
   invoices     Invoice[]
+  reviewInvitation ReviewInvitation?
 
   // Bloque 241: agregados por tienda en una ventana de fechas (ventas y
   // pedidos de 30 días en las listas del admin y el asistente).
@@ -2496,9 +2508,39 @@ model OrderItem {
   // Cambiar la comisión del producto después no cambia lo que ya se vendió.
   commissionRule   Json?
   walletEntries    StaffWalletEntry[]
+  // Unidades con serie reservadas o vendidas en esta línea.
+  units            ProductUnit[]
 
   order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+}
+
+enum ProductUnitStatus {
+  AVAILABLE
+  RESERVED
+  SOLD
+}
+
+// Una unidad con su serie o código propio (un panel solar, un equipo). AVAILABLE: en el almacén. RESERVED: puesta en un pedido que
+// todavía no se confirmó. SOLD: vendida (el pedido se confirmó). La serie es única dentro de la tienda.
+model ProductUnit {
+  id          String            @id @default(cuid())
+  vendorId    String
+  productId   String
+  code        String
+  status      ProductUnitStatus @default(AVAILABLE)
+  orderItemId String?
+  reservedAt  DateTime?
+  soldAt      DateTime?
+  createdAt   DateTime          @default(now())
+
+  vendor    Vendor     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItem OrderItem? @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+
+  @@unique([vendorId, code])
+  @@index([productId, status, createdAt])
+  @@index([orderItemId])
 }
 
 // ---------------------------------------------------------------------------
@@ -3441,6 +3483,8 @@ model VendorMessage {
 // VendorMessage.readAt: se marca leída cuando el vendedor abre el dropdown,
 // no cuando se crea la fila).
 enum VendorNotificationType {
+  // El sistema marcó un pedido como entregado porque pasaron 48 horas desde que se envió y la tienda no hizo nada.
+  ORDER_AUTO_DELIVERED
   // Una factura emitida cuyo pedido se anuló después: la tienda decide si la suspende.
   INVOICE_ORDER_CANCELLED
   // Fase 1 de agentes: un usuario pide revisar sus datos / terminó de confirmarlos y ya puede trabajar.
@@ -3714,6 +3758,14 @@ model Review {
   reportResolvedById String?
   reportResolvedAt   DateTime?
 
+  // Reseña dejada desde el enlace del correo de agradecimiento (sin iniciar sesión): ver ReviewInvitation.
+  invitationId String?
+  invitation   ReviewInvitation? @relation(fields: [invitationId], references: [id], onDelete: SetNull)
+  // Lo que compró el cliente, para decirlo en la reseña ("Compró: Panel solar"). La reseña es de la tienda, no del producto: si el
+  // producto deja de venderse, la reseña sigue. invitationProductId evita reseñar dos veces lo mismo desde la misma invitación.
+  purchasedItem       String?
+  invitationProductId String?
+
   // Nombre del producto al reseñarlo: si el producto se borra, la reseña sigue contando para la tienda (antes se borraba
   // en cascada y una tienda podía hacer desaparecer sus reseñas malas borrando el producto).
   productName String?
@@ -3723,6 +3775,31 @@ model Review {
   user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   reportedBy       User? @relation("ReviewReportedBy", fields: [reportedById], references: [id], onDelete: SetNull)
   reportResolvedBy User? @relation("ReviewReportResolvedBy", fields: [reportResolvedById], references: [id], onDelete: SetNull)
+
+  @@unique([invitationId, invitationProductId])
+}
+
+// Invitación a reseñar una compra. Una por pedido: 24 horas después de entregarse, el sistema agradece en nombre de la tienda y manda
+// un enlace único (solo se guarda su huella) a una página donde el cliente deja su reseña sin iniciar sesión: ya está comprobado
+// que compró. La tienda también puede enviarla a mano. El enlace vale 30 días desde el último envío.
+model ReviewInvitation {
+  id        String    @id @default(cuid())
+  orderId   String    @unique
+  vendorId  String
+  tokenHash String    @unique
+  email     String?
+  // AUTO (lo manda el sistema) o MANUAL (lo mandó o lo copió la tienda).
+  mode      String    @default("AUTO")
+  sentAt    DateTime?
+  expiresAt DateTime
+  openedAt  DateTime?
+  createdAt DateTime  @default(now())
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  vendor  Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  reviews Review[]
+
+  @@index([vendorId, createdAt])
 }
 
 model Address {

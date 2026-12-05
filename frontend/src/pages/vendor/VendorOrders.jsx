@@ -23,6 +23,7 @@ import { DocumentModal } from "../../components/DocumentModal.jsx";
 import { TableOrderDetailModal } from "../../components/vendor/TableOrderDetailModal.jsx";
 import { OrderDetailModal } from "../../components/vendor/OrderDetailModal.jsx";
 import { AssignSaleModal } from "../../components/vendor/AssignSaleModal.jsx";
+import { canInvoiceStatus, readyLabel } from "../../lib/orderStatus.js";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { channelLabel } from "../../lib/catalog.js";
@@ -36,7 +37,7 @@ import { AgentDraftsPanel } from "../../components/vendor/AgentDraftsPanel.jsx";
 // stock real, ver orders.controller.js) y PREPARING como "Vendido" (recién
 // ahí se confirmó la venta y se descontó stock de verdad) — READY/DELIVERED
 // siguen siendo pasos de logística POSTERIORES a la venta ya confirmada.
-const STATUS_LABEL = { NEW: "Pendiente", PREPARING: "Vendido", READY: "En camino", DELIVERED: "Entregado", CANCELLED: "Rechazado" };
+const STATUS_LABEL = { NEW: "Pendiente", PREPARING: "Vendido", READY: "Enviado", DELIVERED: "Entregado", CANCELLED: "Rechazado" };
 const STATUS_COLOR = { NEW: "#8A5100", PREPARING: "#087A38", READY: "#337475", DELIVERED: "#0CAE53", CANCELLED: "#ba1a1a" };
 // Bloque 14: valores consolidados de OrderChannel (antes WHATSAPP/TRANSFER).
 const CHANNEL_COLOR = { CASH: "#128C7E", COD: "#337475", ONLINE: "#003435", TABLE: "#8A5100" };
@@ -59,7 +60,9 @@ const POS_STATUS_LABEL = { PREPARING: "Preparando", READY: "Listo para recoger",
 const AUTO_CLOSED_LABEL = "Cerrado sin respuesta";
 const AUTO_CLOSED_COLOR = "#5f6368";
 const isAutoClosed = (o) => !o.isTable && o.status === "CANCELLED" && !!o.raw?.autoCancelledAt;
-const statusLabelFor = (o, status) => (isAutoClosed(o) && status === "CANCELLED" ? AUTO_CLOSED_LABEL : (o.pos && POS_STATUS_LABEL[status]) || STATUS_LABEL[status]);
+// "Enviado" con envío y "Recolectado" si el cliente lo recoge (la caja y las mesas tienen sus propios nombres).
+const statusLabelFor = (o, status) =>
+  isAutoClosed(o) && status === "CANCELLED" ? AUTO_CLOSED_LABEL : (o.pos && POS_STATUS_LABEL[status]) || (status === "READY" && !o.isTable ? readyLabel(o.raw) : STATUS_LABEL[status]);
 const statusColorFor = (o) => (isAutoClosed(o) ? AUTO_CLOSED_COLOR : STATUS_COLOR[o.status]);
 // Texto de la insignia: el verde de Entregado (#0CAE53) sobre su propio fondo claro no llega a 4,5:1; el texto va más oscuro.
 const STATUS_TEXT_COLOR = { ...STATUS_COLOR, DELIVERED: "#087A38" };
@@ -173,10 +176,12 @@ export default function VendorOrders() {
   // Personal con "solo ver" en Pedidos: cada acción de esta lista pide requireVendorWrite("pedidos") (orders.routes.js y
   // tables.routes.js) y volvía con 403. Se ocultan; Ver pedido, Factura y Garantía (descarga) siguen, son de lectura.
   // Dueño y admin llegan con permisos null y siempre pueden (canWriteSection).
-  const { staffSectionPermissions, isStaff } = useOutletContext() ?? {};
+  const { staffSectionPermissions, isStaff, staffDirectOrders } = useOutletContext() ?? {};
   const canManage = canWriteSection(staffSectionPermissions ?? null, "pedidos");
   // Registrar un pedido manual y aprobar los de los agentes es solo del dueño de la tienda (el servidor lo exige igual).
   const isOwner = !isStaff && !isSupportMode;
+  // Un usuario al que la tienda le permitió crear pedidos directo también los registra (sin aprobación).
+  const canRegister = isOwner || (isStaff && staffDirectOrders && canManage);
   // Asignar un pedido a un usuario del equipo (solo el dueño).
   const [assignTarget, setAssignTarget] = useState(null);
   const { data: team } = useQuery({ queryKey: ["my-staff"], queryFn: async () => (await api.get("/vendor-staff")).data.staff, enabled: isOwner, staleTime: 60 * 1000 });
@@ -509,7 +514,7 @@ export default function VendorOrders() {
             <p className="text-[13.5px] text-outline">Gestiona pedidos de WhatsApp, contra entrega y de mesa (cocina).</p>
           </div>
         </div>
-        {isOwner && (
+        {canRegister && (
           <Button onClick={() => setRegistering(true)}>
             <Plus className="h-4 w-4" aria-hidden="true" /> Registrar pedido
           </Button>
@@ -660,7 +665,7 @@ export default function VendorOrders() {
                   carga esta lista (o.raw ya trae items). */}
               <button
                 onClick={() => setViewTarget(o)}
-                className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant hover:bg-surface-container-high"
+                className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant hover:bg-surface-container-high"
               >
                 <Eye className="h-3.5 w-3.5" /> Ver pedido
               </button>
@@ -680,7 +685,7 @@ export default function VendorOrders() {
                   target="_blank"
                   rel="noreferrer"
                   title="Contactar cliente por WhatsApp"
-                  className="flex items-center gap-1.5 rounded-[7px] bg-whatsapp/10 px-2.5 py-1.5 text-[11.5px] font-bold text-[#128C7E]"
+                  className="flex min-h-10 items-center gap-1.5 rounded-lg bg-whatsapp/10 px-3 py-1.5 text-[12px] font-bold text-[#128C7E]"
                 >
                   <MessageCircle className="h-3.5 w-3.5" /> Contactar cliente
                 </a>
@@ -690,7 +695,7 @@ export default function VendorOrders() {
                 <button
                   onClick={() => (atEmailLimit ? toast.error("Alcanzaste el límite de correos manuales de tu plan este mes.") : setEmailTarget(o))}
                   title="Enviar email al cliente"
-                  className="flex items-center gap-1.5 rounded-[7px] bg-tertiary-accent/10 px-2.5 py-1.5 text-[11.5px] font-bold text-tertiary-accent"
+                  className="flex min-h-10 items-center gap-1.5 rounded-lg bg-tertiary-accent/10 px-3 py-1.5 text-[12px] font-bold text-tertiary-accent"
                 >
                   <Mail className="h-3.5 w-3.5" /> Email
                 </button>
@@ -736,7 +741,7 @@ export default function VendorOrders() {
                         disabled={!isNext}
                         onClick={() => updateKitchen.mutate({ id: o.rawId, status: step })}
                         title={isConfirmStep ? "Verifica con el cliente en la mesa que el pedido es correcto antes de aceptarlo" : undefined}
-                        className={`rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-bold ${
+                        className={`inline-flex min-h-10 items-center rounded-lg px-3 py-1.5 text-[12px] font-bold ${
                           isCurrent ? "bg-primary text-white" : isNext ? "bg-surface-container text-on-surface-variant hover:bg-secondary-container hover:text-on-secondary-container" : "cursor-not-allowed bg-surface-container text-outline/50"
                         }`}
                       >
@@ -751,7 +756,7 @@ export default function VendorOrders() {
                   {o.status === "RECEIVED" && (
                     <button
                       onClick={() => setEditTableTarget(o.raw)}
-                      className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
+                      className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
                     >
                       <Pencil className="h-3.5 w-3.5" /> Modificar
                     </button>
@@ -765,7 +770,7 @@ export default function VendorOrders() {
                       onClick={() => markDelivered.mutate(o.rawId)}
                       disabled={markDelivered.isPending}
                       title="El pedido ya le llegó a la mesa: desbloquea la mesa para pedidos nuevos"
-                      className="rounded-[7px] bg-primary-container/10 px-2.5 py-1.5 text-[11.5px] font-bold text-primary-container disabled:opacity-50"
+                      className="inline-flex min-h-10 items-center rounded-lg bg-primary-container/10 px-3 py-1.5 text-[12px] font-bold text-primary-container disabled:opacity-50"
                     >
                       Marcar como entregado
                     </button>
@@ -775,7 +780,7 @@ export default function VendorOrders() {
                       onClick={() => clearTable.mutate(o.rawId)}
                       disabled={clearTable.isPending}
                       title="El cliente ya pagó y se retiró: libera la mesa"
-                      className="rounded-[7px] bg-verified/10 px-2.5 py-1.5 text-[11.5px] font-bold text-verified-dark disabled:opacity-50"
+                      className="inline-flex min-h-10 items-center rounded-lg bg-verified/10 px-3 py-1.5 text-[12px] font-bold text-verified-dark disabled:opacity-50"
                     >
                       Marcar pagado y liberar mesa
                     </button>
@@ -794,7 +799,7 @@ export default function VendorOrders() {
                     <button
                       onClick={() => setCancelTarget(o)}
                       title="Anula el pedido: no cuenta como venta ni descuenta inventario, y libera la mesa"
-                      className="flex items-center gap-1.5 rounded-[7px] bg-error/10 px-2.5 py-1.5 text-[11.5px] font-bold text-error"
+                      className="flex min-h-10 items-center gap-1.5 rounded-lg bg-error/10 px-3 py-1.5 text-[12px] font-bold text-error"
                     >
                       <XCircle className="h-3.5 w-3.5" /> Anular pedido
                     </button>
@@ -807,25 +812,25 @@ export default function VendorOrders() {
                   <button
                     onClick={() => confirmSale.mutate(o.rawId)}
                     disabled={confirmSale.isPending}
-                    className="flex items-center gap-1.5 rounded-[7px] bg-verified-dark/10 px-2.5 py-1.5 text-[11.5px] font-bold text-verified-dark disabled:opacity-50"
+                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-verified-dark/10 px-3 py-1.5 text-[12px] font-bold text-verified-dark disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" /> Confirmar pedido
                   </button>
                   <button
                     onClick={() => setCancelTarget(o)}
-                    className="flex items-center gap-1.5 rounded-[7px] bg-error/10 px-2.5 py-1.5 text-[11.5px] font-bold text-error"
+                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-error/10 px-3 py-1.5 text-[12px] font-bold text-error"
                   >
                     <XCircle className="h-3.5 w-3.5" /> Rechazar
                   </button>
                   <button
                     onClick={() => setEditTarget(o.raw)}
-                    className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
+                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
                   >
                     <Pencil className="h-3.5 w-3.5" /> Modificar
                   </button>
                   <button
                     onClick={() => setDeleteTarget(o)}
-                    className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-error"
+                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-error"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Eliminar
                   </button>
@@ -861,23 +866,26 @@ export default function VendorOrders() {
                 <div className="flex flex-wrap gap-1.5">
                   {isSold && (
                     <>
-                      <button
-                        onClick={() => openInvoice(o.raw)}
-                        className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
-                      >
-                        <FileText className="h-3.5 w-3.5" /> Factura
-                      </button>
+                      {/* La factura aparece cuando el pedido ya salió: Enviado (o Recolectado) o Entregado. */}
+                      {canInvoiceStatus(o.status) && (
+                        <button
+                          onClick={() => openInvoice(o.raw)}
+                          className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> Factura
+                        </button>
+                      )}
                       {isOwner && !o.isTable && (
                         <button
                           onClick={() => setAssignTarget(o.raw)}
-                          className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
+                          className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
                         >
                           <UserPlus className="h-3.5 w-3.5" /> {o.raw?.agentName ? "Cambiar usuario" : "Asignar a un usuario"}
                         </button>
                       )}
                       <button
                         onClick={() => setDocTarget({ kind: "warranty", order: o.raw })}
-                        className="flex items-center gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant"
+                        className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
                       >
                         <ShieldCheck className="h-3.5 w-3.5" /> Garantía
                       </button>
@@ -887,7 +895,7 @@ export default function VendorOrders() {
                     <button
                       key={next}
                       onClick={() => updateStatus.mutate({ id: o.rawId, status: next })}
-                      className="rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant hover:bg-secondary-container hover:text-on-secondary-container"
+                      className="inline-flex min-h-10 items-center rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant hover:bg-secondary-container hover:text-on-secondary-container"
                     >
                       {statusLabelFor(o, next)}
                     </button>
@@ -901,7 +909,7 @@ export default function VendorOrders() {
                     <button
                       onClick={() => setCancelTarget(o)}
                       title="Anula el pedido: no cuenta como venta ni descuenta inventario"
-                      className="flex items-center gap-1.5 rounded-[7px] bg-error/10 px-2.5 py-1.5 text-[11.5px] font-bold text-error"
+                      className="flex min-h-10 items-center gap-1.5 rounded-lg bg-error/10 px-3 py-1.5 text-[12px] font-bold text-error"
                     >
                       <XCircle className="h-3.5 w-3.5" /> Anular pedido
                     </button>

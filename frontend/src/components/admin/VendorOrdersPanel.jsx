@@ -20,7 +20,7 @@ import { AdminOrderDetail } from "./AdminOrderDetail.jsx";
 export const ORDER_STATUS = {
   NEW: { label: "Pendiente", tone: "bg-secondary-container/25 text-secondary" },
   PREPARING: { label: "Vendido", tone: "bg-tertiary-accent/10 text-tertiary-accent" },
-  READY: { label: "En camino", tone: "bg-tertiary-accent/10 text-tertiary-accent" },
+  READY: { label: "Enviado", tone: "bg-tertiary-accent/10 text-tertiary-accent" },
   DELIVERED: { label: "Entregado", tone: "bg-verified/10 text-verified-dark" },
   CANCELLED: { label: "Rechazado", tone: "bg-error/10 text-error" },
 };

@@ -7,7 +7,7 @@ export const ORDER_EVENT_LABEL = {
   CREATED: "Pedido recibido",
   CONFIRMED: "Venta confirmada por la tienda",
   PREPARING: "En preparación",
-  READY: "Listo para entregar",
+  READY: "Enviado o recolectado",
   DELIVERED: "Entregado al cliente",
   CANCELLED: "Pedido cancelado",
   REMINDER_SENT: "Recordatorio a la tienda: pedido sin respuesta",

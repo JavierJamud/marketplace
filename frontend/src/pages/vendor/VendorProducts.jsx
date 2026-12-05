@@ -32,6 +32,8 @@ import { HiddenTableProductSection, ProductTypeChooser, ProductTypeSection } fro
 import { SALE_POINTS_KEY, lowPlacesText, pointDraftFrom, pointOffersPayload, productPlaces, productStockSummary } from "../../lib/salePoints.js";
 import { isSupportMode } from "../../lib/supportSession.js";
 import { showCenterNotice } from "../../lib/centerNotice.js";
+import { parseSerials } from "../../lib/serials.js";
+import { ProductSerials } from "../../components/vendor/ProductSerials.jsx";
 import { ProductDocumentsEditor } from "../../components/vendor/ProductDocumentsEditor.jsx";
 import { documentFormData } from "../../lib/productDocument.js";
 
@@ -240,6 +242,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // porque se abrió en modo edición, o porque se acaba de crear) — recién
   // ahí se puede subir fotos, que necesitan un productId real.
   const [savedProduct, setSavedProduct] = useState(product);
+  // Series por unidad (opcional): el interruptor, y en un producto nuevo la lista pegada, que se guarda al crearlo.
+  const [serialsOn, setSerialsOn] = useState(!!product?.serialTracking);
+  const [serialsText, setSerialsText] = useState("");
   // Bloque 157: mesas del vendedor, para el picker de "restringir a mesas
   // específicas" — solo hace falta pedirlas si es un restaurante (única
   // categoría con mesas), enabled evita el request de más para todos los
@@ -467,7 +472,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         // Con tallas, el stock lo recalcula el backend a partir de
         // sizeStock (reconcileStock) — igual se manda el número actual
         // como referencia, no hace daño.
-        stock: Number(form.stock),
+        stock: serialsOn ? Number(form.stock) || 0 : Number(form.stock),
         unlimitedStock: form.unlimitedStock,
         badge: form.badge || null,
         // Un producto del menú no se vende "de uso" ni "caja abierta".
@@ -526,7 +531,19 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           failedDocs.push(`${d.title || d.file.name}: ${err.response?.data?.error ?? "no se pudo subir"}`);
         }
       }
-      return { ...created, product: { ...created.product, documents }, failedDocs };
+      // Las series pegadas se registran justo después de crearlo (el producto empieza a llevar series con ellas).
+      let product = { ...created.product, documents };
+      const pastedSerials = serialsOn ? parseSerials(serialsText).codes : [];
+      if (pastedSerials.length) {
+        try {
+          const res = await api.post(`/products/me/${created.product.id}/units`, { codes: pastedSerials, enable: true });
+          product = { ...product, serialTracking: true, stock: res.data.available };
+          if (res.data.taken?.length) failedDocs.push(`${res.data.taken.length} serie(s) ya existían y no se repitieron`);
+        } catch (err) {
+          failedDocs.push(`Series: ${err.response?.data?.error ?? "no se pudieron guardar"}`);
+        }
+      }
+      return { ...created, product, failedDocs };
     },
     onSuccess: (data) => {
       // Bloque 56: un producto recién creado se guarda en pausa hasta que
@@ -538,7 +555,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         setPendingPhotos([]);
         setPendingDocs([]);
       }
-      if (data.failedDocs?.length) toast.warning(`El producto se creó, pero un documento no se subió (${data.failedDocs.join("; ")}). Súbelo editando el producto.`);
+      if (data.failedDocs?.length) toast.warning(`El producto se creó, pero algo no se guardó (${data.failedDocs.join("; ")}). Corrígelo editando el producto.`);
       setSavedProduct(data.product);
       queryClient.invalidateQueries({ queryKey: ["vendor-trial"] });
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
@@ -571,7 +588,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   const hasPhoto = savedProduct ? savedProduct.images?.length > 0 : pendingCount > 0;
   // Lo que falta para guardar, en el orden del formulario. Antes el botón se apagaba sin decir por qué y quien estaba abajo
   // creía que había llegado a un límite de productos.
-  const missing = missingProductFields({ form, hasPhoto, isNew: !savedProduct, needsStock: atMain && !sizesEnabled && !form.unlimitedStock });
+  const missing = missingProductFields({ form, hasPhoto, isNew: !savedProduct, needsStock: atMain && !sizesEnabled && !form.unlimitedStock && !serialsOn });
   const canSaveNow = missing.length === 0;
   const [triedToSave, setTriedToSave] = useState(false);
   function goToField(id) {
@@ -718,7 +735,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             type="button"
             onClick={dirtyModal.requestClose}
             aria-label="Cerrar"
-            className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container"
+            className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container"
           >
             <X className="h-4 w-4" />
           </button>
@@ -948,7 +965,12 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               {!atMain && (
                 <p className="col-span-2 text-label-sm text-on-surface-variant">No se vende en el punto principal: pon las existencias de cada punto en «Dónde se vende».</p>
               )}
-              {atMain && !sizesEnabled && !form.unlimitedStock && (
+              {atMain && !sizesEnabled && !form.unlimitedStock && serialsOn && (
+                <p id="producto-stock" className="col-span-2 text-label-sm text-on-surface-variant">
+                  Con series, el stock se cuenta solo{savedProduct?.serialTracking ? <>: <strong className="text-on-surface">{savedProduct.stock}</strong> disponibles.</> : "."}
+                </p>
+              )}
+              {atMain && !sizesEnabled && !form.unlimitedStock && !serialsOn && (
                 <div id="producto-stock">
                   <Input label={hasPoints ? "Stock en el punto principal" : "Stock"} type="number" min={0} required value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
                 </div>
@@ -959,7 +981,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             </div>
 
             {/* El pedido desde la mesa no elige tallas: en el menú solo sale si el producto ya las tenía. */}
-            {(!isMenu || sizesEnabled) && (
+            {(!isMenu || sizesEnabled) && !serialsOn && (
               <label className="mt-3 flex items-center gap-2 border-t border-surface-container-high/70 pt-3 text-body-md font-semibold text-on-surface">
                 <input type="checkbox" checked={sizesEnabled} onChange={(e) => toggleHasSizes(e.target.checked)} />
                 Este producto tiene tallas (ropa, calzado, etc.)
@@ -1032,6 +1054,23 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             )}
           </div>
 
+          {/* Cada unidad con su serie (paneles, equipos): opcional, apagado por defecto. No se combina con tallas ni "disponible siempre". */}
+          {!isMenu && !sizesEnabled && (!form.unlimitedStock || serialsOn) && (
+            <ProductSerials
+              productId={savedProduct?.id}
+              tracked={!!savedProduct?.serialTracking}
+              enabled={serialsOn}
+              onEnabledChange={setSerialsOn}
+              draft={serialsText}
+              onDraftChange={setSerialsText}
+              stockNow={Number(savedProduct?.stock ?? form.stock) || 0}
+              onSaved={(patch) => {
+                setSavedProduct((p) => ({ ...p, ...patch }));
+                if (patch.stock != null) setForm((f) => ({ ...f, stock: String(patch.stock) }));
+              }}
+            />
+          )}
+
           {hasPoints && <SalePointsStock points={points} form={form} setForm={setForm} sizesEnabled={sizesEnabled} />}
 
           {/* Opciones que la mayoría de productos no necesita: se abren solo si el vendedor las busca. */}
@@ -1074,7 +1113,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
                       onChange={(e) => setForm({ ...form, barcode: e.target.value.replace(/[^A-Za-z0-9.-]/g, "") })}
                       onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
                     />
-                    <label className="mt-3 flex items-start gap-2 text-body-md font-semibold text-on-surface">
+                    {!serialsOn && <label className="mt-3 flex items-start gap-2 text-body-md font-semibold text-on-surface">
                       <input type="checkbox" className="mt-0.5" checked={form.unlimitedStock} onChange={(e) => toggleUnlimitedStock(e.target.checked)} />
                       <span>
                         Disponible siempre (sin stock definido)
@@ -1083,7 +1122,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
                           seguimiento de este producto (no aparece en "stock bajo" ni "sin stock" aunque en algún momento se te termine de verdad).
                         </span>
                       </span>
-                    </label>
+                    </label>}
                   </div>
                 )}
           <div className={SECTION_BOX}>

@@ -47,6 +47,7 @@ import { AddFundsModal } from "../../components/vendor/AddFundsModal.jsx";
 import { formatPrice } from "../../lib/format.js";
 import { TeamActivityPanel } from "../../components/vendor/TeamActivityPanel.jsx";
 import { SectionAccessPicker } from "../../components/vendor/SectionAccessPicker.jsx";
+import { Chip } from "../../components/ui/Chip.jsx";
 import { CommissionPercentField, percentValid } from "../../components/vendor/CommissionPercentField.jsx";
 import { vendorSectionLabel } from "../../lib/vendorSections.js";
 import { STAFF_TYPES, STAFF_TYPE_DEFAULT_SECTIONS, staffTypeLabel } from "../../lib/staffTypes.js";
@@ -103,34 +104,33 @@ function SalesTooltip({ active, payload, label }) {
 // forma de configurar el nivel view/manage, ver Bloque 185/187 en
 // admin.controller.js).
 
+// Fila con interruptor para las opciones de sí o no del formulario de usuario: título corto, una línea de explicación y el
+// interruptor del sitio a la derecha (44 px de alto para el dedo).
+function SwitchRow({ title, children, checked, onChange, disabled = false }) {
+  return (
+    <div className="flex items-start justify-between gap-2 rounded-2xl border border-outline-variant py-1.5 pl-3 pr-1">
+      <div className="min-w-0 py-1.5">
+        <p className="text-[13px] font-semibold text-on-surface">{title}</p>
+        {children && <p className="mt-0.5 text-[11.5px] leading-snug text-outline">{children}</p>}
+      </div>
+      <ToggleSwitch isActive={checked} disabled={disabled} label={title} onToggle={() => onChange(!checked)} />
+    </div>
+  );
+}
+
 // "Recibe notificaciones de pedidos nuevos". Antes solo aparecía en restaurantes porque los avisos eran de pedidos de mesa;
 // desde el Bloque 231 VendorLayout también monta NewRegularOrderPopup para TODAS las tiendas con la misma condición
 // (sección "pedidos" + receivesOrderNotifications), así que en una tienda que no es restaurante el personal no podía
 // recibir nunca el aviso de un pedido nuevo. El aviso solo llega si además tiene la sección Pedidos: se dice al lado.
 function OrderNotificationsToggle({ checked, onChange, isRestaurant, hasOrdersSection, legacyHint = false, ownOnly = false }) {
   return (
-    <label className="flex min-h-11 items-start gap-2.5 rounded-2xl border border-outline-variant px-3 py-2.5">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-4 w-4 flex-shrink-0 accent-tertiary-accent"
-      />
-      <span>
-        <span className="block text-[13px] font-semibold text-on-surface">Recibe notificaciones de pedidos nuevos</span>
-        <span className="block text-[11.5px] text-outline">
-          {ownOnly
-            ? "Solo de los pedidos que lleven su código: le suena y aparece en pantalla, le llega por WhatsApp al número que verifique y, si el WhatsApp no llega en 2 horas o no se puede enviar, por correo."
-            : <>Le va a sonar y aparecer el aviso en pantalla cada vez que entra un pedido, y también le llega por WhatsApp al número que verifique.{isRestaurant ? " Normalmente para meseros." : ""}</>}
-          {!ownOnly && !hasOrdersSection && " En pantalla solo le llega si también tiene acceso a Pedidos."}
-        </span>
-        {legacyHint && (
-          <span className="mt-1 block text-[11.5px] font-semibold text-on-surface-variant">
-            Antes esta opción no estaba disponible en tu tienda: márcala para que reciba los avisos de pedidos nuevos.
-          </span>
-        )}
-      </span>
-    </label>
+    <SwitchRow title="Avisos de pedidos nuevos" checked={checked} onChange={onChange}>
+      {ownOnly
+        ? "Solo los pedidos con su código: sonido y aviso en pantalla, y WhatsApp al número que verifique (o correo si no llega)."
+        : `Suena y aparece un aviso en pantalla cuando entra un pedido, y le llega por WhatsApp.${isRestaurant ? " Normal para meseros." : ""}`}
+      {!ownOnly && !hasOrdersSection && " En pantalla solo si tiene acceso a Pedidos."}
+      {legacyHint && <span className="mt-1 block font-semibold text-on-surface-variant">Actívalo para que reciba los avisos de pedidos nuevos.</span>}
+    </SwitchRow>
   );
 }
 
@@ -159,15 +159,21 @@ function StaffPhoneFields({ isRestaurant, phone, onPhone, whatsappOn, onWhatsapp
 // Permiso de proponer pedidos (fase 2 de agentes): el usuario registra una venta por llamada o en persona y la tienda la aprueba.
 function CanCreateOrdersToggle({ checked, onChange }) {
   return (
-    <label className="flex min-h-11 items-start gap-2.5 rounded-2xl border border-outline-variant px-3 py-2.5">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 accent-tertiary-accent" />
-      <span>
-        <span className="block text-[13px] font-semibold text-on-surface">Puede proponer pedidos</span>
-        <span className="block text-[11.5px] text-outline">
-          Registra ventas por llamada, WhatsApp o en persona. Cada pedido que propone lo apruebas tú antes de que se cree; hasta entonces no toca el stock ni las ventas.
-        </span>
-      </span>
-    </label>
+    <SwitchRow title="Propone pedidos" checked={checked} onChange={onChange}>
+      Registra ventas por llamada, WhatsApp o en persona; tú apruebas cada pedido antes de que se cree.
+    </SwitchRow>
+  );
+}
+
+// Permiso de crear pedidos directo: la tienda lo permite y el usuario los crea y los gestiona como la tienda, sin aprobación. No
+// aplica a quien cobra comisión (esos proponen y la tienda aprueba).
+function DirectOrdersToggle({ checked, onChange, blocked }) {
+  return (
+    <SwitchRow title="Crea pedidos directo" checked={checked && !blocked} disabled={blocked} onChange={() => onChange(!checked)}>
+      {blocked
+        ? "Quien cobra comisión propone el pedido y tú lo apruebas. Quita la comisión para dárselo."
+        : "Registra y gestiona pedidos como la tienda, sin tu aprobación. Se le dan Pedidos (leer y escribir), Facturas y Productos."}
+    </SwitchRow>
   );
 }
 
@@ -263,10 +269,12 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   const [whatsappTables, setWhatsappTables] = useState(false);
   const [whatsappTouched, setWhatsappTouched] = useState(false);
   const [canCreateOrders, setCanCreateOrders] = useState(false);
+  const [directOrders, setDirectOrders] = useState(false);
   const [ordersOnlyOwn, setOrdersOnlyOwn] = useState(true);
   const [scopeTouched, setScopeTouched] = useState(false);
   // Porcentaje que gana de sus ventas (solo agentes de ventas).
   const [commissionPercent, setCommissionPercent] = useState("");
+  const earnsCommission = staffType === "SALES_AGENT" && Number(commissionPercent.replace(",", ".")) > 0;
 
   const create = useMutation({
     mutationFn: async () => {
@@ -278,6 +286,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       formData.append("pointId", pointId);
       formData.append("receivesOrderNotifications", String(receivesOrderNotifications));
       formData.append("canCreateOrders", String(canCreateOrders));
+      formData.append("directOrders", String(directOrders && !earnsCommission));
       if (staffType === "SALES_AGENT") formData.append("commissionPercent", commissionPercent.replace(",", "."));
       formData.append("ordersOnlyOwn", String(staffType === "SALES_AGENT" || ordersOnlyOwn));
       formData.append("whatsappTables", String(isRestaurant && whatsappTables && hasWhatsappNumber(phone)));
@@ -306,6 +315,12 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   }
   // Poder proponer pedidos pide ver los pedidos propios, sus facturas y los productos: se le dan en "Solo lectura" (el dueño
   // le sube Facturas o Pedidos a "Leer y escribir" si quiere que facture él mismo).
+  function changeDirectOrders(on) {
+    setDirectOrders(on);
+    if (!on) return;
+    setSections((prev) => [...new Set([...prev, "pedidos", "facturas", "productos"])]);
+    setPermissions((prev) => ({ facturas: "view", productos: "view", ...prev, pedidos: "manage" }));
+  }
   function changeCanCreateOrders(on) {
     setCanCreateOrders(on);
     if (!on) return;
@@ -350,10 +365,10 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
   // sí mismo con JSON.stringify), así que se compara su sola presencia, no
   // su contenido.
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, commissionPercent })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, directOrders, ordersOnlyOwn, commissionPercent })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, commissionPercent }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, directOrders, ordersOnlyOwn, commissionPercent }) !==
     initialFormSnapshot.current;
   const dirtyModal = useDirtyModal({ isDirty, onClose, onSave: canSubmit ? () => create.mutateAsync() : undefined });
 
@@ -365,7 +380,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
       <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">Crear usuario de sistema</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -423,6 +438,7 @@ function CreateStaffModal({ onClose, onCreated, isRestaurant }) {
             hasOrdersSection={sections.includes("pedidos")}
             ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
           />
+          <DirectOrdersToggle checked={directOrders} onChange={changeDirectOrders} blocked={earnsCommission} />
           <CanCreateOrdersToggle checked={canCreateOrders} onChange={changeCanCreateOrders} />
           {staffType === "SALES_AGENT" && <CommissionPercentField value={commissionPercent} onChange={setCommissionPercent} />}
 
@@ -492,6 +508,8 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   const [canCreateOrders, setCanCreateOrders] = useState(!!staff.canCreateOrders);
   const [ordersOnlyOwn, setOrdersOnlyOwn] = useState(!!staff.ordersOnlyOwn);
   const [commissionPercent, setCommissionPercent] = useState(staff.commissionPercent != null ? String(Number(staff.commissionPercent)) : "");
+  const earnsCommission = staffType === "SALES_AGENT" && Number(commissionPercent.replace(",", ".")) > 0;
+  const [directOrders, setDirectOrders] = useState(!!staff.directOrders);
   // El personal que ya tenía Pedidos en una tienda que no es restaurante quedó con el aviso apagado: la casilla no se mostraba
   // y el servidor solo lo encendía para meseros. Como la sección ya viene marcada, toggleSection no lo enciende solo; se le
   // explica al dueño hasta que toque la casilla (sin migración de datos, para no encender avisos que nadie pidió).
@@ -511,6 +529,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
           pointId: pointId || null,
           receivesOrderNotifications,
           canCreateOrders,
+          directOrders: directOrders && !earnsCommission,
           ...(staffType === "SALES_AGENT" && percentValid(commissionPercent) ? { commissionPercent: Number(commissionPercent.replace(",", ".")) } : {}),
           ordersOnlyOwn: staffType === "SALES_AGENT" || ordersOnlyOwn,
           ...(isRestaurant ? { whatsappTables: whatsappTables && hasWhatsappNumber(phone) } : {}),
@@ -542,6 +561,12 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   function setLevel(key, level) {
     setPermissions((prev) => ({ ...prev, [key]: level }));
   }
+  function changeDirectOrders(on) {
+    setDirectOrders(on);
+    if (!on) return;
+    setSections((prev) => [...new Set([...prev, "pedidos", "facturas", "productos"])]);
+    setPermissions((prev) => ({ facturas: "view", productos: "view", ...prev, pedidos: "manage" }));
+  }
   function changeCanCreateOrders(on) {
     setCanCreateOrders(on);
     if (!on) return;
@@ -560,10 +585,10 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
   // borrador arranca con los datos reales del staff (no en blanco, a
   // diferencia de "crear").
   const initialFormSnapshot = useRef(
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, ordersOnlyOwn: !!staff.ordersOnlyOwn, commissionPercent: staff.commissionPercent != null ? String(Number(staff.commissionPercent)) : "", hasPhoto: false })
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders: !!staff.canCreateOrders, directOrders: !!staff.directOrders, ordersOnlyOwn: !!staff.ordersOnlyOwn, commissionPercent: staff.commissionPercent != null ? String(Number(staff.commissionPercent)) : "", hasPhoto: false })
   );
   const isDirty =
-    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, ordersOnlyOwn, commissionPercent, hasPhoto: !!photoBlob }) !==
+    JSON.stringify({ fullName, email, phone, staffType, pointId, sections, permissions, receivesOrderNotifications, whatsappTables, canCreateOrders, directOrders, ordersOnlyOwn, commissionPercent, hasPhoto: !!photoBlob }) !==
     initialFormSnapshot.current;
   // Bloque 200: ya no exige sections.length > 0 — ver el mismo criterio en
   // CreateStaffModal.
@@ -578,7 +603,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
       <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">Editar usuario</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -607,6 +632,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
             ownOnly={staffType === "SALES_AGENT" && ordersOnlyOwn}
             legacyHint={showLegacyNotifHint}
           />
+          <DirectOrdersToggle checked={directOrders} onChange={changeDirectOrders} blocked={earnsCommission} />
           <CanCreateOrdersToggle checked={canCreateOrders} onChange={changeCanCreateOrders} />
           {staffType === "SALES_AGENT" && <CommissionPercentField value={commissionPercent} onChange={setCommissionPercent} legacy={staff.commissionPercent == null && commissionPercent.trim() === ""} />}
 
@@ -682,7 +708,7 @@ function StaffHistoryModal({ staff, onClose }) {
       <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-3 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">{staff.fullName}</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -1120,7 +1146,7 @@ function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onR
               <p className="truncate text-[12px] text-outline">{staff.email}</p>
             </div>
           </div>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -1215,7 +1241,7 @@ function StaffDetailModal({ staff, isRestaurant, onClose, onEdit, onHistory, onR
           <p className="mb-4 rounded-xl bg-surface-container px-3.5 py-2.5 text-[13px] text-on-surface">
             Código de agente: <span className="select-all font-bold tracking-wider">{staff.agentCode}</span>
             <span className="block text-[12px] text-on-surface-variant">
-              El cliente lo escribe al comprar y el pedido queda a su nombre.{staff.canCreateOrders ? " Puede proponer pedidos." : ""}
+              El cliente lo escribe al comprar y el pedido queda a su nombre.{staff.directOrders ? " Crea pedidos directo." : staff.canCreateOrders ? " Puede proponer pedidos." : ""}
             </span>
           </p>
         )}
@@ -1338,7 +1364,7 @@ function ReassignModal({ staffList, onClose, initialToId }) {
       <div className="modal-panel-6 w-full max-w-md rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">Reasignar stock</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -1550,7 +1576,7 @@ function SaleEditModal({ sale, onClose }) {
       <div className="modal-panel-6 w-full max-w-sm rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">Editar venta</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -1618,21 +1644,10 @@ function SalesLogSection({ staffList }) {
               </option>
             ))}
           </select>
-          <div className="flex gap-1.5">
-            <button
-              onClick={() => setPeriod("")}
-              className={`rounded-full px-3 py-1.5 text-[11.5px] font-bold ${period === "" ? "bg-verified/15 text-verified-dark" : "bg-surface-container text-on-surface-variant"}`}
-            >
-              Todas
-            </button>
+          <div className="flex flex-wrap gap-1.5">
+            <Chip active={period === ""} onClick={() => setPeriod("")}>Todas</Chip>
             {PERIOD_TABS.map((t) => (
-              <button
-                key={t.key}
-                onClick={() => setPeriod(t.key)}
-                className={`rounded-full px-3 py-1.5 text-[11.5px] font-bold ${period === t.key ? "bg-verified/15 text-verified-dark" : "bg-surface-container text-on-surface-variant"}`}
-              >
-                {t.label}
-              </button>
+              <Chip key={t.key} active={period === t.key} onClick={() => setPeriod(t.key)}>{t.label}</Chip>
             ))}
           </div>
           <Button size="sm" variant="outline" disabled={!sales?.length} onClick={() => downloadSalesCsv(sales ?? [])}>
@@ -1724,17 +1739,11 @@ function ProductTrackingSection() {
     <div className="rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)] p-[22px]">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[15px] font-bold text-on-surface">Productos más y menos vendidos</h2>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {PERIOD_TABS.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setPeriod(t.key)}
-              className={`rounded-full px-3 py-1.5 text-[11.5px] font-bold ${
-                period === t.key ? "bg-verified/15 text-verified-dark" : "bg-surface-container text-on-surface-variant"
-              }`}
-            >
+            <Chip key={t.key} active={period === t.key} onClick={() => setPeriod(t.key)}>
               {t.label}
-            </button>
+            </Chip>
           ))}
         </div>
       </div>

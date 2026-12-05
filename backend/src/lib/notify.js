@@ -2,6 +2,7 @@ import { prisma, setMutationHook } from "./prisma.js";
 import { requestContext } from "./requestContext.js";
 import { refreshUsers, sendToUser, connectedCount } from "./realtime.js";
 import { pushToUsers } from "./push.js";
+import { isPickupOrder } from "./orderStatus.js";
 import { orderNoticeDetail } from "./orderSummary.js";
 import { OWNER_ONLY_NOTIFICATION_TYPES } from "./staffSupervision.js";
 import { enqueueAdminNotice, enqueueCustomerNotice, enqueueStaffOrderNotices, enqueueVendorNotice } from "../whatsapp/outbox.js";
@@ -149,7 +150,7 @@ const VENDOR_NOTIF_CATEGORY = {
   NEW_ORDER: "orders", ORDER_CANCELLED_BY_CUSTOMER: "orders", ORDER_EDITED_BY_CUSTOMER: "orders", ORDER_OVERDUE: "orders", SUPPORT_CASE: "orders",
   ORDER_REMINDER: "orders", ORDER_CANCEL_WARNING: "orders", ORDER_AUTO_CANCELLED: "orders", ORDER_DELAYED: "orders",
   NEW_CUSTOMER: "customers", NEW_MESSAGE: "messages", LOW_STOCK: "stock", VENDOR_STAFF_OUT_OF_STOCK: "stock",
-  GROWTH_TIP: "growth", AGENT_ORDER_RECEIVED: "orders", INVOICE_CLIENT_SIGNED: "orders", INVOICE_ORDER_CANCELLED: "orders",
+  GROWTH_TIP: "growth", AGENT_ORDER_RECEIVED: "orders", INVOICE_CLIENT_SIGNED: "orders", INVOICE_ORDER_CANCELLED: "orders", ORDER_AUTO_DELIVERED: "orders",
 };
 // Bloque 160: el tipo de WhatsApp de algunos avisos no sale de su categoría (ver whatsapp/outbox.js, vendorNoticeKind).
 const VENDOR_NOTIF_WHATSAPP = { INACTIVITY_WARNING: "VENDOR:inactivity", GROWTH_TIP: "VENDOR:growth" };
@@ -159,7 +160,7 @@ const VENDOR_NOTIF_URL = {
   VENDOR_STAFF_OUT_OF_STOCK: "/vendedor/usuarios", SUPPORT_CASE: "/vendedor/pedidos",
   ORDER_REMINDER: "/vendedor/pedidos", ORDER_CANCEL_WARNING: "/vendedor/pedidos", ORDER_AUTO_CANCELLED: "/vendedor/pedidos", ORDER_DELAYED: "/vendedor/pedidos",
   SUPPORT_ACCESS: "/vendedor", STAFF_REVIEW_REQUEST: "/vendedor/usuarios", STAFF_JOINED: "/vendedor/usuarios", AGENT_ORDER_PENDING: "/vendedor/pedidos", STAFF_PAYOUT_REQUEST: "/vendedor/usuarios",
-  AGENT_ORDER_RECEIVED: "/vendedor/mis-ventas?tab=pedidos", INVOICE_CLIENT_SIGNED: "/vendedor/facturas", INVOICE_ORDER_CANCELLED: "/vendedor/facturas",
+  AGENT_ORDER_RECEIVED: "/vendedor/mis-ventas?tab=pedidos", INVOICE_CLIENT_SIGNED: "/vendedor/facturas", INVOICE_ORDER_CANCELLED: "/vendedor/facturas", ORDER_AUTO_DELIVERED: "/vendedor/pedidos",
 };
 // refCode de los avisos de cobro de un plan sin insignia (planBilling.service.js): son ADMIN_NOTICE, pero llevan a
 // Suscripción, donde se paga, y comparten etiqueta para que cada aviso de cobro reemplace al anterior en el teléfono.
@@ -254,7 +255,7 @@ export function installNotifyHooks() {
 const CUSTOMER_ORDER_COPY = {
   CONFIRMED: ["Pedido confirmado", "La tienda confirmó tu pedido."],
   PREPARING: ["Preparando tu pedido", "La tienda está preparando tu pedido."],
-  READY: ["Tu pedido está listo", "Ya puedes recogerlo o va camino a ti."],
+  READY: ["Tu pedido fue enviado", "La tienda ya envió tu pedido."],
   DELIVERED: ["Pedido entregado", "Tu pedido fue entregado. ¡Gracias por comprar!"],
   CANCELLED: ["Pedido cancelado", "La tienda canceló tu pedido."],
   // Cerrado por el sistema: sin culpar a la tienda, y con el camino para retomarlo.
@@ -265,10 +266,12 @@ const CUSTOMER_ORDER_COPY = {
 };
 
 export async function notifyCustomerOrderEvent(orderId, type, detail) {
-  const copy = CUSTOMER_ORDER_COPY[type];
+  let copy = CUSTOMER_ORDER_COPY[type];
   if (!copy || String(detail ?? "").startsWith("Cliente")) return;
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { code: true, customerId: true, vendor: { select: { companyName: true } } } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { code: true, customerId: true, fulfillment: true, shippingSource: true, vendor: { select: { companyName: true } } } });
   if (!order?.customerId) return;
+  // "Listo": con envío salió hacia el cliente; si lo recoge, ya lo recolectó.
+  if (type === "READY") copy = isPickupOrder(order) ? ["Pedido recolectado", "La tienda marcó tu pedido como recolectado."] : ["Tu pedido fue enviado", "La tienda ya envió tu pedido."];
   const reason = type === "CANCELLED" && detail ? ` Motivo: ${String(detail).slice(0, 100)}` : "";
   await notifyUsers([order.customerId], {
     category: "order_status",

@@ -545,11 +545,12 @@ const ORDER_STEPS = [
   // Etiquetas cortas: en el celular cada paso mide unos 70 px y una palabra larga se partía por la mitad.
   { key: "NEW", icon: "received", label: "Recibido" },
   { key: "PREPARING", icon: "preparing", label: "Preparando" },
-  { key: "READY", icon: "onway", label: "En camino" },
+  { key: "READY", icon: "onway", label: "Enviado" },
   { key: "DELIVERED", icon: "delivered", label: "Entregado" },
 ];
 
-export function orderProgress(status) {
+// `readyText`: cómo se llama el paso 3 ("Enviado" con envío, "Recolectado" si el cliente lo recoge).
+export function orderProgress(status, readyText = "Enviado") {
   const current = ORDER_STEPS.findIndex((s) => s.key === status);
   if (current < 0) return "";
   const base = `${trimSlash(env.backendUrl)}/brand/order-steps`;
@@ -569,6 +570,6 @@ export function orderProgress(status) {
       <div style="font-size:11px;line-height:14px;color:${color};font-weight:${i === current ? 700 : 500};padding-top:6px;word-break:keep-all;overflow-wrap:normal;">${s.label}</div>
     </td>`;
   };
-  const cells = ORDER_STEPS.map((s, i) => step(s, i) + (i < ORDER_STEPS.length - 1 ? connector(i) : "")).join("");
+  const cells = ORDER_STEPS.map((s, i) => step(s.key === "READY" ? { ...s, label: readyText } : s, i) + (i < ORDER_STEPS.length - 1 ? connector(i) : "")).join("");
   return paragraph(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;"><tr>${cells}</tr></table>`, { padding: "6px 0 18px" });
 }

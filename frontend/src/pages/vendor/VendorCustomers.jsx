@@ -10,6 +10,7 @@ import { SearchBox } from "../../components/ui/SearchBox.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { canWriteSection } from "../../lib/vendorSections.js";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
+import { readyLabel } from "../../lib/orderStatus.js";
 
 // Clientes de la tienda: cada persona que compró, con todos sus pedidos y movimientos. El registro se crea solo con cada pedido;
 // aquí se consulta, se busca, se contacta y se le pueden dejar notas (por ejemplo, "prefiere entrega en la tarde").
@@ -28,13 +29,13 @@ const SORTS = [
   { id: "spent", label: "Mayor gasto" },
 ];
 
-const STATUS_LABEL = { NEW: "Pendiente", PREPARING: "Vendido", READY: "En camino", DELIVERED: "Entregado", CANCELLED: "Anulado" };
+const STATUS_LABEL = { NEW: "Pendiente", PREPARING: "Vendido", READY: "Enviado", DELIVERED: "Entregado", CANCELLED: "Anulado" };
 const STATUS_TONE = { NEW: "bg-secondary-container/30 text-on-secondary-container", PREPARING: "bg-verified/10 text-verified-dark", READY: "bg-verified/10 text-verified-dark", DELIVERED: "bg-verified/10 text-verified-dark", CANCELLED: "bg-error/10 text-error" };
 const EVENT_LABEL = {
   CREATED: "Pedido recibido",
   CONFIRMED: "Venta confirmada",
   PREPARING: "En preparación",
-  READY: "Listo para entregar",
+  READY: "Enviado o recolectado",
   DELIVERED: "Entregado al cliente",
   CANCELLED: "Pedido cancelado",
   EDITED_BY_CUSTOMER: "Productos modificados por el cliente",
@@ -148,7 +149,7 @@ function CustomerDetail({ customerId, canWrite, onClose }) {
                   <li key={o.id} className="rounded-xl border border-surface-container-high p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Link to={`/vendedor/pedidos?buscar=${encodeURIComponent(o.code)}`} className="font-mono text-[14px] font-extrabold text-on-surface hover:underline">{o.code}</Link>
-                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${STATUS_TONE[o.status] ?? ""}`}>{STATUS_LABEL[o.status] ?? o.status}</span>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${STATUS_TONE[o.status] ?? ""}`}>{o.status === "READY" ? readyLabel(o) : STATUS_LABEL[o.status] ?? o.status}</span>
                     </div>
                     <div className="mt-0.5 text-[12px] text-outline">{dateTimeText(o.createdAt)}</div>
                     <ul className="mt-2 text-[13px] text-on-surface">

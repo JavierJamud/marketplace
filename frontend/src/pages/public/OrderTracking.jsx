@@ -21,7 +21,7 @@ import { AutoClosedOrderHelp } from "../../components/AutoClosedOrderHelp.jsx";
 const STATUS = {
   NEW: { label: "Esperando confirmación", tone: "bg-secondary-container/25 text-on-secondary-container" },
   PREPARING: { label: "Confirmado", tone: "bg-tertiary-accent/15 text-tertiary-accent" },
-  READY: { label: "En camino", tone: "bg-tertiary-accent/15 text-tertiary-accent" },
+  READY: { label: "Enviado", tone: "bg-tertiary-accent/15 text-tertiary-accent" },
   DELIVERED: { label: "Entregado", tone: "bg-verified/15 text-verified-dark" },
   CANCELLED: { label: "Cancelado", tone: "bg-error/10 text-error" },
 };
@@ -29,7 +29,7 @@ const STATUS = {
 const STEPS = [
   { key: "received", label: "Recibido" },
   { key: "confirmed", label: "Confirmado" },
-  { key: "onTheWay", label: "En camino" },
+  { key: "onTheWay", label: "Enviado" },
   { key: "delivered", label: "Entregado" },
 ];
 const STEP_INDEX = { NEW: 0, PREPARING: 1, READY: 2, DELIVERED: 3 };
@@ -124,7 +124,9 @@ export default function OrderTracking() {
 }
 
 function OrderResult({ order, updatedAt, refreshing }) {
-  const status = STATUS[order.status] ?? STATUS.NEW;
+  // Con el paso 3 se dice "Enviado" si se lleva y "Recolectado" si el cliente lo recoge.
+  const readyText = order.delivery?.pickup ? "Recolectado" : "Enviado";
+  const status = order.status === "READY" ? { ...STATUS.READY, label: readyText } : STATUS[order.status] ?? STATUS.NEW;
   const cancelled = order.status === "CANCELLED";
   const finished = order.status === "DELIVERED" || cancelled;
   // Pedidos de antes del historial pueden estar terminados sin la fecha en que terminaron: no se muestra un tiempo que sigue corriendo.
@@ -185,7 +187,7 @@ function OrderResult({ order, updatedAt, refreshing }) {
                     >
                       {reached ? <Check className="h-4 w-4" aria-hidden="true" /> : <span className="text-[11px] font-bold">{i + 1}</span>}
                     </span>
-                    <span className={`mt-2 text-[12px] font-bold leading-tight sm:text-[13px] ${reached ? "text-on-surface" : "text-outline"}`}>{s.label}</span>
+                    <span className={`mt-2 text-[12px] font-bold leading-tight sm:text-[13px] ${reached ? "text-on-surface" : "text-outline"}`}>{s.key === "onTheWay" ? readyText : s.label}</span>
                     <span className="mt-0.5 text-[11px] leading-tight text-outline">{at ? shortDate(at) : reached ? "" : "Pendiente"}</span>
                   </li>
                 );

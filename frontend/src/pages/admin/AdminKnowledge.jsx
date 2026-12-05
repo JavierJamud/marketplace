@@ -145,7 +145,7 @@ export default function AdminKnowledge() {
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-[17px] font-extrabold text-on-surface">{note.id ? (note.kind === "AUTO" ? "Editar lo aprendido" : "Editar nota") : "Enseñarle algo al asistente"}</h2>
-              <button type="button" onClick={() => setNote(null)} aria-label="Cerrar" className="rounded-full p-1.5 text-outline hover:bg-surface-container"><X className="h-5 w-5" /></button>
+              <button type="button" onClick={() => setNote(null)} aria-label="Cerrar" className="flex h-11 w-11 items-center justify-center rounded-full text-outline hover:bg-surface-container"><X className="h-5 w-5" /></button>
             </div>
             {note.kind === "AUTO" && <p className="mb-3 rounded-lg bg-surface-container px-3 py-2 text-[12.5px] text-on-surface-variant">Al guardar, esta entrada queda fijada con tu texto y el asistente ya no la recalcula. Puedes soltarla con "Volver a aprender".</p>}
             <label className={`mb-1 ${note.kind === "AUTO" ? "hidden" : "block"} text-[12.5px] font-bold text-on-surface`}>Tema</label>

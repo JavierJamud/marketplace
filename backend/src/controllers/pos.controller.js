@@ -87,6 +87,8 @@ async function addProductToSale({ vendor, saleId, product, quantity, userId, pun
 }
 
 async function addToLockedSale(tx, sale, product, quantity) {
+  // La caja todavía no escanea series por unidad: un producto con series se vende desde Pedidos, con "Pedido manual".
+  if (product.serialTracking) throw new AppError(`"${product.name}" lleva una serie por unidad. Véndelo desde Pedidos > Pedido manual, escaneando cada unidad.`, 409);
   if (sale.items.length > 0 && product.currency !== sale.currency) {
     throw new AppError(`"${product.name}" tiene precio en ${currencyLabel(product.currency)} y esta venta está en ${currencyLabel(sale.currency)}. Cóbralo en otra venta.`, 409);
   }

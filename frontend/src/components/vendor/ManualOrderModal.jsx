@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, X } from "lucide-react";
+import { ScanIcon } from "../ui/ScanIcon.jsx";
+import { unlockScanSound } from "../../lib/scanSound.js";
 import { api } from "../../lib/api.js";
 import toast from "../../lib/toast.jsx";
 import { formatPrice } from "../../lib/format.js";
@@ -11,6 +13,7 @@ import { Select } from "../ui/Select.jsx";
 import { PhoneInput } from "../ui/PhoneInput.jsx";
 import { IdentityFields, InvoiceDataNotice } from "../checkout/IdentityFields.jsx";
 import { isValidId } from "../../lib/idDocument.js";
+import { SerialScanSheet } from "./SerialScanSheet.jsx";
 
 // Registrar un pedido que no llegó por el carrito (llamada, WhatsApp, venta en persona).
 // mode "owner": la tienda lo registra y se crea de una vez (puede decir qué agente atendió la venta).
@@ -30,7 +33,8 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
     // Documento de quien recibe (va en la factura): el del cliente, o el de otra persona si recibe ella.
     idType: "CU_ID", idNumber: "", forSomeoneElse: false, recipientName: "", recipientPhone: "", recipientIdType: "CU_ID", recipientIdNumber: "",
   });
-  const [lines, setLines] = useState([{ productId: "", quantity: 1, size: "" }]);
+  const [lines, setLines] = useState([{ productId: "", quantity: 1, size: "", serials: [] }]);
+  const [scanOpen, setScanOpen] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
   const { data: municipalities = [] } = useQuery({
@@ -47,6 +51,27 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
     setLines((ls) => ls.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   }
 
+  // Lo que lee el escáner: una unidad con serie (suma una y guarda su serie) o un producto con un solo código (suma una línea).
+  function addScannedUnit(product, code) {
+    setLines((ls) => {
+      const at = ls.findIndex((l) => l.productId === product.id);
+      if (at >= 0) {
+        return ls.map((l, i) => (i === at ? { ...l, serials: [...l.serials, code], quantity: Math.max(Number(l.quantity) || 0, l.serials.length + 1) } : l));
+      }
+      const fresh = { productId: product.id, quantity: 1, size: "", serials: [code] };
+      return ls.length === 1 && !ls[0].productId ? [fresh] : [...ls.filter((l) => l.productId), fresh];
+    });
+  }
+  function addScannedProduct(product) {
+    setLines((ls) => {
+      const fresh = { productId: product.id, quantity: 1, size: "", serials: [] };
+      return ls.length === 1 && !ls[0].productId ? [fresh] : [...ls.filter((l) => l.productId), fresh];
+    });
+  }
+  function removeSerial(productId, code) {
+    setLines((ls) => ls.map((l) => (l.productId === productId ? { ...l, serials: l.serials.filter((c) => c !== code) } : l)));
+  }
+
   const totalsLabel = (() => {
     const totals = {};
     for (const l of lines) {
@@ -55,6 +80,13 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
     }
     const parts = Object.entries(totals).map(([cur, amount]) => formatPrice(amount, cur));
     return parts.length ? `${parts.join(" + ")} (sin envío ni descuentos)` : "";
+  })();
+
+  // Las series escaneadas de cada producto: quedan reservadas en el pedido.
+  const serialPicks = (() => {
+    const picks = {};
+    for (const l of lines) if (l.productId && l.serials?.length) picks[l.productId] = [...(picks[l.productId] ?? []), ...l.serials];
+    return Object.keys(picks).length ? picks : null;
   })();
 
   const submit = useMutation({
@@ -72,11 +104,13 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
         shippingAddress: [municipalityName, form.address.trim()].filter(Boolean).join(", ") || undefined,
         items: lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), size: l.size || undefined })),
         ...(!isAgent && form.agentId ? { agentId: form.agentId } : {}),
+        ...(serialPicks ? { serialPicks } : {}),
       };
       return (await api.post(isAgent ? "/vendor-staff/me/agent/orders" : "/orders/manual", body)).data;
     },
     onSuccess: (data) => {
       toast.success(isAgent ? "Enviamos tu pedido a la tienda para que lo apruebe." : `Pedido ${data.order.code} registrado.`);
+      if (data.serialWarning) toast.warning(data.serialWarning);
       queryClient.invalidateQueries({ queryKey: ["my-orders"] });
       queryClient.invalidateQueries({ queryKey: ["my-agent-panel"] });
       queryClient.invalidateQueries({ queryKey: ["agent-drafts"] });
@@ -147,13 +181,20 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
               )}
             </fieldset>
 
-            <fieldset className="flex flex-col gap-2.5 rounded-xl border border-surface-container-high p-3">
-              <legend className="px-1 text-[13px] font-bold text-on-surface">Productos</legend>
+            <fieldset aria-label="Productos" className="flex flex-col gap-2.5 rounded-xl border border-surface-container-high p-3">
+              {/* Vender escaneando: la cámara queda abierta y cada lectura suma una unidad o un producto. */}
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-bold text-on-surface">Productos</p>
+                <Button type="button" variant="outline" className="gap-1.5 px-3.5" onClick={() => { unlockScanSound(); setScanOpen(true); }}>
+                  <ScanIcon /> Escanear
+                </Button>
+              </div>
               {lines.map((l, i) => {
                 const p = productOf(l.productId);
+                const serials = l.serials ?? [];
                 return (
                   <div key={i} className="flex flex-col gap-2 rounded-lg bg-surface-container/40 p-2.5">
-                    <Select aria-label="Producto" value={l.productId} onChange={(e) => setLine(i, { productId: e.target.value, size: "" })}>
+                    <Select aria-label="Producto" value={l.productId} onChange={(e) => setLine(i, { productId: e.target.value, size: "", serials: [] })}>
                       <option value="">Elige un producto</option>
                       {catalog.products.map((pr) => (
                         <option key={pr.id} value={pr.id}>
@@ -179,7 +220,7 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
                         inputMode="numeric"
                         aria-label="Cantidad"
                         value={l.quantity}
-                        onChange={(e) => setLine(i, { quantity: e.target.value })}
+                        onChange={(e) => setLine(i, { quantity: e.target.value === "" ? "" : String(Math.max(Number(e.target.value), serials.length)) })}
                         className="h-11 w-24 rounded border border-outline-variant bg-surface-container-lowest px-3 text-[14px] outline-none focus:border-primary-container"
                       />
                       {lines.length > 1 && (
@@ -188,10 +229,30 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
                         </button>
                       )}
                     </div>
+                    {p?.serialTracking && (
+                      <div className="rounded-lg bg-surface-container-lowest px-2.5 py-2">
+                        <p className="text-[12.5px] text-on-surface-variant">
+                          Lleva serie por unidad · {p.stock} disponibles.{" "}
+                          {serials.length === 0 ? "Escanea las unidades o déjalo así: se asignan las más antiguas al confirmar." : serials.length >= (Number(l.quantity) || 0) ? "Todas escaneadas." : `${serials.length} de ${Number(l.quantity) || 0} escaneadas; el resto se asigna solo.`}
+                        </p>
+                        {serials.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {serials.map((c) => (
+                              <span key={c} className="inline-flex h-10 items-center rounded-full bg-surface-container pl-3 font-mono text-[12.5px] font-semibold text-on-surface">
+                                {c}
+                                <button type="button" onClick={() => removeSerial(l.productId, c)} aria-label={`Quitar ${c}`} className="flex h-10 w-10 items-center justify-center rounded-full text-outline hover:text-error">
+                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
-              <button type="button" onClick={() => setLines((ls) => [...ls, { productId: "", quantity: 1, size: "" }])} className="flex min-h-11 items-center gap-1.5 self-start px-1 text-[13px] font-bold text-tertiary-accent">
+              <button type="button" onClick={() => setLines((ls) => [...ls, { productId: "", quantity: 1, size: "", serials: [] }])} className="flex min-h-11 items-center gap-1.5 self-start px-1 text-[13px] font-bold text-tertiary-accent">
                 <Plus className="h-4 w-4" /> Agregar otro producto
               </button>
               {totalsLabel && <p className="text-[12.5px] font-semibold text-on-surface">Total aproximado: {totalsLabel}</p>}
@@ -242,6 +303,17 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
           </div>
         )}
       </div>
+      {scanOpen && catalog && (
+        <SerialScanSheet
+          scanUrl={isAgent ? "/vendor-staff/me/agent/scan" : "/products/me/scan"}
+          catalog={catalog}
+          lines={lines}
+          onAddUnit={addScannedUnit}
+          onAddProduct={addScannedProduct}
+          onRemoveSerial={removeSerial}
+          onClose={() => setScanOpen(false)}
+        />
+      )}
     </div>
   );
 }

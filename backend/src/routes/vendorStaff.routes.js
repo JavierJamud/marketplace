@@ -34,6 +34,7 @@ router.delete("/me/signature", ...staffSelf, vendorStaffController.deleteMyOwnSi
 // Panel del agente: su código, sus pedidos (solo lectura) y las propuestas de pedido.
 router.get("/me/agent", ...staffSelf, agentOrders.getMyAgentPanel);
 router.get("/me/agent/catalog", ...staffSelf, agentOrders.getAgentCatalog);
+router.get("/me/agent/scan", ...staffSelf, agentOrders.agentScan);
 // Billetera del agente: comisiones ganadas por moneda, historial y solicitud de pago.
 router.get("/me/wallet", ...staffSelf, agentWallet.getMyWallet);
 router.get("/me/wallet/summary", ...staffSelf, agentWallet.getMyWalletSummary);

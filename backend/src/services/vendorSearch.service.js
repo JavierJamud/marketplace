@@ -217,9 +217,11 @@ export async function searchVendorPanel(vendor, rawQ, sections, point = null, ow
     })();
   }
 
+  // Buscar por serie: "¿a quién le vendí el panel SN-00123?"
+  const serialQ = String(q).toUpperCase().replace(/\s+/g, "");
   if (can("pedidos")) {
     tasks.orders = prisma.order.findMany({
-      where: { vendorId, OR: [{ code: like }, { customerName: like }, { customerPhone: like }, { customerEmail: like }], ...(ownAgentId ? { agentId: ownAgentId } : {}), ...(point ? { AND: [orderWhereAtPoint(point)] } : {}) },
+      where: { vendorId, OR: [{ code: like }, { customerName: like }, { customerPhone: like }, { customerEmail: like }, ...(serialQ.length >= 3 ? [{ items: { some: { units: { some: { code: { startsWith: serialQ } } } } } }] : [])], ...(ownAgentId ? { agentId: ownAgentId } : {}), ...(point ? { AND: [orderWhereAtPoint(point)] } : {}) },
       select: { id: true, code: true, customerName: true, total: true, status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       take: LIMIT,

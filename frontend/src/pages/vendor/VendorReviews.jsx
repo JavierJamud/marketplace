@@ -10,6 +10,7 @@ import { canWriteSection } from "../../lib/vendorSections.js";
 import { StarRating } from "../../components/ui/StarRating.jsx";
 import { ConfirmModal } from "../../components/ConfirmModal.jsx";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
+import { ReviewInvitations } from "../../components/vendor/ReviewInvitations.jsx";
 
 function fmtDate(iso) {
   return new Date(iso).toLocaleDateString("es-CU", { day: "2-digit", month: "short", year: "numeric" });
@@ -42,7 +43,7 @@ function ReviewReplyForm({ review, onReply, pending, canWrite }) {
         <div className="mb-1 flex items-center justify-between">
           <span className="text-[12px] font-bold text-tertiary-accent">{canWrite ? "Tu respuesta" : "Respuesta de la tienda"}</span>
           {canWrite && (
-            <button onClick={() => setEditing(true)} className="text-[11.5px] font-semibold text-tertiary-accent hover:underline">
+            <button onClick={() => setEditing(true)} className="-my-1 inline-flex min-h-10 items-center px-2 text-[12.5px] font-semibold text-tertiary-accent hover:underline">
               Editar
             </button>
           )}
@@ -123,6 +124,8 @@ export default function VendorReviews() {
           ? `Comentarios y calificaciones que dejaron tus clientes. Puedes responder públicamente o reportar uno que te parezca abusivo o falso. No puedes ocultarlo ni borrarlo directamente: eso lo decide el equipo de ${siteName} al revisar el reporte.`
           : "Comentarios y calificaciones que dejaron tus clientes. Tienes acceso de solo lectura: puedes verlos, pero no responder ni reportar. Si lo necesitas, pídele permiso a tu administrador."}
       </p>
+
+      <ReviewInvitations canWrite={canWrite} />
 
       {isLoading && <ListSkeleton />}
 
@@ -215,7 +218,7 @@ export default function VendorReviews() {
               {canWrite && !r.reportStatus && (
                 <button
                   onClick={() => setReportTarget(r)}
-                  className="mt-2.5 flex items-center gap-1.5 text-[11.5px] font-semibold text-error hover:underline"
+                  className="mt-1 inline-flex min-h-10 items-center gap-1.5 text-[12.5px] font-semibold text-error hover:underline"
                 >
                   <Flag className="h-3 w-3" /> Reportar
                 </button>

@@ -103,7 +103,7 @@ function EditStaffModal({ staff, onClose, onSaved, isRestaurant }) {
       <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">Editar usuario (admin)</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -158,7 +158,7 @@ function StaffHistoryModal({ staff, onClose }) {
       <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-3 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">{staff.fullName}</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -344,7 +344,7 @@ export function AdminVendorStaffModal({ vendor, onClose }) {
       <div className="modal-panel-6 w-full max-w-lg rounded-xl bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-title-lg font-bold text-on-surface">Usuarios de "{vendor.companyName}"</h2>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>

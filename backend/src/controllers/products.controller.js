@@ -197,6 +197,9 @@ export async function assertBarcodeFree(vendorId, barcode, exceptProductId = nul
   if (!barcode) return;
   const taken = await prisma.product.findFirst({ where: { vendorId, barcode, ...(exceptProductId ? { id: { not: exceptProductId } } : {}) }, select: { name: true } });
   if (taken) throw new AppError(`El código ${barcode} ya es de "${taken.name}".`, 409);
+  // Tampoco puede ser la serie de una unidad: el escáner no sabría cuál es.
+  const unit = await prisma.productUnit.findFirst({ where: { vendorId, code: String(barcode).trim().toUpperCase() }, select: { product: { select: { name: true } } } });
+  if (unit) throw new AppError(`El código ${barcode} ya es una serie de "${unit.product.name}".`, 409);
 }
 
 // Bloque 143 (pedido explícito — "el stock siempre debe ponerse al crear
@@ -1049,6 +1052,11 @@ export async function updateProduct(req, res) {
   const finalSoldAtMain = data.soldAtMain ?? existing.soldAtMain;
   if (!finalSoldAtMain) Object.assign(data, emptyMainStock(finalSizes));
   assertStockModeConsistent(finalSizes, data.unlimitedStock ?? existing.unlimitedStock);
+  if (existing.serialTracking) {
+    // Con series por unidad el stock es cuántas unidades hay disponibles: no se teclea ni se combina con tallas o "siempre disponible".
+    if (finalSizes.length || (data.unlimitedStock ?? existing.unlimitedStock)) throw new AppError("Un producto con series por unidad no puede tener tallas ni estar \"disponible siempre\". Quita las series primero.", 409);
+    delete data.stock;
+  }
   assertTableRestrictionConsistent(
     data.tableRestricted ?? existing.tableRestricted,
     restrictedTableIds ?? existing.restrictedTables.map((t) => t.id)

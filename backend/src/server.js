@@ -7,6 +7,8 @@ import { startCustomerListingExpiryJob } from "./jobs/customerListingExpiry.job.
 import { startContentCleanupJob } from "./jobs/contentCleanup.job.js";
 import { startAgentCommissionsJob } from "./jobs/agentCommissions.job.js";
 import { startInvoiceOrderCancelledJob } from "./jobs/invoiceOrderCancelled.job.js";
+import { startOrderAutoDeliverJob } from "./jobs/orderAutoDeliver.job.js";
+import { startReviewInvitationsJob } from "./jobs/reviewInvitations.job.js";
 import { startAgentOrderAlertsJob } from "./jobs/agentOrderAlerts.job.js";
 import { startFraudReportsJob } from "./jobs/fraudReports.job.js";
 import { startAiHealthCheckJob } from "./jobs/aiHealthCheck.job.js";
@@ -93,6 +95,8 @@ startContentCleanupJob();
 startAgentCommissionsJob();
 startAgentOrderAlertsJob();
 startInvoiceOrderCancelledJob();
+startOrderAutoDeliverJob();
+startReviewInvitationsJob();
 // Bloque 62: primer cron real del proyecto — recordatorio de inactividad,
 // suspensión automática a los 90 días y re-enganche de clientes.
 startVendorLifecycleJob();

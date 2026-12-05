@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { recordOrderEvent } from "../lib/orderEvents.js";
 import { reverseOrderLoyalty } from "./loyalty.service.js";
+import { releaseOrderUnits } from "../lib/productUnits.js";
 import { getOrderFollowUpPolicy, getOrderDelayPolicy } from "../controllers/settings.controller.js";
 import { notifyCustomerOfDelay } from "./orderDelay.service.js";
 import { sendOrderFollowUpVendorEmail, sendOrderAutoCancelledCustomerEmail, sendOrderReactivatedCustomerEmail } from "../lib/email.js";
@@ -106,6 +107,7 @@ async function autoCancel(order, now) {
     if (!claimed.count) return false;
     // Un pedido "Nuevo" nunca descontó stock ni sumó ventas; solo se devuelven los puntos que el cliente usó.
     await reverseOrderLoyalty(order.id, tx);
+    await releaseOrderUnits(tx, order.id); // las series reservadas en el pedido vuelven al almacén
     return true;
   });
   if (!done) return false;

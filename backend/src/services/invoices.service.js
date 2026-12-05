@@ -14,6 +14,7 @@ import { orderWhereAtPoint } from "../lib/staffPoint.js";
 import { channelLabel } from "../lib/catalog.js";
 import { havanaDay } from "../lib/siteTraffic.js";
 import { contentFingerprint } from "../lib/invoiceFingerprint.js";
+import { canInvoiceStatus, invoiceBlockedMessage } from "../lib/orderStatus.js";
 import { findForClient, saveClientSignature } from "../lib/clientSignatures.js";
 
 export const PURGE_DAYS = 30;
@@ -166,12 +167,14 @@ export async function pastClients(where, q) {
 export async function loadOrder(vendorId, orderId, staffPoint, ownAgentId = null) {
   const order = await prisma.order.findFirst({
     where: { id: orderId, vendorId, ...(ownAgentId ? { agentId: ownAgentId } : {}), ...(staffPoint ? orderWhereAtPoint(staffPoint) : {}) },
-    include: { items: { include: { product: { select: { barcode: true } } } }, discountCode: { select: { code: true, currency: true } }, vendor: { select: { currency: true } } },
+    include: { items: { include: { product: { select: { barcode: true } }, units: { select: { code: true }, orderBy: { createdAt: "asc" } } } }, discountCode: { select: { code: true, currency: true } }, vendor: { select: { currency: true } } },
   });
   if (!order) throw new AppError("Pedido no encontrado.", 404);
   if (order.status === "NEW") throw new AppError("Este pedido todavía no fue confirmado. Confirma la venta antes de facturarlo.", 400);
   if (order.status === "CANCELLED") throw new AppError("Este pedido fue rechazado o cancelado, no se puede facturar.", 400);
-  // Se factura desde que la venta está confirmada (en preparación, listo o entregado); no hace falta esperar a la entrega.
+  // La factura se emite cuando el pedido ya salió de la tienda: marcado Enviado (si lo llevan) o Recolectado (si lo recoge el cliente), o ya
+  // Entregado. Mientras está solo Vendido (en preparación) todavía puede cambiar.
+  if (!canInvoiceStatus(order.status)) throw new AppError(invoiceBlockedMessage(order), 400, { reason: "ORDER_NOT_SENT" });
   return order;
 }
 
@@ -196,7 +199,8 @@ export async function draftFromOrder(order) {
     price: Number(i.price),
     currency: i.currency ?? "CUP",
     size: i.size ?? null,
-    serials: [],
+    // Las series de las unidades vendidas en esta línea se escriben solas.
+    serials: (i.units ?? []).map((u) => u.code),
   }));
   const currencies = new Set(items.map((i) => i.currency));
   const onlyCurrency = currencies.size === 1 ? [...currencies][0] : null;

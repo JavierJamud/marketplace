@@ -7,7 +7,7 @@ import { Button } from "../ui/Button.jsx";
 import { Select } from "../ui/Select.jsx";
 import { Modal } from "./invoices/Modal.jsx";
 
-const STATUS = { NEW: "Pendiente", PREPARING: "Vendido", READY: "En camino", DELIVERED: "Entregado" };
+const STATUS = { NEW: "Pendiente", PREPARING: "Vendido", READY: "Enviado o recolectado", DELIVERED: "Entregado" };
 const when = (iso) => new Date(iso).toLocaleDateString("es-CU", { day: "numeric", month: "short" });
 
 // Asignar una venta (un pedido ya hecho) a un usuario del equipo. El usuario gana su porcentaje cuando el pedido se entrega; si ya

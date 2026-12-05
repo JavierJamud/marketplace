@@ -10,6 +10,7 @@ import { resolveSessionUser } from "../middleware/auth.js";
 import { activeCodes } from "../lib/catalog.js";
 import { withItemCurrencies } from "../lib/tableAccount.js";
 import { prisma } from "../lib/prisma.js";
+import { releaseOrderUnits, sellOrderUnits } from "../lib/productUnits.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { orderNoticeDetail, itemsLine, isValidIdNumber } from "../lib/orderSummary.js";
@@ -20,6 +21,7 @@ import { redeemForOrder, recordRedemption, awardOrderPoints, reverseOrderLoyalty
 import { resolveUnitPrice } from "../lib/pricing.js";
 import { logActivity, actorRoleForVendorAction } from "../lib/activityLog.js";
 import { recordOrderEvent } from "../lib/orderEvents.js";
+import { AUTO_DELIVER_HOURS, isPickupOrder } from "../lib/orderStatus.js";
 import { captureOrderRequest, clientInfoSchema } from "../lib/orderRequestInfo.js";
 import { upsertVendorCustomer } from "./vendorCustomers.controller.js";
 import { getPlanLimit, planAllows } from "../lib/planConfig.js";
@@ -605,7 +607,7 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
 //                 (enlace ?ver= de un aviso o del buscador global). Llega en la primera respuesta; si el panel lo sigue
 //                 mandando en las páginas, ahí se salta, porque ya lo tiene. Sin él en las páginas hay que quitar repetidos.
 const ORDERS_PAGE_SIZE = 50;
-const ORDER_LIST_INCLUDE = { items: true, events: { orderBy: { createdAt: "asc" } }, discountCode: { select: { code: true } } };
+const ORDER_LIST_INCLUDE = { items: { include: { units: { select: { code: true, status: true }, orderBy: { createdAt: "asc" } } } }, events: { orderBy: { createdAt: "asc" } }, discountCode: { select: { code: true } } };
 const listMyOrdersQuerySchema = z.object({
   q: z.string().trim().max(80).optional(),
   status: z.enum(["all", "NEW", "SOLD", "CANCELLED"]).optional(),
@@ -817,7 +819,7 @@ async function revertSalesCount(tx, items) {
 async function restockItems(tx, order, items, unlimited) {
   const point = await extraPointOf(tx, order.pointId);
   for (const item of items) {
-    if (!item.productId) continue;
+    if (!item.productId || unlimited.get(item.productId) === "TRACKED") continue; // con series: las unidades vuelven solas
     if (point) await returnPointStock(tx, { pointId: point.id, productId: item.productId, size: item.size, quantity: item.quantity });
     else if (unlimited.get(item.productId)) continue;
     else if (item.size) await incrementSizeStock(tx, item.productId, item.size, item.quantity);
@@ -917,8 +919,9 @@ export async function updateOrderStatus(req, res) {
   let isUnlimited = new Map();
   if (shouldRestock) {
     const restockProductIds = [...new Set(order.items.map((i) => i.productId).filter(Boolean))];
-    const restockProducts = await prisma.product.findMany({ where: { id: { in: restockProductIds } }, select: { id: true, unlimitedStock: true } });
-    isUnlimited = new Map(restockProducts.map((p) => [p.id, p.unlimitedStock]));
+    const restockProducts = await prisma.product.findMany({ where: { id: { in: restockProductIds } }, select: { id: true, unlimitedStock: true, serialTracking: true } });
+    // Un producto con series no devuelve "stock" a mano: sus unidades vuelven solas (releaseOrderUnits).
+    isUnlimited = new Map(restockProducts.map((p) => [p.id, p.serialTracking ? "TRACKED" : p.unlimitedStock]));
   }
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -926,7 +929,10 @@ export async function updateOrderStatus(req, res) {
       await restockItems(tx, order, order.items, isUnlimited);
       await revertSalesCount(tx, order.items);
     }
-    if (status === "CANCELLED") await reverseOrderLoyalty(id, tx);
+    if (status === "CANCELLED") {
+      await reverseOrderLoyalty(id, tx);
+      await releaseOrderUnits(tx, id);
+    }
     return tx.order.update({
       where: { id },
       data: { status, ...(status === "CANCELLED" ? { cancelReason: reason.trim() } : {}) },
@@ -975,6 +981,39 @@ export async function updateOrderStatus(req, res) {
   res.json({ order: updated });
 }
 
+// Pedido Enviado o Recolectado que la tienda no marcó como Entregado en 48 horas (jobs/orderAutoDeliver.job.js): el sistema supone que
+// ya llegó y lo marca Entregado. Hace lo mismo que cuando lo marca la tienda (comisión del agente, puntos, caja) y avisa al cliente
+// y a la tienda. `quiet`: pedidos muy viejos que se cierran sin avisar a nadie (para no mandar correos de hace semanas).
+export async function autoDeliverOrder(orderId, { quiet = false } = {}) {
+  const claimed = await prisma.order.updateMany({ where: { id: orderId, status: "READY" }, data: { status: "DELIVERED" } });
+  if (!claimed.count) return false;
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { vendor: { select: { companyName: true, logoUrl: true, userId: true } }, items: { include: { product: { select: { images: true } } } } },
+  });
+  const detail = `Marcado como entregado por el sistema: pasaron ${AUTO_DELIVER_HOURS} horas desde que ${isPickupOrder(order) ? "se recolectó" : "se envió"} y no se registró otra acción.`;
+  if (quiet) await prisma.orderEvent.create({ data: { orderId, type: "DELIVERED", detail } }).catch(() => {});
+  else await recordOrderEvent(orderId, "DELIVERED", detail);
+  await syncOrderCommissions(orderId);
+  await syncPosSaleFromOrder(order, "DELIVERED", null).catch((err) => console.error("[pos] no se pudo sincronizar la venta de caja", order.code, err));
+  await awardOrderPoints(orderId).catch((err) => console.error("[loyalty] no se pudieron sumar los puntos del pedido", order.code, err));
+  logActivity({ actorId: order.vendor.userId, actorRole: "VENDOR", vendorId: order.vendorId, action: "order_auto_delivered", description: `El sistema marcó como entregado el pedido ${order.code} (${AUTO_DELIVER_HOURS} horas sin cambios)`, meta: { orderId } });
+  if (quiet) return true;
+  // A la tienda, en su campana: qué pasó y que puede corregirlo si no se entregó.
+  await prisma.vendorNotification
+    .create({
+      data: {
+        vendorId: order.vendorId, type: "ORDER_AUTO_DELIVERED", refCode: order.code,
+        title: `Pedido ${order.code} marcado como entregado`,
+        body: `Pasaron ${AUTO_DELIVER_HOURS} horas desde que ${isPickupOrder(order) ? "lo marcaste como recolectado" : "lo marcaste como enviado"} y no hiciste ningún cambio, así que el sistema lo marcó como entregado. Si hubo un problema con la entrega, anula el pedido.`,
+      },
+    })
+    .catch(() => {});
+  // Al cliente, el correo de "entregado" (el aviso del teléfono ya salió con el movimiento).
+  await sendOrderStatusEmail(order).catch(() => {});
+  return true;
+}
+
 // La tienda retoma un pedido que el sistema cerró por falta de respuesta (normalmente porque el cliente le escribió). Vuelve a
 // "Nuevo", el plazo de respuesta empieza de cero y el cliente recibe un aviso de que lo están revisando.
 export async function reactivateOrder(req, res) {
@@ -1002,8 +1041,10 @@ export async function confirmOrderSale(req, res) {
   // Bloque 56: "disponible siempre" — se resuelve ANTES de la transacción
   // para saber a qué ítems no hay que hacerles ningún chequeo/descuento.
   const orderProductIds = [...new Set(order.items.map((i) => i.productId).filter(Boolean))];
-  const orderProducts = await prisma.product.findMany({ where: { id: { in: orderProductIds } }, select: { id: true, unlimitedStock: true } });
+  const orderProducts = await prisma.product.findMany({ where: { id: { in: orderProductIds } }, select: { id: true, unlimitedStock: true, serialTracking: true } });
   const isUnlimited = new Map(orderProducts.map((p) => [p.id, p.unlimitedStock]));
+  // Productos con series: cada unidad vendida se marca SOLD y el stock se recalcula (en vez de descontar un número).
+  const tracked = new Set(orderProducts.filter((p) => p.serialTracking).map((p) => p.id));
 
   const updated = await prisma.$transaction(async (tx) => {
     // Pedido de un punto que no es el principal: las existencias salen de ese punto.
@@ -1025,6 +1066,8 @@ export async function confirmOrderSale(req, res) {
         where: { id: item.productId },
         data: { salesCount: { increment: item.quantity }, lastActivityAt: new Date() },
       });
+
+      if (tracked.has(item.productId)) continue;
 
       if (point) {
         const taken = await takePointStock(tx, { pointId: point.id, productId: item.productId, size: item.size, quantity: item.quantity });
@@ -1054,6 +1097,7 @@ export async function confirmOrderSale(req, res) {
         );
       }
     }
+    if (tracked.size) await sellOrderUnits(tx, order, tracked);
     return tx.order.update({
       where: { id },
       data: { status: "PREPARING" },
@@ -1126,6 +1170,7 @@ export async function deleteOrder(req, res) {
   if (order.status !== "NEW") throw new AppError("Solo se pueden eliminar pedidos pendientes, todavía sin confirmar.", 400);
 
   await reverseOrderLoyalty(id); // si el cliente pagó parte con puntos, se le devuelven
+  await releaseOrderUnits(prisma, id); // las series escaneadas vuelven al almacén
   await prisma.order.delete({ where: { id } }); // OrderItem tiene onDelete: Cascade
   await resolveNewOrderNotices(vendor.id, order.code);
   res.status(204).send();
@@ -1180,6 +1225,7 @@ export async function updateOrderItems(req, res) {
     : await applyShipping(vendor, orderItems, productById, await vendorZone(vendor.id, order.shippingProvinceId));
 
   const updated = await prisma.$transaction(async (tx) => {
+    await releaseOrderUnits(tx, id); // las líneas se rehacen: las series escaneadas se liberan (se asignan al confirmar)
     await tx.orderItem.deleteMany({ where: { orderId: id } });
     return tx.order.update({ where: { id }, data: { total, ...shippingData, items: { create: orderItems } }, include: { items: true } });
   });
@@ -1295,8 +1341,8 @@ export async function cancelOrderForCustomer(order, reason, via = "su cuenta") {
   let isUnlimited = new Map();
   if (shouldRestock) {
     const ids = [...new Set(items.map((i) => i.productId).filter(Boolean))];
-    const products = await prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, unlimitedStock: true } });
-    isUnlimited = new Map(products.map((p) => [p.id, p.unlimitedStock]));
+    const products = await prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, unlimitedStock: true, serialTracking: true } });
+    isUnlimited = new Map(products.map((p) => [p.id, p.serialTracking ? "TRACKED" : p.unlimitedStock]));
   }
 
   const storedReason = `Cancelado por el cliente: ${cleanReason}`;
@@ -1305,6 +1351,7 @@ export async function cancelOrderForCustomer(order, reason, via = "su cuenta") {
     const claimed = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { status: "CANCELLED", cancelReason: storedReason } });
     if (claimed.count === 0) throw new AppError("El pedido cambió de estado hace un momento. Revísalo e inténtalo de nuevo.", 409);
     await reverseOrderLoyalty(order.id, tx);
+    await releaseOrderUnits(tx, order.id);
     if (shouldRestock) {
       await restockItems(tx, order, items, isUnlimited);
       await revertSalesCount(tx, items);
@@ -1392,6 +1439,7 @@ export async function editOrderItemsForCustomer(order, rawItems, via = "su cuent
   const updated = await prisma.$transaction(async (tx) => {
     const claimed = await tx.order.updateMany({ where: { id: order.id, status: "NEW" }, data: { total, ...shippingData } });
     if (claimed.count === 0) throw new AppError("La tienda acaba de atender este pedido y ya no se puede modificar.", 409);
+    await releaseOrderUnits(tx, order.id);
     await tx.orderItem.deleteMany({ where: { orderId: order.id } });
     await tx.orderItem.createMany({ data: newItems.map((i) => ({ ...i, orderId: order.id })) });
     return tx.order.findUnique({ where: { id: order.id }, include: { items: true, vendor: { select: { companyName: true, slug: true, color: true } } } });

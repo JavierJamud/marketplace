@@ -106,7 +106,7 @@ export function CreateManualOrderModal({ tableId, tableLabel, onClose, onCreated
       <div className="modal-panel-6 w-full max-w-lg rounded-lg bg-surface-container-lowest p-6">
         <div className="mb-4 flex items-start justify-between">
           <h3 className="text-title-lg font-bold text-on-surface">Crear pedido — {tableLabel}</h3>
-          <button onClick={onClose} className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <X className="h-4 w-4" />
           </button>
         </div>

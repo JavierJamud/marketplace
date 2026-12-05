@@ -135,7 +135,7 @@ function StoreOfferDetailModal({ offer, onClose, onCopyCode }) {
           <span className="rounded-full bg-error px-2.5 py-1 text-[11px] font-bold text-white">
             {discountBadgeLabel(offer.discountCode)}
           </span>
-          <button onClick={onClose} aria-label="Cerrar" className="flex-shrink-0 rounded-full p-1.5 text-outline hover:bg-surface-container">
+          <button onClick={onClose} aria-label="Cerrar" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-outline hover:bg-surface-container">
             <XIcon className="h-4 w-4" />
           </button>
         </div>

@@ -48,7 +48,7 @@ export function OrderFollowUpCard() {
   const valid = nums && FIELDS.every((f) => Number.isInteger(nums[f.key]) && nums[f.key] >= 1 && nums[f.key] <= 336);
   const ordered = valid && nums.reminderHours < nums.warningHours && nums.warningHours < nums.cancelHours;
   const dirty = data && nums && FIELDS.some((f) => nums[f.key] !== data[f.key]);
-  // Pedido detenido en "Vendido" o "En camino" (services/orderDelay.service.js): se guarda junto con lo de arriba.
+  // Pedido detenido en "Vendido" o "Enviado" (services/orderDelay.service.js): se guarda junto con lo de arriba.
   const base = data ? { enabled: data.enabled, reminderHours: data.reminderHours, warningHours: data.warningHours, cancelHours: data.cancelHours } : null;
   const delayOn = data?.delayEnabled !== false;
   const delayNum = Number(delayHours);
@@ -118,7 +118,7 @@ export function OrderFollowUpCard() {
             <div className="min-w-0">
               <p className="text-[13.5px] font-bold text-on-surface">Aviso de retraso al cliente y a la tienda</p>
               <p className="text-[12.5px] leading-[18px] text-outline">
-                Si un pedido "Vendido" o "En camino" pasa estas horas sin cambiar de estado, la tienda recibe un aviso para actualizarlo y el cliente un correo con los contactos de la tienda. Con esto encendido, el cliente también se entera cuando su pedido pendiente llega al recordatorio de arriba.
+                Si un pedido "Vendido" o "Enviado" pasa estas horas sin cambiar de estado, la tienda recibe un aviso para actualizarlo y el cliente un correo con los contactos de la tienda. Con esto encendido, el cliente también se entera cuando su pedido pendiente llega al recordatorio de arriba.
               </p>
             </div>
             <ToggleSwitch

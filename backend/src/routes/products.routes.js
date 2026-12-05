@@ -6,6 +6,7 @@ import { requireVendorAccess, requireVendorWrite } from "../middleware/requireVe
 import { productUpload } from "../middleware/productUpload.js";
 import { productDocUpload } from "../middleware/productDocUpload.js";
 import * as productDocuments from "../controllers/productDocuments.controller.js";
+import * as productUnits from "../controllers/productUnits.controller.js";
 import { cartStockRateLimit } from "../middleware/rateLimit.js";
 import { keepSupportContext } from "../lib/supportContext.js";
 
@@ -33,6 +34,12 @@ router.get("/me/list", authenticate, requireVendorAccess("productos", "mesas", "
 // Productos de la tienda que hoy cumplen para salir destacados en la portada.
 router.get("/me/highlights", authenticate, requireVendorAccess("resumen", "productos"), productsController.getMyHomeHighlights);
 router.get("/me/:id/sales", authenticate, requireVendorAccess("productos"), productsController.getMyProductSales);
+// Series por unidad: leer un código escaneado, ver, pegar y quitar series.
+router.get("/me/scan", authenticate, requireVendorAccess("productos", "pedidos"), productUnits.scanForVendor);
+router.get("/me/:id/units", authenticate, requireVendorAccess("productos"), productUnits.listUnits);
+router.post("/me/:id/units", authenticate, requireVendorWrite("productos"), productUnits.addProductUnits);
+router.delete("/me/:id/units/:unitId", authenticate, requireVendorWrite("productos"), productUnits.deleteUnit);
+router.post("/me/:id/serial-tracking", authenticate, requireVendorWrite("productos"), productUnits.setSerialTracking);
 // Crear exige al menos una foto, que llega en la misma solicitud (multipart): ver createProduct.
 router.post("/", authenticate, requireVendorWrite("productos"), productsController.prepareProductCreateUpload, productUpload.array("images", 6), keepSupportContext, productsController.createProduct);
 router.patch("/:id", authenticate, requireVendorWrite("productos"), productsController.updateProduct);

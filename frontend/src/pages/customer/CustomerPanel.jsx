@@ -35,18 +35,19 @@ import { ReportsCenter } from "../../components/reports/ReportsCenter.jsx";
 import { CardListSkeleton, FormSkeleton } from "../../components/ui/Skeleton.jsx";
 import { channelLabel, currencyCodesFor, currencyLabel } from "../../lib/catalog.js";
 import { AutoClosedOrderHelp } from "../../components/AutoClosedOrderHelp.jsx";
+import { readyLabel } from "../../lib/orderStatus.js";
 import { WhatsappVerifyCard, whatsappStatusKey } from "../../components/WhatsappVerifyCard.jsx";
 
 // Mismos labels/colores que VendorOrders.jsx para consistencia visual, sin
 // los controles de gestión (ese panel es del vendedor, este es de lectura).
-const STATUS_LABEL = { NEW: "Nuevo", PREPARING: "Preparando", READY: "En camino", DELIVERED: "Entregado", CANCELLED: "Cancelado" };
+const STATUS_LABEL = { NEW: "Nuevo", PREPARING: "Preparando", READY: "Enviado", DELIVERED: "Entregado", CANCELLED: "Cancelado" };
 const STATUS_COLOR = { NEW: "#337475", PREPARING: "#8A5100", READY: "#087A38", DELIVERED: "#0CAE53", CANCELLED: "#ba1a1a" };
 // El verde de "Entregado" (#0CAE53) solo sirve de fondo: como texto sobre su propio tinte daba 2,6:1. El texto va en
 // verified-dark (#087A38, 4,8:1 sobre ese tinte) para cumplir AA; los demás estados ya pasan con su mismo color.
 const STATUS_TEXT_COLOR = { ...STATUS_COLOR, DELIVERED: "#087A38" };
 // Cerrado por el sistema porque la tienda no lo confirmó a tiempo: en gris y sin la palabra "Cancelado", que sonaría a rechazo.
 const autoClosed = (o) => o.status === "CANCELLED" && !!o.autoCancelledAt;
-const statusLabel = (o) => (autoClosed(o) ? "Sin confirmar" : STATUS_LABEL[o.status]);
+const statusLabel = (o) => (autoClosed(o) ? "Sin confirmar" : o.status === "READY" ? readyLabel(o) : STATUS_LABEL[o.status]);
 const statusColor = (o) => (autoClosed(o) ? "#5f6368" : STATUS_COLOR[o.status]);
 const statusTextColor = (o) => (autoClosed(o) ? "#5f6368" : STATUS_TEXT_COLOR[o.status]);
 

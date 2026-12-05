@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CameraOff, Flashlight, FlashlightOff, SwitchCamera, X } from "lucide-react";
+import { playScanSound, unlockScanSound } from "../../lib/scanSound.js";
 
 // Lector de códigos con la cámara del celular o la tablet: lee sin parar (códigos de barras y QR) y llama a onScan con cada
 // código. El mismo código solo vuelve a contar cuando sale de la imagen al menos GONE_MS: sostener el producto frente a la
@@ -55,39 +56,8 @@ async function zxingReader() {
   return new BrowserMultiFormatReader(hints);
 }
 
-// Pitido corto al leer: en el iPhone no hay vibración, y en el mostrador el sonido confirma sin mirar la pantalla.
-function makeBeep() {
-  let ctx = null;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    ctx = AC ? new AC() : null;
-  } catch {
-    ctx = null;
-  }
-  return {
-    play() {
-      if (!ctx) return;
-      try {
-        if (ctx.state === "suspended") ctx.resume();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.frequency.value = 1760;
-        gain.gain.setValueAtTime(0.12, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.1);
-      } catch {
-        /* sin sonido */
-      }
-    },
-    close() {
-      ctx?.close?.().catch(() => {});
-    },
-  };
-}
-
-export function CameraScanner({ onScan, onClose, title = "Escanear", hint }) {
+// `sound`: pitido al leer (como la caja de un supermercado). Quien valida el código después puede apagarlo y sonar según el resultado.
+export function CameraScanner({ onScan, onClose, title = "Escanear", hint, sound = true }) {
   const videoRef = useRef(null);
   const trackRef = useRef(null);
   const last = useRef({ code: "", seenAt: 0 });
@@ -114,7 +84,7 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint }) {
     let stopped = false;
     let stream = null;
     let timer = null;
-    const beep = makeBeep();
+    unlockScanSound();
     const canvas = document.createElement("canvas");
     const c2d = canvas.getContext("2d", { willReadFrequently: true });
 
@@ -127,8 +97,7 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint }) {
       if (repeated) return;
       setFlash(true);
       setTimeout(() => setFlash(false), 180);
-      navigator.vibrate?.(40);
-      beep.play();
+      if (sound) playScanSound("ok");
       onScanRef.current(code);
     };
 
@@ -206,7 +175,6 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint }) {
       clearTimeout(timer);
       stream?.getTracks().forEach((t) => t.stop());
       trackRef.current = null;
-      beep.close();
       setTorchOn(false);
       setZoomed(false);
     };
@@ -262,9 +230,11 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint }) {
     <div className="overflow-hidden rounded-2xl border border-surface-container-high bg-inverse-surface">
       <div className="flex items-center justify-between gap-2 px-3 py-2 text-white">
         <p className="text-[13px] font-bold">{title}</p>
-        <button type="button" onClick={onClose} aria-label="Cerrar la cámara" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/10">
-          <X className="h-5 w-5" />
-        </button>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Cerrar la cámara" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/10">
+            <X className="h-5 w-5" />
+          </button>
+        )}
       </div>
       {error ? (
         <div className="flex flex-col items-center gap-2 px-4 pb-5 pt-2 text-center text-[13px] text-white/85">

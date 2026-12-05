@@ -1063,7 +1063,7 @@ export default function VendorLayout() {
             />
           </div>
         ) : (
-          <Outlet context={{ vendor, isStaff, staffSectionPermissions: isSupportMode ? SUPPORT_PERMISSIONS : staffProfile?.sectionPermissions ?? null, mySections }} />
+          <Outlet context={{ vendor, isStaff, staffSectionPermissions: isSupportMode ? SUPPORT_PERMISSIONS : staffProfile?.sectionPermissions ?? null, staffDirectOrders: !!staffProfile?.directOrders, mySections }} />
         )}
       </main>
       {/* Bloque 235: mismo z-[80] que OffersAnnouncementPopup de arriba —

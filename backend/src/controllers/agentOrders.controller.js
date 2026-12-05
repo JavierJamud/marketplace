@@ -9,6 +9,8 @@ import { activeCodes } from "../lib/catalog.js";
 import { assertOrderIdentity, createOrderSchema, placeOrder } from "./orders.controller.js";
 import { ruleForAgent, syncOrderCommissions } from "../lib/agentWallet.js";
 import { notifyAgentOfOrder } from "../lib/agentOrderNotices.js";
+import { loadPicked, pickedMap, reservePicked } from "../lib/productUnits.js";
+import { scanResult } from "./productUnits.controller.js";
 
 // Fase 2 de agentes: pedidos que no llegan por el carrito (llamada, WhatsApp, venta en persona).
 // - La tienda registra un pedido manual y se crea de una vez.
@@ -23,6 +25,8 @@ export const manualOrderSchema = createOrderSchema
   .extend({
     customerEmail: emptyToUndefined(z.string().email("El correo no es válido.").max(254)),
     agentId: z.string().max(40).optional(),
+    // Series escaneadas por producto ({ productId: [serie, ...] }): quedan reservadas en el pedido.
+    serialPicks: z.record(z.string().max(40), z.array(z.string().max(120)).max(500)).optional(),
   });
 
 const summaryOf = (data) => `${data.items.length} producto${data.items.length === 1 ? "" : "s"} · ${data.items.reduce((n, i) => n + i.quantity, 0)} unidad(es)`;
@@ -49,7 +53,7 @@ async function manualCatalog(vendorId) {
     prisma.vendor.findUnique({ where: { id: vendorId }, select: { checkoutPaymentOptions: true } }),
     prisma.product.findMany({
       where: { vendorId, isActive: true, hiddenFromStore: false, overQuota: false },
-      select: { id: true, name: true, price: true, currency: true, sizes: true, stock: true, unlimitedStock: true },
+      select: { id: true, name: true, price: true, currency: true, sizes: true, stock: true, unlimitedStock: true, serialTracking: true },
       orderBy: { name: "asc" },
       take: 500,
     }),
@@ -59,8 +63,15 @@ async function manualCatalog(vendorId) {
   return { products, paymentOptions: offered.filter((c) => active.includes(c)) };
 }
 
+// Un usuario de la tienda con permiso de pedidos directos (sin comisión): el pedido sale a su nombre, con su punto de venta.
+async function directStaffOf(req) {
+  if (req.user.role !== "VENDOR_STAFF") return null;
+  return prisma.vendorStaff.findUnique({ where: { userId: req.user.id }, include: { user: { select: { fullName: true } } } });
+}
+
 export async function getManualCatalog(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
+  if (await directStaffOf(req)) return res.json({ ...(await manualCatalog(vendor.id)), agents: [] });
   const team = await prisma.vendorStaff.findMany({ where: { vendorId: vendor.id, isActive: true, profileConfirmedAt: { not: null } }, select: { id: true, agentCode: true, user: { select: { fullName: true } } }, orderBy: { createdAt: "asc" } });
   res.json({ ...(await manualCatalog(vendor.id)), agents: team.map((t) => ({ id: t.id, name: t.user.fullName, agentCode: t.agentCode })) });
 }
@@ -75,21 +86,40 @@ export async function getAgentCatalog(req, res) {
 
 export async function createManualOrder(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const { agentId, ...data } = manualOrderSchema.parse(req.body);
+  const { agentId, serialPicks, ...data } = manualOrderSchema.parse(req.body);
   assertOrderIdentity(data, { self: "del cliente" });
+  const me = await directStaffOf(req);
+  if (me?.pointId && !data.pointId) data.pointId = me.pointId;
+  const picked = pickedMap(serialPicks);
+  await loadPicked(prisma, vendor.id, data.items, picked);
   let agentOverride = null;
-  if (agentId) {
+  if (me) agentOverride = { id: me.id, code: me.agentCode, userId: me.userId, name: me.user.fullName };
+  else if (agentId) {
     const staff = await prisma.vendorStaff.findFirst({ where: { id: agentId, vendorId: vendor.id }, select: { id: true, agentCode: true, userId: true, user: { select: { fullName: true } } } });
     if (!staff) throw new AppError("Ese usuario no es de tu equipo.", 400);
     agentOverride = { id: staff.id, code: staff.agentCode, userId: staff.userId, name: staff.user.fullName };
   }
   const order = await placeOrder({ ...data, vendorId: vendor.id }, { source: "MANUAL", createdByUserId: req.user.id, agentOverride });
+  const serialWarning = await reserveAfterPlace(vendor.id, order, picked);
   logActivity({
-    actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "manual_order_created",
+    actorId: req.user.id, actorRole: me ? "VENDOR_STAFF" : "VENDOR", vendorId: vendor.id, action: "manual_order_created",
     description: `Registró el pedido manual ${order.code} de ${order.customerName}${agentOverride ? ` (atendió ${agentOverride.name})` : ""}`,
     meta: { orderId: order.id, code: order.code, agentId: agentOverride?.id ?? null },
   });
-  res.status(201).json({ order });
+  res.status(201).json({ order, ...(serialWarning ? { serialWarning } : {}) });
+}
+
+// Reserva las series escaneadas en las líneas del pedido ya creado. Si alguna se ocupó en ese instante, el pedido queda y las
+// unidades se asignan solas (las más antiguas) al confirmarlo; se avisa para que la tienda lo sepa.
+async function reserveAfterPlace(vendorId, order, picked) {
+  if (!picked.size) return null;
+  try {
+    await reservePicked(prisma, { vendorId, orderItems: order.items, picked });
+    return null;
+  } catch (err) {
+    console.error("[series] no se pudieron reservar", order.code, err?.message ?? err);
+    return "El pedido se creó, pero una serie escaneada ya no estaba libre. Al confirmarlo se asignarán otras disponibles.";
+  }
 }
 
 // --- Asignar una venta a un usuario --------------------------------------------------------------------------------------------
@@ -187,8 +217,10 @@ export async function getMyAgentPanel(req, res) {
 export async function createAgentDraft(req, res) {
   const staff = await myAgent(req);
   if (!staff.canCreateOrders) throw new AppError("La tienda no te dio permiso para crear pedidos.", 403);
-  const { agentId: _ignored, ...data } = manualOrderSchema.parse(req.body);
+  const { agentId: _ignored, serialPicks, ...data } = manualOrderSchema.parse(req.body);
   assertOrderIdentity(data, { self: "del cliente" });
+  const picked = pickedMap(serialPicks);
+  await loadPicked(prisma, staff.vendorId, data.items, picked);
   // El agente solo puede ofrecer productos de su tienda (el resto de las reglas se comprueban al aprobar).
   const productIds = [...new Set(data.items.map((i) => i.productId))];
   const found = await prisma.product.count({ where: { id: { in: productIds }, vendorId: staff.vendorId, isActive: true } });
@@ -196,13 +228,21 @@ export async function createAgentDraft(req, res) {
   const pending = await prisma.agentOrderDraft.count({ where: { vendorStaffId: staff.id, status: "PENDING" } });
   if (pending >= 20) throw new AppError("Tienes muchos pedidos esperando aprobación. Espera a que la tienda responda.", 429);
   const draft = await prisma.agentOrderDraft.create({
-    data: { vendorId: staff.vendorId, vendorStaffId: staff.id, payload: data, customerName: data.customerName, summary: summaryOf(data) },
+    data: { vendorId: staff.vendorId, vendorStaffId: staff.id, payload: { ...data, ...(picked.size ? { serialPicks: Object.fromEntries(picked) } : {}) }, customerName: data.customerName, summary: summaryOf(data) },
   });
   await prisma.vendorNotification
     .create({ data: { vendorId: staff.vendorId, type: "AGENT_ORDER_PENDING", title: "Un agente propone un pedido", body: `${staff.user.fullName}: pedido de ${data.customerName} (${summaryOf(data)}). Apruébalo para crearlo.`.slice(0, 500), refCode: draft.id } })
     .catch(() => {});
   logActivity({ actorId: req.user.id, actorRole: "VENDOR_STAFF", vendorId: staff.vendorId, action: "agent_order_proposed", description: `${staff.user.fullName} propuso un pedido de ${data.customerName} (${summaryOf(data)})`, meta: { draftId: draft.id } });
   res.status(201).json({ draft: { id: draft.id, status: draft.status, customerName: draft.customerName, summary: draft.summary, createdAt: draft.createdAt } });
+}
+
+// El agente escanea: ve qué es el código (unidad o producto) y si está disponible, sin ver la lista de series de la tienda.
+export async function agentScan(req, res) {
+  const staff = await myAgent(req);
+  if (!staff.canCreateOrders) throw new AppError("La tienda no te dio permiso para crear pedidos.", 403);
+  const code = z.string().trim().min(1).max(100).parse(req.query.code);
+  res.json(await scanResult(staff.vendorId, code));
 }
 
 export async function cancelAgentDraft(req, res) {
@@ -249,7 +289,9 @@ export async function approveAgentDraft(req, res) {
   if (!claimed.count) throw new AppError("Ese pedido ya fue respondido.", 409);
   let order;
   try {
-    order = await placeOrder({ ...draft.payload, vendorId: vendor.id }, { source: "AGENT", createdByUserId: staff.userId, agentOverride });
+    const { serialPicks, ...payload } = draft.payload;
+    order = await placeOrder({ ...payload, vendorId: vendor.id }, { source: "AGENT", createdByUserId: staff.userId, agentOverride });
+    await reserveAfterPlace(vendor.id, order, pickedMap(serialPicks));
   } catch (err) {
     await prisma.agentOrderDraft.update({ where: { id: draft.id }, data: { status: "PENDING", resolvedById: null, resolvedAt: null } });
     throw err;

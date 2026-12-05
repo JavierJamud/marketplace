@@ -68,6 +68,12 @@ export async function resolveReportTarget({ productId, vendorId, customerListing
 // no es del equipo, y lanza 403 si es del equipo sin permiso.
 async function staffStoreId(req, { write = false } = {}) {
   if (req.user?.role !== "VENDOR_STAFF") return null;
+  // Quien no tiene la sección no pasa por el guardia: este mismo endpoint lo pide todo el panel cada 20 segundos para el
+  // contador del menú, y cada rechazo del guardia se anotaba como intento no autorizado (8 seguidos bloqueaban al usuario).
+  if (!write) {
+    const mine = await prisma.vendorStaff.findUnique({ where: { userId: req.user.id }, select: { isActive: true, allowedSections: true } });
+    if (!mine?.isActive || !mine.allowedSections.includes("reportes")) return null;
+  }
   const guard = write ? requireVendorWrite("reportes") : requireVendorAccess("reportes");
   await guard(req, null, () => {});
   return req.vendorStaff.vendorId;

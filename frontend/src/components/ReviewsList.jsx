@@ -57,7 +57,13 @@ export function ReviewCard({ r, vendorName, vendorSlug, showContext = false, onI
 
   // Sobre qué es la reseña: un producto de la tienda (con enlace a él) o la tienda en general.
   const about = showContext ? (
-    r.product && slug && r.product.slug ? (
+    // Reseña que llegó por el enlace del correo: es de la tienda y nombra lo que compró el cliente (sin enlace al producto).
+    r.purchasedItem ? (
+      <span className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-surface-container px-2.5 py-1 text-[12px] font-semibold text-on-surface-variant">
+        <Package className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+        <span className="truncate">Compró: {r.purchasedItem}</span>
+      </span>
+    ) : r.product && slug && r.product.slug ? (
       <Link
         to={`/producto/${slug}/${r.product.slug}`}
         title={r.product.name}

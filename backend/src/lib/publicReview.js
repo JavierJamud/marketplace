@@ -13,6 +13,7 @@ export const PUBLIC_REVIEW_SELECT = {
   comment: true,
   images: true,
   isVerifiedPurchase: true,
+  purchasedItem: true,
   createdAt: true,
   vendorReply: true,
   vendorRepliedAt: true,
