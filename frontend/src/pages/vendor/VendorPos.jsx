@@ -15,6 +15,7 @@ import { PlanUpsell, isPlanError } from "../../components/vendor/PlanUpsell.jsx"
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { shareOrigin } from "../../lib/seo.js";
 import { Select } from "../../components/ui/Select.jsx";
+import { playScanSound, unlockScanSound } from "../../lib/scanSound.js";
 
 // Caja con código de barras. Se escanea con la cámara o con un lector USB/Bluetooth (que escribe el código y Enter en el
 // campo de arriba): el primer producto crea la venta con su número de 4 caracteres y cada escaneo repetido suma una unidad.
@@ -45,22 +46,6 @@ const savedPoint = () => {
 // Lo que se manda al servidor; sin puntos de venta, nada.
 const pointParam = (state) => (state.points?.length > 1 ? state.pointId : undefined);
 const pointName = (state) => (state.points?.length > 1 ? state.points.find((p) => p.id === state.pointId)?.name ?? null : null);
-
-// Sonido corto al escanear (sin archivos): confirma la lectura aunque no se mire la pantalla.
-function beep(ok = true) {
-  try {
-    const ctx = beep.ctx ?? (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.frequency.value = ok ? 1250 : 320;
-    g.gain.value = 0.08;
-    o.connect(g).connect(ctx.destination);
-    o.start();
-    o.stop(ctx.currentTime + (ok ? 0.08 : 0.25));
-  } catch {
-    /* sin audio: no pasa nada */
-  }
-}
 
 function PayModal({ sale, onClose, onPaid }) {
   const [method, setMethod] = useState("CASH");
@@ -140,7 +125,7 @@ function SaleCard({ sale, canWrite, isRestaurant, onPay, refresh }) {
   useEffect(() => setName(sale.customerName ?? ""), [sale.id, sale.customerName]);
 
   const qty = useMutation({
-    mutationFn: async ({ productId, quantity }) => (await api.patch(`/pos/sales/${sale.id}/items/${productId}`, { quantity })).data,
+    mutationFn: async ({ productId, quantity, removeSerial }) => (await api.patch(`/pos/sales/${sale.id}/items/${productId}`, removeSerial ? { removeSerial } : { quantity })).data,
     onSuccess: refresh,
     onError: (err) => toast.error(errText(err, "No se pudo cambiar la cantidad.")),
   });
@@ -200,8 +185,22 @@ function SaleCard({ sale, canWrite, isRestaurant, onPay, refresh }) {
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-2 break-words text-[13.5px] font-semibold text-on-surface">{i.name}</p>
                 <p className="text-[12px] text-on-surface-variant">{fmt(i.price, i.currency)} c/u</p>
+                {i.serials?.length > 0 && (
+                  <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={`Series de ${i.name}`}>
+                    {i.serials.map((c) => (
+                      <li key={c} className="inline-flex h-10 max-w-full items-center rounded-full border border-outline-variant bg-surface-container-lowest pl-3 font-mono text-[12px] font-semibold text-on-surface">
+                        <span className="min-w-0 truncate">{c}</span>
+                        {canWrite && (
+                          <button type="button" aria-label={`Quitar la serie ${c}`} disabled={qty.isPending} onClick={() => qty.mutate({ productId: i.productId, removeSerial: c })} className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-outline hover:text-error">
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              {canWrite && (
+              {canWrite && !i.serials?.length && (
                 <div className="order-last flex w-full items-center justify-end gap-1 sm:order-none sm:w-auto">
                   <button type="button" aria-label={`Quitar una unidad de ${i.name}`} disabled={qty.isPending} onClick={() => qty.mutate({ productId: i.productId, quantity: i.quantity - 1 })} className="flex h-10 w-10 items-center justify-center rounded-lg border border-outline-variant">
                     {i.quantity === 1 ? <Trash2 className="h-4 w-4 text-error" /> : <Minus className="h-4 w-4" />}
@@ -312,13 +311,15 @@ function SellTab({ state, canWrite, refresh }) {
   const scan = useMutation({
     mutationFn: async (barcode) => (await api.post("/pos/scan", { barcode, saleId: activeRef.current ?? undefined, punto })).data,
     onSuccess: (r) => {
-      beep(true);
+      playScanSound("ok");
       setSaleInCache(r.sale);
     },
     onError: (err, barcode) => {
-      beep(false);
+      const msg = errText(err, "No se pudo agregar.");
+      // "Ya está en esta venta" suena a error y se dice claro; un código que no existe abre el asistente para asignarlo.
+      playScanSound(/ya está en esta venta/i.test(msg) ? "dup" : "error");
       if (err.response?.data?.unknownBarcode) setUnknown(barcode);
-      else toast.error(errText(err, "No se pudo agregar."));
+      else toast.error(msg);
     },
   });
   const addProduct = useMutation({
@@ -381,7 +382,7 @@ function SellTab({ state, canWrite, refresh }) {
                   className={`${fieldCls} h-12 pl-10 text-[15px]`}
                 />
               </div>
-              <Button type="button" variant={camera ? "dark" : "outline"} size="lg" onClick={() => setCamera((c) => !c)} aria-pressed={camera} aria-label="Escanear con la cámara">
+              <Button type="button" variant={camera ? "dark" : "outline"} size="lg" onClick={() => { unlockScanSound(); setCamera((c) => !c); }} aria-pressed={camera} aria-label="Escanear con la cámara">
                 <Camera className="h-5 w-5" />
               </Button>
             </form>
@@ -405,7 +406,7 @@ function SellTab({ state, canWrite, refresh }) {
               </ul>
             )}
             {search.data?.length === 0 && input.trim().length >= 2 && <p className="text-[13px] text-on-surface-variant">Ningún producto con ese nombre.</p>}
-            {camera && <CameraScanner title="Escanear productos" hint="Pasa cada producto frente a la cámara" onScan={(code) => scan.mutate(code)} onClose={() => setCamera(false)} />}
+            {camera && <CameraScanner title="Escanear productos" hint="Pasa cada producto frente a la cámara" sound={false} onScan={(code) => scan.mutate(code)} onClose={() => setCamera(false)} />}
             {unknown && <AssignBarcode barcode={unknown} onDone={(retry) => { const code = unknown; setUnknown(null); if (retry) scan.mutate(code); }} />}
           </>
         )}
@@ -551,6 +552,7 @@ function SaleDetail({ sale, canWrite, refresh }) {
               <p className="text-[12px] text-on-surface-variant">
                 {i.quantity} × {fmt(i.price, sale.currency)}
               </p>
+              {i.serials?.length > 0 && <p className="break-all font-mono text-[11.5px] text-outline">{i.serials.join(" · ")}</p>}
             </div>
             <p className="flex-shrink-0 text-[13.5px] font-bold text-on-surface">{fmt(i.price * i.quantity, sale.currency)}</p>
           </li>

@@ -16,6 +16,7 @@ import { productAtRegister, registerPoint } from "../lib/posPoint.js";
 import { takePointStock } from "../lib/pointStock.js";
 import { isTableInPlan } from "../lib/tableQuota.js";
 import { announceTableAccount } from "../services/tableNotify.service.js";
+import { resolveCode, syncUnitStock } from "../lib/productUnits.js";
 
 // Caja con código de barras (ver PosSale en schema.prisma). Todo lo que cobra o descuenta stock se decide aquí: el panel
 // solo manda qué se escaneó y cuánto efectivo entregó el cliente.
@@ -74,7 +75,7 @@ async function lockSale(tx, vendorId, id, statuses) {
 }
 
 // Una venta ya abierta conserva su punto; `punto` solo cuenta al abrir una nueva.
-async function addProductToSale({ vendor, saleId, product, quantity, userId, punto }) {
+async function addProductToSale({ vendor, saleId, product, quantity, userId, punto, serial = null }) {
   assertSellable(product);
   const code = saleId ? null : await newCode(vendor.id);
   const pointId = saleId ? null : (await registerPoint(vendor.id, punto)).pointId;
@@ -82,28 +83,44 @@ async function addProductToSale({ vendor, saleId, product, quantity, userId, pun
     const sale = saleId
       ? await lockSale(tx, vendor.id, saleId, ["OPEN"])
       : await tx.posSale.create({ data: { vendorId: vendor.id, code, currency: product.currency ?? vendor.currency ?? "CUP", createdById: userId, pointId } });
-    return addToLockedSale(tx, sale, await productAtRegister(tx, product, sale.pointId), quantity);
+    return addToLockedSale(tx, sale, await productAtRegister(tx, product, sale.pointId), quantity, serial);
   });
 }
 
-async function addToLockedSale(tx, sale, product, quantity) {
-  // La caja todavía no escanea series por unidad: un producto con series se vende desde Pedidos, con "Pedido manual".
-  if (product.serialTracking) throw new AppError(`"${product.name}" lleva una serie por unidad. Véndelo desde Pedidos > Pedido manual, escaneando cada unidad.`, 409);
+// Una serie escaneada no puede estar ya en otra venta abierta de la tienda (dos cajeros, dos ventas) ni haberse vendido.
+async function assertSerialFree(tx, sale, product, serial) {
+  const unit = await tx.productUnit.findUnique({ where: { vendorId_code: { vendorId: sale.vendorId, code: serial } }, select: { status: true, productId: true } });
+  if (!unit || unit.productId !== product.id) throw new AppError(`La serie ${serial} no es de "${product.name}".`, 404);
+  if (unit.status === "SOLD") throw new AppError(`La serie ${serial} ya se vendió.`, 409);
+  if (unit.status === "RESERVED") throw new AppError(`La serie ${serial} ya está en un pedido sin confirmar.`, 409);
+  const clash = await tx.$queryRaw`SELECT "code" FROM "PosSale" WHERE "vendorId" = ${sale.vendorId} AND "status"::text = 'OPEN' AND "id" <> ${sale.id} AND "items"::text LIKE ${`%"${serial}"%`} LIMIT 1`;
+  if (clash.length) throw new AppError(`La serie ${serial} ya está en la venta abierta ${clash[0].code}.`, 409);
+}
+
+async function addToLockedSale(tx, sale, product, quantity, serial = null) {
+  // Un producto con series se vende unidad por unidad: se escanea la etiqueta de cada una (no se suma por nombre ni por código del producto).
+  if (product.serialTracking && !serial) throw new AppError(`"${product.name}" lleva una serie por unidad: escanea la etiqueta de cada unidad.`, 409);
   if (sale.items.length > 0 && product.currency !== sale.currency) {
     throw new AppError(`"${product.name}" tiene precio en ${currencyLabel(product.currency)} y esta venta está en ${currencyLabel(sale.currency)}. Cóbralo en otra venta.`, 409);
   }
   const items = [...sale.items];
   const line = items.find((i) => i.productId === product.id);
+  if (serial) {
+    if (line?.serials?.includes(serial)) throw new AppError(`La serie ${serial} ya está en esta venta.`, 409);
+    await assertSerialFree(tx, sale, product, serial);
+    quantity = 1;
+  }
   const nextQty = (line?.quantity ?? 0) + quantity;
-  if (!product.unlimitedStock && nextQty > product.stock) {
+  if (!serial && !product.unlimitedStock && nextQty > product.stock) {
     throw new AppError(`Solo quedan ${product.stock} de "${product.name}".`, 409);
   }
   if (line) {
     line.quantity = nextQty;
     line.addedAt = Date.now();
+    if (serial) line.serials = [...(line.serials ?? []), serial];
   } else {
     if (items.length >= MAX_LINES) throw new AppError("La venta ya tiene demasiados productos distintos.", 400);
-    items.push({ productId: product.id, name: product.name, price: Number(product.price), currency: product.currency, quantity, barcode: product.barcode ?? null, addedAt: Date.now() });
+    items.push({ productId: product.id, name: product.name, price: Number(product.price), currency: product.currency, quantity, barcode: product.barcode ?? null, addedAt: Date.now(), ...(serial ? { serials: [serial] } : {}) });
   }
   // La moneda de la venta es la del primer producto (una venta abierta vacía nace con la de la tienda).
   return tx.posSale.update({ where: { id: sale.id }, data: { items, total: totalOf(items), currency: sale.items.length ? sale.currency : product.currency } });
@@ -218,10 +235,13 @@ const scanSchema = z.object({ barcode: z.string().trim().min(1).max(60), saleId:
 export async function scan(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
   const { barcode, saleId, punto: at } = scanSchema.parse(req.body);
-  const product = await prisma.product.findFirst({ where: { vendorId: vendor.id, barcode } });
-  if (!product) return res.status(404).json({ error: `Ningún producto tiene el código ${barcode}.`, unknownBarcode: barcode });
-  const sale = await addProductToSale({ vendor, saleId, product, quantity: 1, userId: req.user.id, punto: at });
-  res.json({ sale, added: { productId: product.id, name: product.name } });
+  // Primero la serie de una unidad (la unidad dice a qué producto pertenece y se cobra a su precio); luego el código del producto.
+  const found = await resolveCode(prisma, vendor.id, barcode);
+  const serial = found?.kind === "unit" ? found.code : null;
+  const product = found ? await prisma.product.findFirst({ where: { id: found.product.id, vendorId: vendor.id } }) : await prisma.product.findFirst({ where: { vendorId: vendor.id, barcode } });
+  if (!product) return res.status(404).json({ error: `Ningún producto ni serie tiene el código ${barcode}.`, unknownBarcode: barcode });
+  const sale = await addProductToSale({ vendor, saleId, product, quantity: 1, userId: req.user.id, punto: at, serial });
+  res.json({ sale, added: { productId: product.id, name: product.name, serial } });
 }
 
 export async function createSale(req, res) {
@@ -243,12 +263,29 @@ export async function addItem(req, res) {
 
 export async function setItemQuantity(req, res) {
   const vendor = await resolveMyVendor(req.user.id);
-  const { quantity } = z.object({ quantity: z.number().int().min(0).max(999) }).parse(req.body);
+  const body = z.object({ quantity: z.number().int().min(0).max(999).optional(), removeSerial: z.string().trim().max(100).optional() }).parse(req.body);
   const updated = await prisma.$transaction(async (tx) => {
     const sale = await lockSale(tx, vendor.id, req.params.id, ["OPEN"]);
     let items = sale.items.map((i) => ({ ...i }));
     const line = items.find((i) => i.productId === req.params.productId);
     if (!line) throw new AppError("Ese producto no está en la venta.", 404);
+    // Producto con series: cada unidad es una serie escaneada. Se quita una serie concreta, o se baja la cantidad quitando las últimas;
+    // para sumar hay que escanear la etiqueta de la unidad.
+    if (line.serials?.length) {
+      let serials = line.serials;
+      if (body.removeSerial) {
+        const code = body.removeSerial.toUpperCase().replace(/\s+/g, "");
+        if (!serials.includes(code)) throw new AppError("Esa serie no está en la venta.", 404);
+        serials = serials.filter((s) => s !== code);
+      } else if (body.quantity != null) {
+        if (body.quantity > serials.length) throw new AppError("Escanea la etiqueta de cada unidad que quieras sumar.", 409);
+        serials = serials.slice(0, body.quantity);
+      }
+      if (!serials.length) items = items.filter((i) => i.productId !== line.productId);
+      else Object.assign(line, { serials, quantity: serials.length });
+      return tx.posSale.update({ where: { id: sale.id }, data: { items, total: totalOf(items) } });
+    }
+    const quantity = body.quantity ?? line.quantity;
     if (quantity > line.quantity) {
       const found = await tx.product.findUnique({ where: { id: line.productId }, select: { id: true, stock: true, unlimitedStock: true, name: true, soldAtMain: true } });
       const product = found && (await productAtRegister(tx, found, sale.pointId));
@@ -304,8 +341,14 @@ export async function pay(req, res) {
     // El punto de la venta; en una tienda con puntos, una venta sin punto es del principal y el pedido lo dice.
     const point = await tx.salePoint.findFirst({ where: sale.pointId ? { id: sale.pointId } : { vendorId: vendor.id, isMain: true }, select: { id: true, name: true } });
     for (const item of sale.items) {
-      const product = await tx.product.findUnique({ where: { id: item.productId }, select: { unlimitedStock: true, name: true, stock: true } });
+      const product = await tx.product.findUnique({ where: { id: item.productId }, select: { unlimitedStock: true, name: true, stock: true, serialTracking: true } });
       if (!product) continue; // borrado después de escanearlo: se cobra igual, sin stock que descontar
+      if (product.serialTracking) {
+        // Su stock son sus unidades: se marcan vendidas más abajo, con las series escaneadas.
+        if ((item.serials?.length ?? 0) !== item.quantity) throw new AppError(`"${product.name}" lleva una serie por unidad: quita la línea y escanea cada unidad.`, 409);
+        await tx.product.updateMany({ where: { id: item.productId }, data: { salesCount: { increment: item.quantity }, lastActivityAt: new Date() } });
+        continue;
+      }
       if (sale.pointId) {
         const taken = await takePointStock(tx, { pointId: sale.pointId, productId: item.productId, size: null, quantity: item.quantity });
         if (!taken.ok) throw new AppError(`Ya no alcanza el stock de "${product.name}" en ${point?.name ?? "este punto"} (quedan ${taken.available}). Ajusta la cantidad.`, 409);
@@ -328,7 +371,19 @@ export async function pay(req, res) {
         pointName: point?.name ?? null,
         items: { create: sale.items.map((i) => ({ productId: i.productId, name: i.name, price: i.price, currency: i.currency, quantity: i.quantity })) },
       },
+      include: { items: { select: { id: true, productId: true } } },
     });
+    // Las series escaneadas pasan a vendidas, atadas a su línea del pedido. Si una ya no está disponible (otro cajero, un pedido), no se cobra.
+    for (const item of sale.items) {
+      if (!item.serials?.length) continue;
+      const line = order.items.find((l) => l.productId === item.productId);
+      const sold = await tx.productUnit.updateMany({
+        where: { vendorId: vendor.id, productId: item.productId, code: { in: item.serials }, status: "AVAILABLE" },
+        data: { status: "SOLD", soldAt: new Date(), orderItemId: line?.id ?? null },
+      });
+      if (sold.count !== item.serials.length) throw new AppError(`Alguna serie de "${item.name}" ya no está disponible. Quita la línea y vuelve a escanear.`, 409);
+      await syncUnitStock(tx, item.productId);
+    }
     if (method === "CASH") {
       await tx.cashEntry.create({ data: { vendorId: vendor.id, pointId: sale.pointId, type: "SALE", amount: cashReceived, currency: sale.currency, posSaleId: sale.id, createdById: req.user.id, note: `Venta ${sale.code}` } });
       if (change > 0) await tx.cashEntry.create({ data: { vendorId: vendor.id, pointId: sale.pointId, type: "CHANGE", amount: -change, currency: sale.currency, posSaleId: sale.id, createdById: req.user.id, note: `Vuelto venta ${sale.code}` } });
@@ -352,6 +407,7 @@ export async function sendToTable(req, res) {
   await assertPlanAllows(vendor, "allowQrTables", "Tu plan actual no incluye mesas con QR.");
   const sale = await ownSale(vendor.id, req.params.id, ["OPEN"]);
   if (!sale.items.length) throw new AppError("La venta no tiene productos.", 400);
+  if (sale.items.some((i) => i.serials?.length)) throw new AppError("Los productos con serie por unidad no van a una mesa: cóbralos en la caja.", 409);
   // Las cuentas de mesa descuentan del punto principal: mandar allí una venta de otro punto mezclaría existencias.
   if (sale.pointId) throw new AppError("Las mesas descuentan del punto principal. Cobra esta venta en la caja.", 409);
   const updated = await prisma.posSale.update({ where: { id: sale.id }, data: { status: "PENDING_TABLE" } });

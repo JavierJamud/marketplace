@@ -44,23 +44,53 @@ export async function unitCounts(db, productId) {
 
 // Agrega series nuevas a un producto. Una serie ya usada en otro producto de la tienda (o igual al código de otro producto) no se
 // duplica: se devuelve en `taken` con el nombre de quien la tiene.
-export async function addUnits(db, { vendorId, productId, codes }) {
-  if (codes.length > MAX_UNITS_PER_PASTE) throw new AppError(`Pega hasta ${MAX_UNITS_PER_PASTE} series cada vez.`, 400);
-  const taken = [];
-  const free = [];
-  const existing = await db.productUnit.findMany({ where: { vendorId, code: { in: codes } }, select: { code: true, productId: true, product: { select: { name: true } } } });
+// Dónde está ya cada código: en una unidad de otro producto (se puede mover si sigue disponible), en esta misma lista, o como código de
+// otro producto. Sirve tanto para avisar antes de guardar como para decidir al guardar.
+export async function findConflicts(db, { vendorId, productId, codes }) {
+  const existing = await db.productUnit.findMany({
+    where: { vendorId, code: { in: codes } },
+    select: { id: true, code: true, status: true, productId: true, product: { select: { name: true } } },
+  });
   const existingMap = new Map(existing.map((u) => [u.code, u]));
   const barcodes = await db.product.findMany({ where: { vendorId, barcode: { in: codes, mode: "insensitive" } }, select: { barcode: true, name: true } });
   const barcodeMap = new Map(barcodes.map((p) => [normalizeCode(p.barcode), p.name]));
+  const conflicts = [];
+  const free = [];
   for (const code of codes) {
     const u = existingMap.get(code);
-    if (u) taken.push({ code, in: u.product?.name ?? "otro producto", sameProduct: u.productId === productId });
-    else if (barcodeMap.has(code)) taken.push({ code, in: barcodeMap.get(code), sameProduct: false, isProductCode: true });
+    if (u) {
+      const sameProduct = u.productId === productId;
+      conflicts.push({
+        code, in: u.product?.name ?? "otro producto", sameProduct, status: u.status, unitId: u.id, fromProductId: u.productId,
+        // Solo una unidad de otro producto que sigue disponible se puede pasar a este: una vendida o ya en un pedido no.
+        canMove: !sameProduct && u.status === "AVAILABLE",
+      });
+    } else if (barcodeMap.has(code)) conflicts.push({ code, in: barcodeMap.get(code), sameProduct: false, isProductCode: true, canMove: false });
     else free.push(code);
   }
+  return { conflicts, free };
+}
+
+// Agrega series nuevas a un producto. Una serie ya usada en otro producto de la tienda (o igual al código de otro producto) no se
+// duplica: se devuelve en `taken` con el nombre de quien la tiene. Las que la persona confirmó mover (`move`) y siguen disponibles
+// pasan del otro producto a este, y se recalcula el stock de los dos.
+export async function addUnits(db, { vendorId, productId, codes, move = [] }) {
+  if (codes.length > MAX_UNITS_PER_PASTE) throw new AppError(`Pega hasta ${MAX_UNITS_PER_PASTE} series cada vez.`, 400);
+  const { conflicts, free } = await findConflicts(db, { vendorId, productId, codes });
+  const moveSet = new Set((move ?? []).map(normalizeCode));
+  const toMove = conflicts.filter((c) => c.canMove && moveSet.has(c.code));
+  const moved = [];
+  if (toMove.length) {
+    const r = await db.productUnit.updateMany({ where: { id: { in: toMove.map((c) => c.unitId) }, status: "AVAILABLE" }, data: { productId } });
+    if (r.count !== toMove.length) throw new AppError("Alguna serie acaba de usarse en un pedido y ya no se puede mover. Revisa e intenta de nuevo.", 409);
+    for (const c of toMove) moved.push({ code: c.code, from: c.in });
+    for (const fromId of new Set(toMove.map((c) => c.fromProductId))) await syncUnitStock(db, fromId);
+  }
+  const movedCodes = new Set(moved.map((m) => m.code));
+  const taken = conflicts.filter((c) => !movedCodes.has(c.code)).map(({ code, in: name, sameProduct, isProductCode, status, canMove }) => ({ code, in: name, sameProduct, isProductCode: !!isProductCode, status: status ?? null, canMove }));
   if (free.length) await db.productUnit.createMany({ data: free.map((code) => ({ vendorId, productId, code })), skipDuplicates: true });
   const available = await syncUnitStock(db, productId);
-  return { added: free.length, taken, available };
+  return { added: free.length + moved.length, moved, taken, available };
 }
 
 // Las series que la persona eligió (escaneando) deben existir, ser del producto y estar disponibles.
@@ -170,12 +200,12 @@ export async function resolveCode(db, vendorId, raw) {
   if (!code) return null;
   const unit = await db.productUnit.findUnique({
     where: { vendorId_code: { vendorId, code } },
-    select: { id: true, code: true, status: true, product: { select: { id: true, name: true, price: true, currency: true, images: true } } },
+    select: { id: true, code: true, status: true, product: { select: { id: true, name: true, price: true, currency: true, images: true, stock: true, isActive: true, serialTracking: true } } },
   });
   if (unit) return { kind: "unit", code, status: unit.status, product: unit.product };
   const product = await db.product.findFirst({
     where: { vendorId, barcode: { equals: code, mode: "insensitive" } },
-    select: { id: true, name: true, price: true, currency: true, images: true, serialTracking: true, stock: true, unlimitedStock: true },
+    select: { id: true, name: true, price: true, currency: true, images: true, serialTracking: true, stock: true, unlimitedStock: true, isActive: true },
   });
   return product ? { kind: "product", code, product } : null;
 }

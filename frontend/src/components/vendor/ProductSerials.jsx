@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, ScanBarcode, Trash2, Info, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowRightLeft, Check, CheckCircle2, ScanBarcode, Trash2, Info, X, XCircle } from "lucide-react";
 import { ScanIcon } from "../ui/ScanIcon.jsx";
 import { Spinner } from "../ui/Spinner.jsx";
-import { unlockScanSound } from "../../lib/scanSound.js";
+import { playScanSound, unlockScanSound } from "../../lib/scanSound.js";
 import clsx from "clsx";
 import { api } from "../../lib/api.js";
 import toast from "../../lib/toast.jsx";
@@ -92,16 +92,67 @@ function UnitsList({ productId, counts }) {
   );
 }
 
+// Una serie en su propio botón: cada número queda separado de los demás y se quita solo con su X.
+// `state`: "ok" normal, "move" se moverá desde otro producto (ya confirmado), "clash" está en otro producto sin resolver.
+function SerialChip({ code, state = "ok", onRemove }) {
+  return (
+    <li
+      className={clsx(
+        "inline-flex h-10 max-w-full items-center rounded-full border pl-3 font-mono text-[12.5px] font-semibold",
+        state === "ok" && "border-outline-variant bg-surface-container-lowest text-on-surface",
+        state === "move" && "border-verified/50 bg-verified/10 text-verified-dark",
+        state === "clash" && "border-error/50 bg-error/10 text-error"
+      )}
+    >
+      {state === "move" && <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />}
+      {state === "clash" && <AlertTriangle className="mr-1.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />}
+      <span className="min-w-0 truncate">{code}</span>
+      <button type="button" onClick={onRemove} aria-label={`Quitar ${code}`} className="ml-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-outline hover:text-error">
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </li>
+  );
+}
+
+const CONFLICT_REASON = {
+  SOLD: "ya se vendió",
+  RESERVED: "está en un pedido sin confirmar",
+};
+
 // "Códigos y series (opcional)" del formulario de producto. Apagado no cambia nada. Encendido, cada unidad tiene su serie: se
 // pegan en una lista (o se escanean) y el stock pasa a ser cuántas hay disponibles. En un producto nuevo la lista se guarda al crearlo
-// (la envía el formulario); en uno existente se guarda con el botón.
-export function ProductSerials({ productId, tracked, enabled, onEnabledChange, draft, onDraftChange, stockNow, onSaved, canWrite = true }) {
+// (la envía el formulario); en uno existente se guarda con el botón. Una serie no puede estar en dos productos: si ya está en otro, se
+// avisa en cuál y, si sigue disponible, se puede pasar a este con una confirmación (`moveCodes`).
+export function ProductSerials({ productId, tracked, enabled, onEnabledChange, draft, onDraftChange, moveCodes, onMoveCodesChange, stockNow, onSaved, canWrite = true }) {
   const queryClient = useQueryClient();
   const [scanning, setScanning] = useState(false);
   const [lastScan, setLastScan] = useState(null);
   const [report, setReport] = useState(null);
   const [confirmOff, setConfirmOff] = useState(false);
+  const [moveAsk, setMoveAsk] = useState(null);
+  const [ownMove, setOwnMove] = useState([]);
+  const moving = moveCodes ?? ownMove;
+  const setMoving = onMoveCodesChange ?? setOwnMove;
   const parsed = useMemo(() => parseSerials(draft), [draft]);
+
+  // Qué series de la lista ya existen en otro producto: se consulta un momento después de pegar o escribir.
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(parsed.codes.join(",")), 450);
+    return () => clearTimeout(t);
+  }, [parsed.codes]);
+  const check = useQuery({
+    queryKey: ["unit-check", productId ?? "new", debounced],
+    enabled: enabled && !!debounced,
+    staleTime: 15000,
+    queryFn: async () => (await api.post("/products/me/units/check", { codes: debounced.split(","), productId })).data,
+  });
+  const conflicts = useMemo(() => {
+    const live = new Set(parsed.codes);
+    return (check.data?.conflicts ?? []).filter((c) => live.has(c.code));
+  }, [check.data, parsed.codes]);
+  const conflictOf = new Map(conflicts.map((c) => [c.code, c]));
+  const unresolved = conflicts.filter((c) => !moving.includes(c.code));
 
   const countsQuery = useInfiniteQuery({
     queryKey: ["product-units", productId, "", ""],
@@ -113,14 +164,19 @@ export function ProductSerials({ productId, tracked, enabled, onEnabledChange, d
   const counts = countsQuery.data?.pages[0]?.counts ?? { available: 0, reserved: 0, sold: 0 };
 
   const save = useMutation({
-    mutationFn: async () => (await api.post(`/products/me/${productId}/units`, { codes: parsed.codes, enable: true })).data,
+    mutationFn: async () => (await api.post(`/products/me/${productId}/units`, { codes: parsed.codes, enable: true, move: moving.filter((c) => parsed.codes.includes(c)) })).data,
     onSuccess: (data) => {
       setReport({ taken: data.taken, invalid: data.invalid });
       onDraftChange("");
+      setMoving([]);
       onSaved?.({ serialTracking: true, stock: data.available });
-      queryClient.invalidateQueries({ queryKey: ["product-units", productId] });
+      queryClient.invalidateQueries({ queryKey: ["product-units"] });
+      queryClient.invalidateQueries({ queryKey: ["unit-check"] });
       queryClient.invalidateQueries({ queryKey: ["my-products"] });
-      toast.success(data.added === 1 ? "Se registró 1 serie." : `Se registraron ${data.added} series.`);
+      const moved = data.moved?.length ?? 0;
+      toast.success(
+        `${data.added === 1 ? "Se registró 1 serie" : `Se registraron ${data.added} series`}${moved ? ` (${moved} pasada${moved === 1 ? "" : "s"} desde otro producto)` : ""}.`
+      );
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudieron guardar las series."),
   });
@@ -146,14 +202,36 @@ export function ProductSerials({ productId, tracked, enabled, onEnabledChange, d
     onEnabledChange(false);
   }
 
-  // Cada lectura de la cámara se suma a la lista (sin repetir) y se avisa qué pasó.
-  function onScan(code) {
-    const { codes } = parseSerials(code);
-    if (!codes.length) return setLastScan({ ok: false, text: `"${code}" no sirve como serie.` });
-    const known = new Set(parseSerials(draft).codes);
-    if (known.has(codes[0])) return setLastScan({ ok: false, text: `${codes[0]} ya estaba en la lista.` });
-    onDraftChange(`${draft.replace(/\s+$/, "")}${draft.trim() ? "\n" : ""}${codes[0]}\n`);
-    setLastScan({ ok: true, text: `${codes[0]} agregada.` });
+  const joinDraft = (codes) => (codes.length ? `${codes.join("\n")}\n` : "");
+  function removeCode(code) {
+    onDraftChange(joinDraft(parsed.codes.filter((c) => c !== code)));
+    setMoving(moving.filter((c) => c !== code));
+  }
+
+  function say(kind, text) {
+    setLastScan({ kind, text, id: Date.now() });
+    playScanSound(kind);
+  }
+
+  // Cada lectura de la cámara: se revisa en el momento. Repetida en la lista -> aviso de "ya agregada" (sonido de error). Ya en otro
+  // producto -> se dice en cuál. Libre -> se suma con el sonido de lectura buena.
+  async function onScan(raw) {
+    const { codes } = parseSerials(raw);
+    if (!codes.length) return say("error", `"${raw}" no sirve como serie.`);
+    const code = codes[0];
+    if (parseSerials(draft).codes.includes(code)) return say("dup", `${code} ya estaba en la lista.`);
+    let hit = null;
+    try {
+      hit = (await api.post("/products/me/units/check", { codes: [code], productId })).data.conflicts?.find((c) => c.code === code);
+    } catch {
+      /* sin conexión: se suma igual y el servidor la revisa al guardar */
+    }
+    onDraftChange(`${draft.replace(/\s+$/, "")}${draft.trim() ? "\n" : ""}${code}\n`);
+    if (hit) {
+      queryClient.invalidateQueries({ queryKey: ["unit-check"] });
+      return say("error", `${code} ya está en «${hit.in}»${hit.isProductCode ? " como código del producto" : ""}. Revísala abajo.`);
+    }
+    say("ok", `${code} agregada.`);
   }
 
   const hasDraft = parsed.codes.length > 0;
@@ -204,7 +282,7 @@ export function ProductSerials({ productId, tracked, enabled, onEnabledChange, d
             <textarea
               value={draft}
               onChange={(e) => onDraftChange(e.target.value)}
-              rows={5}
+              rows={4}
               spellCheck={false}
               autoCapitalize="characters"
               placeholder={"SN-0001\nSN-0002\nSN-0003"}
@@ -215,6 +293,47 @@ export function ProductSerials({ productId, tracked, enabled, onEnabledChange, d
             {hasDraft ? summary : "Una por línea, o separadas por espacio o coma."}
           </p>
 
+          {hasDraft && (
+            <ul className="mt-2 flex max-h-56 flex-wrap gap-1.5 overflow-y-auto overscroll-contain" aria-label="Series por agregar">
+              {parsed.codes.map((code) => (
+                <SerialChip key={code} code={code} state={conflictOf.has(code) ? (moving.includes(code) ? "move" : "clash") : "ok"} onRemove={() => removeCode(code)} />
+              ))}
+            </ul>
+          )}
+
+          {conflicts.length > 0 && (
+            <div role="status" className="mt-2 rounded-xl border border-error/30 bg-error/5 p-3">
+              <p className="flex items-start gap-1.5 text-[13px] font-bold text-error">
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                {conflicts.length === 1 ? "Una serie ya existe" : `${conflicts.length} series ya existen`}
+              </p>
+              <ul className="mt-2 flex flex-col gap-2">
+                {conflicts.map((c) => (
+                  <li key={c.code} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-surface-container-lowest px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-all font-mono text-[12.5px] font-bold text-on-surface">{c.code}</p>
+                      <p className="text-[12px] text-on-surface-variant">
+                        {c.isProductCode ? `Es el código del producto «${c.in}».` : `Ya está en «${c.in}»${CONFLICT_REASON[c.status] ? ` y ${CONFLICT_REASON[c.status]}` : ""}.`}
+                      </p>
+                    </div>
+                    {moving.includes(c.code) ? (
+                      <span className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-verified/10 px-3 text-[12.5px] font-bold text-verified-dark">
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Se pasará aquí
+                      </span>
+                    ) : c.canMove ? (
+                      <Button type="button" size="sm" variant="outline" className="min-h-10 gap-1.5 px-3" onClick={() => setMoveAsk(c)} disabled={!canWrite}>
+                        <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Pasar aquí
+                      </Button>
+                    ) : (
+                      <span className="text-[12px] font-semibold text-outline">No se puede pasar</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {unresolved.length > 0 && <p className="mt-2 text-[12px] text-on-surface-variant">Las que no pases se omiten al guardar; quítalas de la lista si ya no las quieres.</p>}
+            </div>
+          )}
+
           <div className="mt-2 flex items-center gap-2">
             <Button type="button" variant="outline" className="gap-1.5 px-3.5" aria-pressed={scanning} onClick={() => { unlockScanSound(); setScanning((v) => !v); }}>
               {scanning ? <X className="h-4 w-4" aria-hidden="true" /> : <ScanIcon />} {scanning ? "Cerrar" : "Cámara"}
@@ -222,16 +341,26 @@ export function ProductSerials({ productId, tracked, enabled, onEnabledChange, d
             {productId && (
               <Button type="button" className="ml-auto gap-1.5 px-4" disabled={!hasDraft || save.isPending || !canWrite} onClick={() => save.mutate()}>
                 {save.isPending ? <Spinner className="h-4 w-4 text-current" /> : <Check className="h-4 w-4" aria-hidden="true" />}
-                {save.isPending ? "Guardando" : hasDraft ? `${tracked ? "Agregar" : "Guardar"} ${parsed.codes.length}` : tracked ? "Agregar" : "Guardar"}
+                {save.isPending ? "Guardando" : hasDraft ? `${tracked ? "Agregar" : "Guardar"} ${parsed.codes.length - unresolved.length}` : tracked ? "Agregar" : "Guardar"}
               </Button>
             )}
           </div>
 
           {scanning && (
             <div className="mt-2">
-              <CameraScanner title="Escanea cada unidad" hint="Una lectura por unidad: cada serie se suma a la lista." onScan={onScan} onClose={() => setScanning(false)} />
+              <CameraScanner title="Escanea cada unidad" hint="Una lectura por unidad: cada serie se suma a la lista." sound={false} onScan={onScan} onClose={() => setScanning(false)} />
               {lastScan && (
-                <p role="status" className={clsx("mt-1.5 text-[12.5px] font-semibold", lastScan.ok ? "text-verified-dark" : "text-error")}>{lastScan.text}</p>
+                <p
+                  key={lastScan.id}
+                  role="status"
+                  className={clsx(
+                    "mt-1.5 flex items-start gap-1.5 rounded-xl px-3 py-2 text-[13px] font-bold",
+                    lastScan.kind === "ok" ? "bg-verified/10 text-verified-dark" : "bg-error/10 text-error"
+                  )}
+                >
+                  {lastScan.kind === "ok" ? <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" /> : lastScan.kind === "dup" ? <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" /> : <XCircle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />}
+                  <span className="min-w-0 break-words">{lastScan.kind === "dup" ? `Ya agregada: ${lastScan.text}` : lastScan.text}</span>
+                </p>
               )}
             </div>
           )}
@@ -265,6 +394,17 @@ export function ProductSerials({ productId, tracked, enabled, onEnabledChange, d
         confirmDisabled={turnOff.isPending}
         onConfirm={() => turnOff.mutate()}
         onCancel={() => setConfirmOff(false)}
+      />
+      <ConfirmModal
+        open={!!moveAsk}
+        title="¿Pasar esta serie a este producto?"
+        message={moveAsk ? `La serie ${moveAsk.code} está en «${moveAsk.in}». Si confirmas, se quita de allí (su stock baja en 1) y se agrega a este producto al guardar.` : ""}
+        confirmLabel="Sí, pasarla"
+        onConfirm={() => {
+          setMoving([...new Set([...moving, moveAsk.code])]);
+          setMoveAsk(null);
+        }}
+        onCancel={() => setMoveAsk(null)}
       />
     </div>
   );

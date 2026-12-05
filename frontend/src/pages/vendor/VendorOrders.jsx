@@ -3,7 +3,7 @@ import { orderTotalLabel, orderPointText } from "../../lib/shipping.js";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
-import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock, Plus, UserPlus } from "lucide-react";
+import { MessageCircle, Mail, CheckCircle2, XCircle, Pencil, Trash2, FileText, ShieldCheck, Eye, ShoppingCart, RotateCcw, Clock, Plus, UserPlus, Truck, PackageCheck } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
 import { formatElapsed } from "../../lib/duration.js";
@@ -24,11 +24,13 @@ import { TableOrderDetailModal } from "../../components/vendor/TableOrderDetailM
 import { OrderDetailModal } from "../../components/vendor/OrderDetailModal.jsx";
 import { AssignSaleModal } from "../../components/vendor/AssignSaleModal.jsx";
 import { canInvoiceStatus, readyLabel } from "../../lib/orderStatus.js";
+import { ORDER_COLORS, ORDER_STATUS_COLOR_KEY } from "../../lib/orderColors.js";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { channelLabel } from "../../lib/catalog.js";
 import { canWriteSection } from "../../lib/vendorSections.js";
 import { Chip, ChipRow } from "../../components/ui/Chip.jsx";
+import { ActionMenu } from "../../components/admin/ListControls.jsx";
 import { isSupportMode } from "../../lib/supportSession.js";
 import { ManualOrderModal } from "../../components/vendor/ManualOrderModal.jsx";
 import { AgentDraftsPanel } from "../../components/vendor/AgentDraftsPanel.jsx";
@@ -38,7 +40,8 @@ import { AgentDraftsPanel } from "../../components/vendor/AgentDraftsPanel.jsx";
 // ahí se confirmó la venta y se descontó stock de verdad) — READY/DELIVERED
 // siguen siendo pasos de logística POSTERIORES a la venta ya confirmada.
 const STATUS_LABEL = { NEW: "Pendiente", PREPARING: "Vendido", READY: "Enviado", DELIVERED: "Entregado", CANCELLED: "Rechazado" };
-const STATUS_COLOR = { NEW: "#8A5100", PREPARING: "#087A38", READY: "#337475", DELIVERED: "#0CAE53", CANCELLED: "#ba1a1a" };
+// Los mismos colores que el calendario del dashboard (lib/orderColors.js).
+const STATUS_COLOR = Object.fromEntries(Object.entries(ORDER_STATUS_COLOR_KEY).map(([status, key]) => [status, ORDER_COLORS[key].dot]));
 // Bloque 14: valores consolidados de OrderChannel (antes WHATSAPP/TRANSFER).
 const CHANNEL_COLOR = { CASH: "#128C7E", COD: "#337475", ONLINE: "#003435", TABLE: "#8A5100" };
 // Distinto del método de pago (channelLabel, lib/catalog.js). Todo pedido llega al panel; esto solo dice si al cliente se le ofreció también mandarlo por WhatsApp. WHATSAPP es de
@@ -52,6 +55,7 @@ const NOTIFICATION_LABEL = { WHATSAPP: "Panel y WhatsApp", PANEL: "Solo panel", 
 // dedicado ("Anular pedido", más abajo) que exige un motivo antes de
 // mandarlo; dejarlo acá disparaba updateStatus sin motivo, que el backend
 // ahora rechaza (ver updateOrderStatus, orders.controller.js).
+const NEXT_ICON = { READY: Truck, DELIVERED: PackageCheck };
 const ORDER_TRANSITIONS = { PREPARING: ["READY", "DELIVERED"], READY: ["DELIVERED"], DELIVERED: [], CANCELLED: [] };
 // Ventas de la caja (o.pos): se recogen en el mostrador, así que sus estados se llaman como en la caja y en la pantalla de
 // pedidos del local. Cambiar el estado aquí también lo cambia allí.
@@ -64,8 +68,8 @@ const isAutoClosed = (o) => !o.isTable && o.status === "CANCELLED" && !!o.raw?.a
 const statusLabelFor = (o, status) =>
   isAutoClosed(o) && status === "CANCELLED" ? AUTO_CLOSED_LABEL : (o.pos && POS_STATUS_LABEL[status]) || (status === "READY" && !o.isTable ? readyLabel(o.raw) : STATUS_LABEL[status]);
 const statusColorFor = (o) => (isAutoClosed(o) ? AUTO_CLOSED_COLOR : STATUS_COLOR[o.status]);
-// Texto de la insignia: el verde de Entregado (#0CAE53) sobre su propio fondo claro no llega a 4,5:1; el texto va más oscuro.
-const STATUS_TEXT_COLOR = { ...STATUS_COLOR, DELIVERED: "#087A38" };
+// Texto de la insignia: el color lleno sobre su propio fondo claro no llega a 4,5:1; el texto va en el tono más oscuro.
+const STATUS_TEXT_COLOR = Object.fromEntries(Object.entries(ORDER_STATUS_COLOR_KEY).map(([status, key]) => [status, ORDER_COLORS[key].text]));
 const statusTextColorFor = (o) => (isAutoClosed(o) ? AUTO_CLOSED_COLOR : STATUS_TEXT_COLOR[o.status]);
 // "dom, 27 oct, 2:00 p. m.": cuándo se cerraría solo un pedido sin respuesta.
 const closeTime = (d) => new Date(d).toLocaleString("es-CU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -595,9 +599,35 @@ export default function VendorOrders() {
           // Order.status === CANCELLED) — controla el tachado del título y
           // el precio más abajo.
           const isVoided = o.isTable ? !!o.cancelledAt : o.status === "CANCELLED";
+          // Menú "⋮": las acciones que no son el paso siguiente del pedido. Anular siempre al final y en rojo.
+          const nexts = !o.isTable && canManage ? ORDER_TRANSITIONS[o.status] ?? [] : [];
+          const menuItems = o.isTable
+            ? canManage && !o.cancelledAt
+              ? [
+                  { label: "Modificar", icon: Pencil, onClick: () => setEditTableTarget(o.raw), hidden: o.status !== "RECEIVED" },
+                  { label: "Anular pedido", icon: XCircle, danger: true, onClick: () => setCancelTarget(o), hidden: !!o.clearedAt },
+                ]
+              : []
+            : o.status === "NEW"
+              ? canManage
+                ? [
+                    { label: "Modificar", icon: Pencil, onClick: () => setEditTarget(o.raw) },
+                    { label: "Eliminar", icon: Trash2, danger: true, onClick: () => setDeleteTarget(o) },
+                  ]
+                : []
+              : isSold
+                ? [
+                    { label: "Factura", icon: FileText, onClick: () => openInvoice(o.raw), hidden: !canInvoiceStatus(o.status) },
+                    { label: o.raw?.agentName ? "Cambiar usuario" : "Asignar a un usuario", icon: UserPlus, onClick: () => setAssignTarget(o.raw), hidden: !isOwner },
+                    { label: "Garantía", icon: ShieldCheck, onClick: () => setDocTarget({ kind: "warranty", order: o.raw }) },
+                    ...nexts.slice(1).map((next) => ({ label: `Marcar ${statusLabelFor(o, next).toLowerCase()}`, icon: NEXT_ICON[next] ?? PackageCheck, onClick: () => updateStatus.mutate({ id: o.rawId, status: next }) })),
+                    { label: "Anular pedido", icon: XCircle, danger: true, onClick: () => setCancelTarget(o), hidden: !canManage },
+                  ]
+                : [];
           return (
-            <div key={o.key} className="flex flex-wrap items-center gap-[18px] rounded-md border border-surface-container-high bg-surface-container-lowest px-5 py-4">
-              <div className="min-w-[200px] flex-1">
+            <div key={o.key} className="rounded-xl border border-surface-container-high bg-surface-container-lowest p-4 sm:px-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {/* Bloque 175 (pedido explícito): "Mesa" + su número quedan
                       siempre visibles, con el número de pedido único al
@@ -653,67 +683,27 @@ export default function VendorOrders() {
                     <span>Se cierra solo si no lo respondes: {closeTime(o.raw.autoCancelAt)}</span>
                   </div>
                 )}
+                </div>
+                <div className="flex flex-shrink-0 flex-col items-end gap-1.5">
+                  <div className={`text-[15px] font-bold text-on-surface ${isVoided ? "line-through opacity-60" : ""}`}>{o.isTable ? formatAccountTotal(o.raw.items) : orderTotalLabel(o.raw)}</div>
+                  {!o.isTable && (
+                    <span className="rounded-full px-2.5 py-1 text-[11.5px] font-bold" style={{ background: `${statusColorFor(o)}1f`, color: statusTextColorFor(o) }}>
+                      {statusLabelFor(o, o.status)}
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className={`text-[15px] font-bold text-on-surface ${isVoided ? "line-through opacity-60" : ""}`}>{o.isTable ? formatAccountTotal(o.raw.items) : orderTotalLabel(o.raw)}</div>
 
-              {/* Bloque 175 (pedido explícito — "habrá un botón en cada
-                  pedido para ver pedido y ver los detalles de cada pedido
-                  y registro en ese pedido en esa mesa"): mismo modal que
-                  usa VendorTables.jsx para un pedido de mesa (garantiza
-                  información idéntica entre las 2 secciones); para un
-                  pedido normal, un modal propio con lo mismo que ya
-                  carga esta lista (o.raw ya trae items). */}
-              <button
-                onClick={() => setViewTarget(o)}
-                className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant hover:bg-surface-container-high"
-              >
-                <Eye className="h-3.5 w-3.5" /> Ver pedido
-              </button>
-
-              {!o.isTable && (
-                <span
-                  className="rounded-full px-3 py-1.5 text-[11.5px] font-bold"
-                  style={{ background: `${statusColorFor(o)}1f`, color: statusTextColorFor(o) }}
-                >
-                  {statusLabelFor(o, o.status)}
-                </span>
-              )}
-
-              {!o.isTable && o.customerPhone && (
-                <a
-                  href={waLink(o.customerPhone, `Hola ${o.customer}, te escribo por tu pedido ${o.id} en ${siteName}.`)}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Contactar cliente por WhatsApp"
-                  className="flex min-h-10 items-center gap-1.5 rounded-lg bg-whatsapp/10 px-3 py-1.5 text-[12px] font-bold text-[#128C7E]"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" /> Contactar cliente
-                </a>
-              )}
-
-              {canEmailCustomers && !o.isTable && o.customerEmail && (
-                <button
-                  onClick={() => (atEmailLimit ? toast.error("Alcanzaste el límite de correos manuales de tu plan este mes.") : setEmailTarget(o))}
-                  title="Enviar email al cliente"
-                  className="flex min-h-10 items-center gap-1.5 rounded-lg bg-tertiary-accent/10 px-3 py-1.5 text-[12px] font-bold text-tertiary-accent"
-                >
-                  <Mail className="h-3.5 w-3.5" /> Email
-                </button>
-              )}
-
-              {/* Bloque 167 (pedido explícito — "no se debe borrar del
-                  todo, siempre los movimientos deben quedar
-                  registrados... quedará registrado en el panel del
-                  vendedor"): un pedido cancelado ya no tiene ningún botón
-                  de acción — solo el aviso con el motivo, tal cual quedó
-                  guardado al cancelarlo. */}
-              {o.isTable && o.cancelledAt ? (
+              {/* Barra de acciones: lo que toca hacer ahora a la izquierda (el paso siguiente del pedido), y a la derecha lo de
+                  consulta (ver, WhatsApp, correo) con un menú "⋮" para lo demás. En el teléfono van en dos filas. */}
+              <div className="mt-3 flex flex-col gap-2 border-t border-surface-container-high pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="empty:hidden sm:min-w-0 sm:flex-1">
+                  {o.isTable && o.cancelledAt ? (
                 <div className="flex max-w-[280px] flex-col gap-0.5 rounded-[7px] bg-error/10 px-2.5 py-1.5">
                   <span className="text-[11.5px] font-bold text-error">Cancelado</span>
                   {o.cancelReason && <span className="text-[11px] text-error/80">{o.cancelReason}</span>}
                 </div>
-              ) : o.isTable && !canManage ? (
-                // Solo lectura: el paso de cocina actual y si la mesa ya se liberó, sin botones.
+                  ) : o.isTable && !canManage ? (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="rounded-[7px] bg-primary px-2.5 py-1.5 text-[11.5px] font-bold text-white">{KITCHEN_LABEL[o.status] ?? o.status}</span>
                   {o.deliveredAt && !o.clearedAt && (
@@ -723,8 +713,8 @@ export default function VendorOrders() {
                     <span className="rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-on-surface-variant">Mesa liberada</span>
                   )}
                 </div>
-              ) : o.isTable ? (
-                <div className="flex flex-wrap items-center gap-1.5">
+                  ) : o.isTable ? (
+                    <div className="flex flex-wrap gap-2">
                   {KITCHEN_STEPS.map((step, i) => {
                     const isCurrent = i === kIndex;
                     const isNext = i === kIndex + 1;
@@ -749,22 +739,6 @@ export default function VendorOrders() {
                       </button>
                     );
                   })}
-                  {/* Bloque 158 (pedido explícito): mismo criterio que
-                      "Modificar" de un pedido normal — solo mientras sigue
-                      Recibido (updateTableOrderItems, backend, rechaza esto
-                      pasado ese punto: ya se descontó stock real). */}
-                  {o.status === "RECEIVED" && (
-                    <button
-                      onClick={() => setEditTableTarget(o.raw)}
-                      className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
-                    >
-                      <Pencil className="h-3.5 w-3.5" /> Modificar
-                    </button>
-                  )}
-                  {/* Bloque 163 (pedido explícito): paso propio, ANTES de
-                      liberar la mesa — este es el que de verdad desbloquea
-                      la mesa para que otra persona del mismo grupo pida
-                      algo más (ver createTableOrder/getTableByToken). */}
                   {o.status === "READY" && !o.deliveredAt && (
                     <button
                       onClick={() => markDelivered.mutate(o.rawId)}
@@ -788,58 +762,26 @@ export default function VendorOrders() {
                   {o.clearedAt && (
                     <span className="rounded-[7px] bg-surface-container px-2.5 py-1.5 text-[11.5px] font-bold text-outline">Mesa liberada</span>
                   )}
-                  {/* Bloque 197 (pedido explícito — "una función para
-                      eliminar pedido... esto se puede hacer para pedidos
-                      erróneos"): disponible en cualquier punto ANTES de
-                      cobrada/liberada (clearedAt) — a diferencia del resto
-                      de los botones de acá, no depende del kitchenStatus
-                      actual, porque un pedido erróneo puede notarse recién
-                      después de marcarlo Listo o Entregado. */}
-                  {!o.clearedAt && (
-                    <button
-                      onClick={() => setCancelTarget(o)}
-                      title="Anula el pedido: no cuenta como venta ni descuenta inventario, y libera la mesa"
-                      className="flex min-h-10 items-center gap-1.5 rounded-lg bg-error/10 px-3 py-1.5 text-[12px] font-bold text-error"
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Anular pedido
-                    </button>
-                  )}
-                </div>
-              ) : o.status === "NEW" ? (
-                // Solo lectura: el estado "Pendiente" ya se ve en la etiqueta de al lado.
-                canManage && (
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    onClick={() => confirmSale.mutate(o.rawId)}
-                    disabled={confirmSale.isPending}
-                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-verified-dark/10 px-3 py-1.5 text-[12px] font-bold text-verified-dark disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirmar pedido
-                  </button>
-                  <button
-                    onClick={() => setCancelTarget(o)}
-                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-error/10 px-3 py-1.5 text-[12px] font-bold text-error"
-                  >
-                    <XCircle className="h-3.5 w-3.5" /> Rechazar
-                  </button>
-                  <button
-                    onClick={() => setEditTarget(o.raw)}
-                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
-                  >
-                    <Pencil className="h-3.5 w-3.5" /> Modificar
-                  </button>
-                  <button
-                    onClick={() => setDeleteTarget(o)}
-                    className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-error"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Eliminar
-                  </button>
-                </div>
-                )
-              ) : o.status === "CANCELLED" ? (
-                // Bloque 197: mismo tratamiento que un pedido de mesa
-                // cancelado (arriba) — solo el aviso con el motivo, sin
-                // ningún botón de acción (es un estado terminal).
+                    </div>
+                  ) : o.status === "NEW" ? (
+                    canManage && (
+                      <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
+                        <button
+                          onClick={() => confirmSale.mutate(o.rawId)}
+                          disabled={confirmSale.isPending}
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-verified-dark px-3 text-[13px] font-bold text-white transition-colors hover:brightness-95 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Confirmar
+                        </button>
+                        <button
+                          onClick={() => setCancelTarget(o)}
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-error/10 px-3 text-[13px] font-bold text-error transition-colors hover:bg-error/15"
+                        >
+                          <XCircle className="h-4 w-4" aria-hidden="true" /> Rechazar
+                        </button>
+                      </div>
+                    )
+                  ) : o.status === "CANCELLED" ? (
                 isAutoClosed(o) ? (
                   // Cerrado por el sistema: si el cliente escribió y todavía se puede atender, la tienda lo retoma aquí.
                   <div className="flex max-w-[340px] flex-col gap-1.5 rounded-[7px] bg-surface-container px-2.5 py-2">
@@ -862,60 +804,55 @@ export default function VendorOrders() {
                   {o.cancelReason && <span className="text-[11px] text-error/80">{o.cancelReason}</span>}
                 </div>
                 )
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {isSold && (
-                    <>
-                      {/* La factura aparece cuando el pedido ya salió: Enviado (o Recolectado) o Entregado. */}
-                      {canInvoiceStatus(o.status) && (
-                        <button
-                          onClick={() => openInvoice(o.raw)}
-                          className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
-                        >
-                          <FileText className="h-3.5 w-3.5" /> Factura
-                        </button>
-                      )}
-                      {isOwner && !o.isTable && (
-                        <button
-                          onClick={() => setAssignTarget(o.raw)}
-                          className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
-                        >
-                          <UserPlus className="h-3.5 w-3.5" /> {o.raw?.agentName ? "Cambiar usuario" : "Asignar a un usuario"}
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setDocTarget({ kind: "warranty", order: o.raw })}
-                        className="flex min-h-10 items-center gap-1.5 rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" /> Garantía
-                      </button>
-                    </>
-                  )}
-                  {canManage && ORDER_TRANSITIONS[o.status]?.map((next) => (
+                  ) : nexts.length > 0 ? (
+                    // Un solo botón: el paso que sigue. Saltarse un paso (ir directo a Entregado) queda en el menú "⋮".
                     <button
-                      key={next}
-                      onClick={() => updateStatus.mutate({ id: o.rawId, status: next })}
-                      className="inline-flex min-h-10 items-center rounded-lg bg-surface-container px-3 py-1.5 text-[12px] font-bold text-on-surface-variant hover:bg-secondary-container hover:text-on-secondary-container"
+                      onClick={() => updateStatus.mutate({ id: o.rawId, status: nexts[0] })}
+                      disabled={updateStatus.isPending}
+                      className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-[13px] font-bold text-white transition-colors hover:bg-primary-container disabled:opacity-60 sm:w-auto"
                     >
-                      {statusLabelFor(o, next)}
+                      {(() => {
+                        const Icon = NEXT_ICON[nexts[0]] ?? PackageCheck;
+                        return <Icon className="h-4 w-4" aria-hidden="true" />;
+                      })()}
+                      Marcar {statusLabelFor(o, nexts[0]).toLowerCase()}
                     </button>
-                  ))}
-                  {/* Bloque 197 (pedido explícito — "esto se puede hacer
-                      para pedidos erróneos"): disponible para cualquier
-                      pedido ya vendido (Vendido/Listo/Entregado) — antes
-                      DELIVERED/READY eran terminales sin forma de corregir
-                      un error notado tarde. */}
-                  {canManage && (
-                    <button
-                      onClick={() => setCancelTarget(o)}
-                      title="Anula el pedido: no cuenta como venta ni descuenta inventario"
-                      className="flex min-h-10 items-center gap-1.5 rounded-lg bg-error/10 px-3 py-1.5 text-[12px] font-bold text-error"
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Anular pedido
-                    </button>
-                  )}
+                  ) : null}
                 </div>
-              )}
+
+                <div className="flex items-center gap-2 sm:flex-shrink-0">
+                  {/* Bloque 175: mismo modal que usa VendorTables.jsx para un pedido de mesa; para uno normal, un modal propio. */}
+                  <button
+                    onClick={() => setViewTarget(o)}
+                    className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-surface-container px-4 text-[13px] font-bold text-on-surface transition-colors hover:bg-surface-container-high sm:flex-none"
+                  >
+                    <Eye className="h-4 w-4" aria-hidden="true" /> Ver pedido
+                  </button>
+                  {!o.isTable && o.customerPhone && (
+                    <a
+                      href={waLink(o.customerPhone, `Hola ${o.customer}, te escribo por tu pedido ${o.id} en ${siteName}.`)}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Escribirle por WhatsApp"
+                      aria-label="Escribirle al cliente por WhatsApp"
+                      className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-whatsapp/10 text-[#128C7E] transition-colors hover:bg-whatsapp/20"
+                    >
+                      <MessageCircle className="h-5 w-5" aria-hidden="true" />
+                    </a>
+                  )}
+                  {canEmailCustomers && !o.isTable && o.customerEmail && (
+                    <button
+                      onClick={() => (atEmailLimit ? toast.error("Alcanzaste el límite de correos manuales de tu plan este mes.") : setEmailTarget(o))}
+                      title="Enviarle un correo"
+                      aria-label="Enviarle un correo al cliente"
+                      className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl bg-tertiary-accent/10 text-tertiary-accent transition-colors hover:bg-tertiary-accent/20"
+                    >
+                      <Mail className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {menuItems.some((i) => !i.hidden) && <ActionMenu large items={menuItems} label="Más acciones del pedido" />}
+                </div>
+              </div>
             </div>
           );
         })}

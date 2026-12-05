@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity } from "../lib/activityLog.js";
-import { addUnits, normalizeCode, parseCodes, resolveCode, syncUnitStock, unitCounts } from "../lib/productUnits.js";
+import { addUnits, findConflicts, normalizeCode, parseCodes, resolveCode, syncUnitStock, unitCounts } from "../lib/productUnits.js";
 
 // Series por unidad de un producto (ver lib/productUnits.js): la tienda las pega o las escanea, ve cuántas hay y cuáles se vendieron.
 
@@ -39,12 +39,27 @@ export async function listUnits(req, res) {
   });
 }
 
-const addSchema = z.object({ codes: z.union([z.string().max(300000), z.array(z.string().max(120)).max(6000)]), enable: z.boolean().optional() });
+const addSchema = z.object({
+  codes: z.union([z.string().max(300000), z.array(z.string().max(120)).max(6000)]),
+  enable: z.boolean().optional(),
+  // Series que ya estaban en otro producto y la persona confirmó pasar a este.
+  move: z.array(z.string().max(120)).max(6000).optional(),
+});
+
+// Antes de guardar: de una lista de series, cuáles ya existen y dónde (para avisar en el momento, sin guardar nada).
+export async function checkUnits(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const { codes: input, productId } = z.object({ codes: z.union([z.string().max(300000), z.array(z.string().max(120)).max(6000)]), productId: z.string().max(40).optional() }).parse(req.body);
+  const { codes } = parseCodes(input);
+  if (!codes.length) return res.json({ conflicts: [] });
+  const { conflicts } = await findConflicts(prisma, { vendorId: vendor.id, productId: productId ?? null, codes });
+  res.json({ conflicts: conflicts.filter((c) => !c.sameProduct).map(({ unitId, fromProductId, ...c }) => c) });
+}
 
 // Pega una lista de series. Con `enable`, el producto empieza a llevar series (su stock pasa a ser cuántas unidades hay).
 export async function addProductUnits(req, res) {
   const { vendor, product } = await myProduct(req);
-  const { codes: input, enable } = addSchema.parse(req.body);
+  const { codes: input, enable, move } = addSchema.parse(req.body);
   const { codes, invalid, repeated } = parseCodes(input);
   if (!codes.length) throw new AppError(invalid.length ? `Ninguna serie es válida. Usa letras, números, punto, guion o barra (ej.: ${invalid[0]}).` : "Pega al menos una serie.", 400);
   const turningOn = !product.serialTracking;
@@ -55,9 +70,9 @@ export async function addProductUnits(req, res) {
   const previousStock = product.stock;
   const result = await prisma.$transaction(async (tx) => {
     if (turningOn) await tx.product.update({ where: { id: product.id }, data: { serialTracking: true } });
-    return addUnits(tx, { vendorId: vendor.id, productId: product.id, codes });
+    return addUnits(tx, { vendorId: vendor.id, productId: product.id, codes, move });
   });
-  logActivity({ actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "product_units_added", description: `Registró ${result.added} serie(s) de "${product.name}"`, meta: { productId: product.id, added: result.added } });
+  logActivity({ actorId: req.user.id, actorRole: "VENDOR", vendorId: vendor.id, action: "product_units_added", description: `Registró ${result.added} serie(s) de "${product.name}"${result.moved.length ? `, ${result.moved.length} pasada(s) desde otro producto` : ""}`, meta: { productId: product.id, added: result.added, moved: result.moved } });
   res.status(201).json({ ...result, invalid, repeated, previousStock, serialTracking: true });
 }
 
@@ -96,9 +111,8 @@ export async function scanForVendor(req, res) {
 export async function scanResult(vendorId, rawCode) {
   const found = await resolveCode(prisma, vendorId, rawCode);
   if (!found) return { found: false, code: normalizeCode(rawCode) };
-  if (found.kind === "unit") {
-    return { found: true, kind: "unit", code: found.code, status: found.status, product: { id: found.product.id, name: found.product.name, price: Number(found.product.price), currency: found.product.currency, image: found.product.images?.[0] ?? null } };
-  }
+  const brief = (p) => ({ id: p.id, name: p.name, price: Number(p.price), currency: p.currency, image: p.images?.[0] ?? null, stock: p.stock ?? null, unlimitedStock: !!p.unlimitedStock, isActive: p.isActive !== false });
+  if (found.kind === "unit") return { found: true, kind: "unit", code: found.code, status: found.status, product: brief(found.product) };
   const p = found.product;
-  return { found: true, kind: "product", code: found.code, serialTracking: p.serialTracking, product: { id: p.id, name: p.name, price: Number(p.price), currency: p.currency, image: p.images?.[0] ?? null } };
+  return { found: true, kind: "product", code: found.code, serialTracking: p.serialTracking, product: brief(p) };
 }

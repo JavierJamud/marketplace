@@ -1455,3 +1455,40 @@ export async function editOrderItemsForCustomer(order, rawItems, via = "su cuent
   });
   return updated;
 }
+
+// Calendario de pedidos del panel: los pedidos de un mes agrupados por día, cada uno con el estado que se pinta en el calendario.
+// Recibido (nuevo, sin tocar) · Modificado (el cliente cambió sus productos y aún no se confirma) · Pendiente de envío (vendido, aún no sale)
+// · Enviado · Entregado · Cancelado. Respeta lo mismo que la lista de pedidos: un usuario de un punto o un agente solo ve lo suyo.
+const CAL_MAX = 1500;
+const CAL_STATUS = { NEW: "recibido", PREPARING: "pendiente", READY: "enviado", DELIVERED: "entregado", CANCELLED: "cancelado" };
+
+export async function getOrdersCalendar(req, res) {
+  const vendor = await resolveMyVendor(req.user.id);
+  const { month } = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }).parse(req.query);
+  const tz = vendor.timezone || "America/Havana";
+  const dayOf = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: tz });
+  const ym = month ?? dayOf(new Date()).slice(0, 7);
+  const [y, m] = ym.split("-").map(Number);
+  // Se piden 36 horas de más a cada lado y después se recorta por el día local: así el cambio de huso horario no deja pedidos fuera.
+  const from = new Date(Date.UTC(y, m - 1, 1) - 36 * 3600e3);
+  const to = new Date(Date.UTC(y, m, 1) + 36 * 3600e3);
+  const atPoint = await staffPointOfRequest(req);
+  const ownAgentId = await ownOrdersAgentId(req.user);
+  const pointWhere = ownAgentId ? { agentId: ownAgentId, ...(atPoint ? orderWhereAtPoint(atPoint) : {}) } : atPoint ? orderWhereAtPoint(atPoint) : null;
+  const rows = await prisma.order.findMany({
+    where: { vendorId: vendor.id, createdAt: { gte: from, lt: to }, ...(pointWhere ?? {}) },
+    orderBy: { createdAt: "desc" },
+    take: CAL_MAX + 1,
+    select: { id: true, code: true, customerName: true, status: true, createdAt: true, events: { where: { type: "EDITED_BY_CUSTOMER" }, select: { id: true }, take: 1 } },
+  });
+  const days = {};
+  for (const o of rows.slice(0, CAL_MAX)) {
+    const day = dayOf(o.createdAt);
+    if (!day.startsWith(ym)) continue;
+    const status = o.status === "NEW" && o.events.length ? "modificado" : CAL_STATUS[o.status] ?? "recibido";
+    const bucket = (days[day] ??= { counts: {}, orders: [] });
+    bucket.counts[status] = (bucket.counts[status] ?? 0) + 1;
+    bucket.orders.push({ id: o.id, code: o.code, customer: o.customerName, status, at: o.createdAt });
+  }
+  res.json({ month: ym, timezone: tz, truncated: rows.length > CAL_MAX, days });
+}

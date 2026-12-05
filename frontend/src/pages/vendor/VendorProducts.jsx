@@ -231,7 +231,8 @@ function ProductOfferPill({ offer }) {
 }
 
 // `readOnly`: quien no puede modificar productos (usuario del equipo con la sección en solo lectura) solo mira la ficha.
-export function ProductModal({ product, planType, isRestaurant, categories, onClose, vendorCurrency, readOnly = false }) {
+// `prefill`: datos con los que abre un producto nuevo cuando viene de escanear algo que la tienda no tenía ({ serial } o { barcode }).
+export function ProductModal({ product, planType, isRestaurant, categories, onClose, vendorCurrency, readOnly = false, prefill = null }) {
   const queryClient = useQueryClient();
   // Bloque 66: a diferencia de savedProduct (que pasa a existir tanto para
   // un producto editado COMO para uno recién creado en esta misma sesión de
@@ -243,8 +244,11 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // ahí se puede subir fotos, que necesitan un productId real.
   const [savedProduct, setSavedProduct] = useState(product);
   // Series por unidad (opcional): el interruptor, y en un producto nuevo la lista pegada, que se guarda al crearlo.
-  const [serialsOn, setSerialsOn] = useState(!!product?.serialTracking);
-  const [serialsText, setSerialsText] = useState("");
+  const [serialsOn, setSerialsOn] = useState(!!product?.serialTracking || !!prefill?.serial);
+  const [serialsText, setSerialsText] = useState(prefill?.serial ? `${prefill.serial}
+` : "");
+  // Series que ya estaban en otro producto y la persona confirmó pasar a este (ver ProductSerials).
+  const [serialsMove, setSerialsMove] = useState([]);
   // Bloque 157: mesas del vendedor, para el picker de "restringir a mesas
   // específicas" — solo hace falta pedirlas si es un restaurante (única
   // categoría con mesas), enabled evita el request de más para todos los
@@ -315,7 +319,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
           soldAtMain: product.soldAtMain ?? true,
           pointDrafts: Object.fromEntries((product.pointOffers ?? []).map((o) => [o.pointId, pointDraftFrom(o, product.currency)])),
         }
-      : { ...EMPTY_FORM, currency: vendorCurrency ?? "CUP", shippingCurrency: vendorCurrency ?? "CUP", paymentMethods: [universalProductPayment()] }
+      : { ...EMPTY_FORM, barcode: prefill?.barcode ?? "", currency: vendorCurrency ?? "CUP", shippingCurrency: vendorCurrency ?? "CUP", paymentMethods: [universalProductPayment()] }
   );
   const { data: salePoints } = useQuery({ queryKey: SALE_POINTS_KEY, queryFn: async () => (await api.get("/vendors/me/sale-points")).data });
   const points = salePoints?.points ?? [];
@@ -334,7 +338,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // "Más opciones" (pedido del dueño: el vendedor veía demasiadas opciones que la mayoría de productos no usa): cerrado al
   // crear; al editar se abre solo si el producto ya usa alguna, para que nada configurado quede escondido.
   const [moreOpen, setMoreOpen] = useState(
-    !!product &&
+    !!prefill?.barcode ||
+      !!product &&
       Boolean(
         product.oldPrice ||
           product.barcode ||
@@ -536,9 +541,9 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
       const pastedSerials = serialsOn ? parseSerials(serialsText).codes : [];
       if (pastedSerials.length) {
         try {
-          const res = await api.post(`/products/me/${created.product.id}/units`, { codes: pastedSerials, enable: true });
+          const res = await api.post(`/products/me/${created.product.id}/units`, { codes: pastedSerials, enable: true, move: serialsMove });
           product = { ...product, serialTracking: true, stock: res.data.available };
-          if (res.data.taken?.length) failedDocs.push(`${res.data.taken.length} serie(s) ya existían y no se repitieron`);
+          if (res.data.taken?.length) failedDocs.push(`${res.data.taken.length} serie(s) ya existían en otro producto y no se repitieron`);
         } catch (err) {
           failedDocs.push(`Series: ${err.response?.data?.error ?? "no se pudieron guardar"}`);
         }
@@ -1063,6 +1068,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               onEnabledChange={setSerialsOn}
               draft={serialsText}
               onDraftChange={setSerialsText}
+              moveCodes={serialsMove}
+              onMoveCodesChange={setSerialsMove}
               stockNow={Number(savedProduct?.stock ?? form.stock) || 0}
               onSaved={(patch) => {
                 setSavedProduct((p) => ({ ...p, ...patch }));
@@ -1404,15 +1411,20 @@ export default function VendorProducts() {
   // ?nuevo=1 (desde el botón "Nuevo producto" del inicio del panel y los pasos para activar el Premium): abre el
   // formulario de producto nuevo. Si el plan ya llegó a su tope, avisa lo mismo que el botón de esta página.
   const wantsNew = searchParams.get("nuevo");
+  // Viene del escáner del panel: un código que la tienda no tenía. `serie` = serie de una unidad, `codigo` = código de barras del producto.
+  const scannedSerial = searchParams.get("serie");
+  const scannedBarcode = searchParams.get("codigo");
   useEffect(() => {
     if (!wantsNew || isLoading) return;
     const max = data?.limit;
     if (!canWrite) toast.error("Tu usuario solo puede ver los productos, no crearlos.");
     else if (max != null && countPublished(data?.products ?? []) >= max) {
       toast.error(max === 0 ? "Tu plan no permite publicar productos." : `Alcanzaste el límite de ${max} ${max === 1 ? "producto publicado" : "productos publicados"} de tu plan.`);
-    } else setModalState({ mode: "new" });
+    } else setModalState({ mode: "new", prefill: scannedSerial ? { serial: scannedSerial } : scannedBarcode ? { barcode: scannedBarcode } : null });
     const next = new URLSearchParams(searchParams);
     next.delete("nuevo");
+    next.delete("serie");
+    next.delete("codigo");
     setSearchParams(next, { replace: true });
   }, [wantsNew, isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1781,6 +1793,7 @@ export default function VendorProducts() {
       {modalState && (
         <ProductModal
           product={modalState.mode === "edit" ? modalState.product : null}
+          prefill={modalState.mode === "new" ? modalState.prefill : null}
           planType={data?.planType}
           isRestaurant={vendor?.isRestaurant}
           categories={categories}

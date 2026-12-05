@@ -33,6 +33,7 @@ router.get("/agent-drafts", authenticate, requireRole("VENDOR"), agentOrders.lis
 router.post("/agent-drafts/:draftId/approve", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.approveAgentDraft);
 router.post("/agent-drafts/:draftId/reject", authenticate, requireRole("VENDOR"), requireVendorWrite("pedidos"), agentOrders.rejectAgentDraft);
 router.get("/me", authenticate, requireVendorAccess("pedidos"), ordersController.listMyOrders);
+router.get("/me/calendar", authenticate, requireVendorAccess("pedidos"), ordersController.getOrdersCalendar);
 router.get("/me/email-usage", authenticate, requireVendorAccess("pedidos"), ordersController.getEmailUsage);
 router.patch("/:id/status", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.updateOrderStatus);
 router.post("/:id/email", authenticate, requireVendorWrite("pedidos"), scopeStaffOrder, ordersController.sendManualEmail);

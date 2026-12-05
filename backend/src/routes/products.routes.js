@@ -36,6 +36,7 @@ router.get("/me/highlights", authenticate, requireVendorAccess("resumen", "produ
 router.get("/me/:id/sales", authenticate, requireVendorAccess("productos"), productsController.getMyProductSales);
 // Series por unidad: leer un código escaneado, ver, pegar y quitar series.
 router.get("/me/scan", authenticate, requireVendorAccess("productos", "pedidos"), productUnits.scanForVendor);
+router.post("/me/units/check", authenticate, requireVendorWrite("productos"), productUnits.checkUnits);
 router.get("/me/:id/units", authenticate, requireVendorAccess("productos"), productUnits.listUnits);
 router.post("/me/:id/units", authenticate, requireVendorWrite("productos"), productUnits.addProductUnits);
 router.delete("/me/:id/units/:unitId", authenticate, requireVendorWrite("productos"), productUnits.deleteUnit);

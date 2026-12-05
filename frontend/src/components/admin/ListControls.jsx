@@ -64,7 +64,7 @@ export function SortHeader({ label, sortKey, sort, dir, onSort, align = "left" }
 // Menú de acciones por fila ("⋮"): con 5 botones de texto por fila una tabla
 // de clientes o tiendas se ensancha y se parte en celular. Se cierra al tocar
 // afuera o con Escape (R-32). `items`: { label, onClick, danger?, hidden? }.
-export function ActionMenu({ items, label = "Acciones de la fila" }) {
+export function ActionMenu({ items, label = "Acciones de la fila", large = false }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef(null);
   const close = useCallback(() => setOpen(false), []);
@@ -78,7 +78,7 @@ export function ActionMenu({ items, label = "Acciones de la fila" }) {
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container md:h-9 md:w-9"
+        className={`flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant ${large ? "bg-surface-container hover:bg-surface-container-high" : "hover:bg-surface-container md:h-9 md:w-9"}`}
       >
         <MoreVertical className="h-4 w-4" />
       </button>
@@ -100,6 +100,7 @@ export function ActionMenu({ items, label = "Acciones de la fila" }) {
                 item.danger ? "text-error" : "text-on-surface"
               }`}
             >
+              {item.icon && <item.icon className="mr-2.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />}
               {item.label}
             </button>
           ))}

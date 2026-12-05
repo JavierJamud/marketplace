@@ -7,6 +7,7 @@ import { api } from "../../lib/api.js";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
 import { VerifiedBadge } from "../../components/ui/VerifiedBadge.jsx";
 import { VendorNotificationBell } from "../../components/vendor/VendorNotificationBell.jsx";
+import { PanelScanButton } from "../../components/vendor/PanelScanner.jsx";
 import { TrialOfferPopup } from "../../components/vendor/TrialOfferPopup.jsx";
 import { TrialChecklistBanner } from "../../components/vendor/TrialChecklistBanner.jsx";
 import { StoreVisibilityBanner } from "../../components/vendor/StoreVisibilityBanner.jsx";
@@ -676,6 +677,10 @@ export default function VendorLayout() {
   }
 
   const mySections = staffProfile?.allowedSections ?? null;
+  // Escáner del encabezado: la tienda y quien tenga Productos o Pedidos leen el código en la tienda; un agente de ventas, solo con su
+  // permiso de proponer pedidos. Agregar un producto desconocido exige poder modificar Productos.
+  const scanUrl = !isStaff || mySections?.includes("productos") || mySections?.includes("pedidos") ? "/products/me/scan" : staffProfile?.canCreateOrders ? "/vendor-staff/me/agent/scan" : null;
+  const canScanAdd = !isStaff || (!!mySections?.includes("productos") && (staffProfile?.sectionPermissions?.productos ?? "manage") === "manage");
   const nav = NAV.filter((n) => !n.restaurantOnly || vendor?.isRestaurant)
     .filter((n) => !n.unverifiedOnly || vendor?.verificationStatus !== "VERIFIED")
     // Bloque 202: "Productos Asignados" nunca para el dueño/admin, y para
@@ -1009,6 +1014,7 @@ export default function VendorLayout() {
           </div>
           <div className="flex flex-shrink-0 items-center gap-1">
             {!isStaff && <SupportScreenShare />}
+            {!isSupportMode && <PanelScanButton scanUrl={scanUrl} canAdd={canScanAdd} />}
             <span data-support-private className="contents">
               <VendorNotificationBell />
             </span>

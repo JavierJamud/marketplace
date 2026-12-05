@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, Plus, X, XCircle } from "lucide-react";
+import { CheckCircle2, CopyX, Plus, X, XCircle } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import clsx from "clsx";
 import { api } from "../../lib/api.js";
@@ -10,15 +10,16 @@ import { playScanSound, unlockScanSound } from "../../lib/scanSound.js";
 import { Button } from "../ui/Button.jsx";
 import { CameraScanner } from "../pos/CameraScanner.jsx";
 
+// ok: se agregó. dup: ya estaba agregado (suena a error y el aviso lo dice con todas sus letras). error: no existe o no se puede usar.
 const TONES = {
-  ok: { Icon: CheckCircle2, cls: "bg-verified/10 text-verified-dark" },
-  warn: { Icon: AlertTriangle, cls: "bg-secondary-container/25 text-on-surface" },
-  error: { Icon: XCircle, cls: "bg-error/10 text-error" },
+  ok: { Icon: CheckCircle2, cls: "bg-verified/10 text-verified-dark", title: null },
+  dup: { Icon: CopyX, cls: "border-2 border-error bg-error/10 text-error", title: "Ya estaba agregado" },
+  error: { Icon: XCircle, cls: "bg-error/10 text-error", title: null },
 };
 
 // Escáner continuo para armar un pedido: la cámara queda abierta y cada lectura se suma al pedido (una unidad con serie, o un
 // producto con un solo código). También se puede escribir o pegar un código, y un lector USB funciona igual (termina con Enter).
-// Suena como la caja de un supermercado: un pitido al leer, dos tonos graves si hay un aviso y un zumbido si falla.
+// Suena como la caja de un comercio: un bip al agregar bien, otro sonido de error (distinto) si ya estaba agregado, y uno más serio si falla.
 // `scanUrl` dice qué es el código (unidad o producto); `lines` es lo que ya tiene el pedido, para no repetir una unidad.
 export function SerialScanSheet({ scanUrl, catalog, lines, onAddUnit, onAddProduct, onRemoveSerial, onClose }) {
   const [result, setResult] = useState(null);
@@ -34,47 +35,46 @@ export function SerialScanSheet({ scanUrl, catalog, lines, onAddUnit, onAddProdu
     return lockPageScroll();
   }, []);
 
-  // El pitido de lectura ya sonó si vino de la cámara; si se escribió, suena aquí. Un aviso o un error suenan siempre, para
-  // enterarse sin mirar la pantalla.
-  function show(tone, text, fromCamera) {
+  // El sonido se decide aquí, con el resultado (la cámara no suena sola): así un código repetido nunca suena a lectura buena.
+  function show(tone, text) {
     setResult({ tone, text, id: Date.now() + Math.random() });
-    if (tone !== "ok" || !fromCamera) playScanSound(tone);
+    playScanSound(tone);
   }
 
-  async function handle(raw, fromCamera) {
+  async function handle(raw) {
     const code = normalizeSerial(raw);
     if (!code) return;
-    if (linesRef.current.some((l) => l.serials?.includes(code))) return show("warn", `${code}: esa unidad ya está en el pedido.`, fromCamera);
+    if (linesRef.current.some((l) => l.serials?.includes(code))) return show("dup", `${code}: esa unidad ya está en el pedido.`);
     let found;
     try {
       found = (await api.get(scanUrl, { params: { code } })).data;
     } catch (err) {
-      return show("error", err.response?.data?.error ?? "No se pudo leer el código. Revisa tu conexión.", fromCamera);
+      return show("error", err.response?.data?.error ?? "No se pudo leer el código. Revisa tu conexión.");
     }
-    if (!found.found) return show("error", `${code}: no está registrado en tu tienda.`, fromCamera);
+    if (!found.found) return show("error", `${code}: no está registrado en tu tienda.`);
     const product = catalogRef.current.products.find((p) => p.id === found.product.id);
-    if (!product) return show("error", `${found.product.name} no se puede vender ahora (pausado o fuera de tu plan).`, fromCamera);
+    if (!product) return show("error", `${found.product.name} no se puede vender ahora (pausado o fuera de tu plan).`);
     if (found.kind === "unit") {
-      if (found.status === "SOLD") return show("error", `${code} ya se vendió.`, fromCamera);
-      if (found.status === "RESERVED") return show("error", `${code} ya está en otro pedido sin confirmar.`, fromCamera);
+      if (found.status === "SOLD") return show("error", `${code} ya se vendió.`);
+      if (found.status === "RESERVED") return show("error", `${code} ya está en otro pedido sin confirmar.`);
       onAddUnit(product, code);
-      return show("ok", `${product.name} · ${code}`, fromCamera);
+      return show("ok", `${product.name} · ${code}`);
     }
-    if (found.serialTracking) return show("warn", `${product.name} lleva una serie por unidad: escanea la etiqueta de cada unidad.`, fromCamera);
-    if (linesRef.current.some((l) => l.productId === product.id)) return show("warn", `${product.name} ya está en el pedido: cambia la cantidad abajo.`, fromCamera);
+    if (found.serialTracking) return show("error", `${product.name} lleva una serie por unidad: escanea la etiqueta de cada unidad.`);
+    if (linesRef.current.some((l) => l.productId === product.id)) return show("dup", `${product.name} ya está en el pedido: cambia la cantidad abajo.`);
     onAddProduct(product);
-    show("ok", `${product.name} agregado.`, fromCamera);
+    show("ok", `${product.name} agregado.`);
   }
 
   // Las lecturas se atienden de a una, en orden: dos códigos seguidos no se pisan.
-  const enqueue = (code, fromCamera) => {
-    queue.current = queue.current.then(() => handle(code, fromCamera)).catch(() => {});
+  const enqueue = (code) => {
+    queue.current = queue.current.then(() => handle(code)).catch(() => {});
   };
 
   function submitTyped(e) {
     e.preventDefault();
     if (!typed.trim()) return;
-    enqueue(typed, false);
+    enqueue(typed);
     setTyped("");
   }
 
@@ -93,7 +93,7 @@ export function SerialScanSheet({ scanUrl, catalog, lines, onAddUnit, onAddProdu
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
-          <CameraScanner title="Apunta al código" onScan={(c) => enqueue(c, true)} />
+          <CameraScanner title="Apunta al código" sound={false} onScan={(c) => enqueue(c)} />
 
           <div aria-live="polite" className="mt-2 min-h-[48px]">
             {tone && (
@@ -103,11 +103,15 @@ export function SerialScanSheet({ scanUrl, catalog, lines, onAddUnit, onAddProdu
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ duration: 0.14 }}
                   className={clsx("flex items-start gap-2 rounded-xl px-3 py-2.5 text-[13.5px] font-semibold", tone.cls)}
+                  {...(result.tone === "dup" ? { animate: { opacity: 1, y: 0, scale: 1, x: [0, -6, 6, -4, 4, 0] }, transition: { duration: 0.35 } } : {})}
                 >
                   <motion.span initial={{ scale: 0.4 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 18 }} className="mt-0.5 flex-shrink-0">
                     <tone.Icon className="h-4 w-4" aria-hidden="true" />
                   </motion.span>
-                  <span className="min-w-0 break-words">{result.text}</span>
+                  <span className="min-w-0 break-words">
+                    {tone.title && <strong className="block text-[14px] font-extrabold uppercase tracking-wide">{tone.title}</strong>}
+                    {result.text}
+                  </span>
                 </motion.p>
             )}
           </div>

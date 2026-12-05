@@ -14,11 +14,38 @@ import { playScanSound, unlockScanSound } from "../../lib/scanSound.js";
 //  - La cámara se pide en alta resolución y con enfoque continuo; tocar la imagen vuelve a enfocar.
 //  - Linterna, acercar (x2) y cambiar de cámara aparecen solo si el teléfono los permite.
 const GONE_MS = 900;
+// Una lectura que no se puede comprobar sola (códigos de serie, Code 128, QR) debe repetirse igual en dos cuadros seguidos antes de
+// aceptarse: una lectura suelta de un código mal enfocado o de otro objeto en la imagen no cuenta.
+const CONFIRM_MS = 700;
 const NATIVE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "code_93", "itf", "codabar", "qr_code", "data_matrix"];
-// Franja del centro que se analiza con ZXing (proporción del ancho y del alto del video) y ancho máximo al reducirla.
+// Ventana de lectura (proporción de lo que se ve en pantalla): es el recuadro que se dibuja, y es lo único que se analiza. Un código
+// fuera del recuadro no se lee, así no se cuelan los de otros productos que aparecen en la imagen.
 const BAND_W = 0.9;
 const BAND_H = 0.55;
-const BAND_MAX_PX = 960;
+const BAND_MAX_PX = 1280;
+
+// El video se muestra recortado (object-cover): la ventana de lectura, en píxeles de la imagen original.
+function readingWindow(el) {
+  const W = el.videoWidth;
+  const H = el.videoHeight;
+  const boxW = el.clientWidth || W;
+  const boxH = el.clientHeight || H;
+  const scale = Math.max(boxW / W, boxH / H);
+  const visW = boxW / scale;
+  const visH = boxH / scale;
+  const w = visW * BAND_W;
+  const h = visH * BAND_H;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+
+// Códigos EAN-13, EAN-8 y UPC-A: el último dígito comprueba a los demás. Si cuadra, la lectura es confiable en un solo cuadro.
+function hasValidChecksum(code) {
+  if (!/^d{8}$|^d{12}$|^d{13}$/.test(code)) return false;
+  const digits = code.split("").map(Number);
+  const check = digits.pop();
+  const sum = digits.reverse().reduce((n, d, i) => n + d * (i % 2 === 0 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === check;
+}
 const CAMERA_KEY = "pos-camera-id";
 
 function savedCameraId() {
@@ -43,6 +70,7 @@ async function nativeDetector() {
 async function zxingReader() {
   const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([import("@zxing/browser"), import("@zxing/library")]);
   const hints = new Map();
+  hints.set(DecodeHintType.TRY_HARDER, true);
   hints.set(DecodeHintType.POSSIBLE_FORMATS, [
     BarcodeFormat.EAN_13,
     BarcodeFormat.EAN_8,
@@ -61,6 +89,7 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint, sound
   const videoRef = useRef(null);
   const trackRef = useRef(null);
   const last = useRef({ code: "", seenAt: 0 });
+  const pending = useRef({ code: "", n: 0, at: 0 });
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
   const [error, setError] = useState("");
@@ -92,6 +121,12 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint, sound
       const code = String(raw || "").trim();
       if (!code) return;
       const now = Date.now();
+      // Precisión: lo que se puede comprobar solo (dígito de control) pasa de una vez; lo demás, dos lecturas iguales seguidas.
+      if (!hasValidChecksum(code)) {
+        const p = pending.current;
+        pending.current = p.code === code && now - p.at < CONFIRM_MS ? { code, n: p.n + 1, at: now } : { code, n: 1, at: now };
+        if (pending.current.n < 2) return;
+      }
       const repeated = code === last.current.code && now - last.current.seenAt < GONE_MS;
       last.current = { code, seenAt: now };
       if (repeated) return;
@@ -141,16 +176,22 @@ export function CameraScanner({ onScan, onClose, title = "Escanear", hint, sound
           if (stopped) return;
           if (el.readyState >= 2 && el.videoWidth) {
             try {
+              const win = readingWindow(el);
               if (detector) {
                 const codes = await detector.detect(el);
-                if (codes[0]) found(codes[0].rawValue);
+                // Solo cuenta el código cuyo centro cae dentro del recuadro; si hay varios, el más cercano al centro.
+                const cx = win.x + win.w / 2;
+                const cy = win.y + win.h / 2;
+                const inside = codes
+                  .map((c) => ({ c, mx: c.boundingBox.x + c.boundingBox.width / 2, my: c.boundingBox.y + c.boundingBox.height / 2 }))
+                  .filter(({ mx, my }) => mx >= win.x && mx <= win.x + win.w && my >= win.y && my <= win.y + win.h)
+                  .sort((a, b) => Math.hypot(a.mx - cx, a.my - cy) - Math.hypot(b.mx - cx, b.my - cy));
+                if (inside[0]) found(inside[0].c.rawValue);
               } else {
-                const sw = el.videoWidth * BAND_W;
-                const sh = el.videoHeight * BAND_H;
-                const scale = Math.min(1, BAND_MAX_PX / sw);
-                canvas.width = Math.round(sw * scale);
-                canvas.height = Math.round(sh * scale);
-                c2d.drawImage(el, (el.videoWidth - sw) / 2, (el.videoHeight - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+                const scale = Math.min(1, BAND_MAX_PX / win.w);
+                canvas.width = Math.round(win.w * scale);
+                canvas.height = Math.round(win.h * scale);
+                c2d.drawImage(el, win.x, win.y, win.w, win.h, 0, 0, canvas.width, canvas.height);
                 found(reader.decodeFromCanvas(canvas).getText());
               }
             } catch {
