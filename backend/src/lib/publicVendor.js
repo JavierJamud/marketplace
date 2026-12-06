@@ -33,6 +33,18 @@ export const PRIVATE_VENDOR_FIELDS = [
   "billingSuspendedAt",
   "billingNoticeStage",
   "billingNoticeDue",
+  // Activación por primer pago: el público no tiene por qué saber en qué paso va una tienda.
+  "activationStatus",
+  "activationRequestedAt",
+  "activatedAt",
+  "planExpiredAt",
+  "expiryNoticeDue",
+  "expiryNoticeStage",
+  "unpaidNoticeStage",
+  "inactivityDeleteAt",
+  "inactivityNoticeStage",
+  "planChoiceDueAt",
+  "planChoiceNoticeStage",
   "planDowngradeAt",
   "planDowngradeReason",
   // Plan en espera de que la tienda complete la verificación: incluye quién lo pidió y su motivo (solo admin).
@@ -85,6 +97,10 @@ export const PRIVATE_VENDOR_FIELDS = [
 // sola dejaba pasar por defecto todo campo nuevo, y así se filtraron los de fraude y cobro.
 export const PUBLIC_VENDOR_FIELDS = [
   "id",
+  "latitude",
+  "longitude",
+  "deliveryPausedAt",
+  "deliveryPausedNote",
   "companyName",
   "slug",
   "description",

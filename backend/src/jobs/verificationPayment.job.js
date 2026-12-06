@@ -211,6 +211,9 @@ export async function expireStalePendingPaymentApprovals() {
 // Exportado por separado (no solo el scheduler) para poder correrlo a mano
 // en un smoke test sin esperar al horario del cron.
 export async function runVerificationPaymentJob() {
+  // Sin plan gratis el vencimiento lo gobierna subscriptionExpiry.service.js: aquí no se baja nada de plan ni se avisa dos veces.
+  const site = await prisma.siteSettings.findFirst({ select: { requirePaymentToActivate: true } });
+  if (site?.requirePaymentToActivate) return { cancellationsProcessed: 0, reminders: 0, expired: 0 };
   const cancellationsProcessed = (await processDeferredCancellations()) + (await processDeferredCancellationsWithoutBadge());
   const reminders = await sendPaymentReminders();
   const expired = await expireOverduePayments();

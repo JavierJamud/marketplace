@@ -46,7 +46,8 @@ export async function authenticate(req, res, next) {
   touchSession(session, payload.sub);
 
   // sid: la sesión de este inicio de sesión (sirve, por ejemplo, para que el asistente abra una conversación nueva en cada una).
-  req.user = { id: payload.sub, role: payload.role, sid: payload.sid };
+  // adminLevel "SUPPORT": agente de soporte (role ya llega como ADMIN; ver lib/roles.js). Un token sin ese dato es de un administrador completo.
+  req.user = { id: payload.sub, role: payload.role, sid: payload.sid, adminLevel: payload.lvl ?? null };
   next();
 }
 
@@ -60,7 +61,7 @@ async function authenticateSupport(payload, req, res, next) {
     prisma.session.findUnique({ where: { id: String(payload.sid ?? "") }, select: { id: true, userId: true, revokedAt: true, expiresAt: true, lastUsedAt: true, user: { select: { role: true } } } }),
     prisma.supportAccess.findUnique({ where: { id: String(payload.grant ?? "") }, include: { vendor: { select: { id: true, userId: true, deletedAt: true } } } }),
   ]);
-  const sessionOk = session && session.userId === payload.sub && session.user.role === "ADMIN" && !session.revokedAt && session.expiresAt.getTime() > Date.now() && !isSessionIdle(session);
+  const sessionOk = session && session.userId === payload.sub && ["ADMIN", "SUPPORT"].includes(session.user.role) && !session.revokedAt && session.expiresAt.getTime() > Date.now() && !isSessionIdle(session);
   if (!sessionOk) throw new AppError("Sesión inválida o expirada.", 401, { support: "over" });
   if (!access || supportStatus(access) !== "ACTIVE" || access.vendor.deletedAt) throw new AppError(SUPPORT_OVER, 401, { support: "over" });
 
@@ -98,7 +99,7 @@ export async function resolveSessionUser(req) {
     const session = await prisma.session.findUnique({ where: { id: payload.sid }, select: { id: true, userId: true, revokedAt: true, expiresAt: true, lastUsedAt: true } });
     if (!session || session.userId !== payload.sub || session.revokedAt || session.expiresAt.getTime() <= Date.now() || isSessionIdle(session)) return null;
     touchSession(session, payload.sub);
-    return { id: payload.sub, role: payload.role };
+    return { id: payload.sub, role: payload.role, adminLevel: payload.lvl ?? null };
   } catch {
     return null; // token inválido o vencido: se trata como visitante
   }

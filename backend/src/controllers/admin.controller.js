@@ -1,4 +1,5 @@
 import { emailTakenInRealm } from "../lib/accountRealm.js";
+import { activateFromPayment, rejectPayment, isPendingActivation, getActivationSettings, addCalendarMonths } from "../services/activation.service.js";
 import { mirrorInitialPayment } from "../lib/initialPayment.js";
 import { addToBlacklist, normEmail } from "../lib/blacklist.js";
 import { assertPhoneFree } from "../lib/phoneUniqueness.js";
@@ -17,6 +18,7 @@ import { adminNoticeToVendor } from "../lib/notify.js";
 import { cancelStripeSubscription } from "../lib/stripe.js";
 import { sendAdminDirectEmail, sendVendorReactivatedEmail } from "../lib/email.js";
 import { logActivity } from "../lib/activityLog.js";
+import { maskAccount, withMaskedAccount } from "../lib/payerMask.js";
 import { applyPlanDowngrade, scheduleOrCancelDowngrade } from "../services/planDowngrade.service.js";
 import { finalizeUserDeletion } from "../lib/accountDeletion.js";
 import { VENDOR_SECTION_KEYS, pruneSectionPermissions, withStaffTypeSections } from "../constants/vendorSections.js";
@@ -1680,7 +1682,8 @@ export async function listVerifications(req, res) {
     expectedAmount: quotes[i]?.total ?? null,
     paymentAmount: v.verification?.paymentAmount ?? null,
     payerName: v.verification?.payerName ?? null,
-    payerAccountNumber: v.verification?.payerAccountNumber ?? null,
+    payerAccountNumber: maskAccount(v.verification?.payerAccountNumber),
+    payerAccountMasked: Boolean(v.verification?.payerAccountNumber),
     payerPhone: v.verification?.payerPhone ?? null,
     payerAddress: v.verification?.payerAddress ?? null,
     payerCountry: v.verification?.payerCountry ?? null,
@@ -2035,13 +2038,38 @@ export async function listPendingSubscriptionPayments(_req, res) {
   const payments = await prisma.subscriptionPayment.findMany({
     where: { confirmedAt: null, claimedAt: { not: null } },
     include: {
-      vendor: { select: { id: true, companyName: true, color: true, logoUrl: true, email: true, whatsapp: true } },
+      vendor: { select: { id: true, companyName: true, color: true, logoUrl: true, email: true, whatsapp: true, activationStatus: true, createdAt: true } },
       plan: { select: { displayName: true } },
+      confirmedBy: { select: { id: true } },
     },
     orderBy: { claimedAt: "asc" },
   });
+  const takers = await prisma.user.findMany({ where: { id: { in: payments.map((p) => p.takenById).filter(Boolean) } }, select: { id: true, fullName: true, firstName: true, email: true } });
+  const takerName = new Map(takers.map((t) => [t.id, t.fullName || t.firstName || t.email]));
   // planName: el nombre del plan que paga, desde PlanConfig (null si el pago no trae plan, el caso de los pagos viejos).
-  res.json({ payments: payments.map(({ plan, ...p }) => ({ ...p, planName: plan?.displayName ?? null })) });
+  res.json({ payments: payments.map(({ plan, confirmedBy: _c, ...p }) => ({ ...withMaskedAccount(p), planName: plan?.displayName ?? null, takenByName: p.takenById ? takerName.get(p.takenById) ?? null : null, isActivation: p.vendor.activationStatus !== "ACTIVE" })) });
+}
+
+// Un miembro del equipo toma el caso para que dos personas no revisen el mismo pago. Tomarlo otra vez lo suelta o lo cambia.
+export async function takeSubscriptionPayment(req, res) {
+  const payment = await prisma.subscriptionPayment.findUnique({ where: { id: req.params.id } });
+  if (!payment || payment.confirmedAt) throw new AppError("Pago no encontrado o ya resuelto.", 404);
+  const release = req.body?.release === true;
+  const updated = await prisma.subscriptionPayment.update({ where: { id: payment.id }, data: release ? { takenById: null, takenAt: null } : { takenById: req.user.id, takenAt: new Date() } });
+  res.json({ payment: withMaskedAccount(updated) });
+}
+
+const rejectPaymentSchema = z.object({ reason: z.string().trim().min(5, "Escribe el motivo (al menos 5 caracteres).").max(300) });
+
+// Rechazar un pago con motivo: el vendedor lo ve, lo corrige y lo reenvía.
+export async function rejectSubscriptionPayment(req, res) {
+  const { reason } = rejectPaymentSchema.parse(req.body ?? {});
+  const payment = await prisma.subscriptionPayment.findUnique({ where: { id: req.params.id }, include: { vendor: true } });
+  if (!payment) throw new AppError("Pago no encontrado.", 404);
+  if (payment.confirmedAt) throw new AppError("Este pago ya fue confirmado.", 409);
+  if (!payment.claimedAt) throw new AppError("El vendedor todavía no envió este pago.", 409);
+  await rejectPayment(payment, req.user.id, reason);
+  res.json({ ok: true });
 }
 
 // Bloque 153 (pedido explícito — "quiero que esas cuentas sean bien
@@ -2059,11 +2087,18 @@ export async function confirmSubscriptionRenewal(req, res) {
   if (payment.confirmedAt) throw new AppError("Este pago ya fue confirmado.", 409);
   if (!payment.claimedAt) throw new AppError('El vendedor todavía no reclamó este pago ("Ya pagué").', 409);
 
+  // Primer pago de una tienda nueva: la activa y la vigencia corre desde este momento (activation.service.js).
+  if (isPendingActivation(payment.vendor)) {
+    const { periodEnd, planPending, awaitingProfile } = await activateFromPayment(payment, req.user.id);
+    return res.json({ payment: withMaskedAccount(await prisma.subscriptionPayment.findUnique({ where: { id } })), activated: !awaitingProfile, awaitingProfile, periodEnd, planPending });
+  }
+
   const now = new Date();
   // Lo pagado empieza cuando se acaba lo que ya tiene: su fecha de pago o, si paga durante la prueba gratis, el final de la
   // prueba (si no, los meses pagados se solapaban con la prueba y se acortaban).
   const periodStart = [payment.vendor.nextPaymentDueDate, payment.vendor.trialEndsAt].filter((d) => d && d > now).sort((a, b) => b - a)[0] ?? now;
-  const periodEnd = new Date(periodStart.getTime() + payment.months * PAYMENT_CYCLE_DAYS * 24 * 60 * 60 * 1000);
+  // Sin plan gratis la vigencia es una fecha fija en meses de calendario (la misma que se le mostró al pagar); si no, 30 días por mes.
+  const periodEnd = (await getActivationSettings()).required ? addCalendarMonths(periodStart, payment.months) : new Date(periodStart.getTime() + payment.months * PAYMENT_CYCLE_DAYS * 24 * 60 * 60 * 1000);
   // Pagó durante la prueba (sin tarjeta): sale de la prueba ahora y sigue con lo pagado, que ya empieza al final de ella. Así
   // trialExpiry.job.js no la trata como una prueba sin pagar. Con tarjeta, la prueba la sigue gobernando Stripe.
   const endsTrial = !!payment.vendor.trialEndsAt && !payment.vendor.stripeSubscriptionId;
@@ -2074,7 +2109,7 @@ export async function confirmSubscriptionRenewal(req, res) {
   });
   const planChanged = !!payment.planType && payment.planType !== payment.vendor.planType;
   await prisma.$transaction(async (tx) => {
-    await tx.vendor.update({ where: { id: payment.vendorId }, data: { nextPaymentDueDate: periodEnd, ...(endsTrial ? { trialEndsAt: null } : {}), ...(planChanged ? { planType: payment.planType } : {}) } });
+    await tx.vendor.update({ where: { id: payment.vendorId }, data: { nextPaymentDueDate: periodEnd, expiryNoticeDue: periodEnd, expiryNoticeStage: 0, planChoiceDueAt: null, planChoiceNoticeStage: 0, ...(endsTrial ? { trialEndsAt: null } : {}), ...(planChanged ? { planType: payment.planType } : {}) } });
     if (planChanged) {
       await recordPlanChange(tx, { vendorId: payment.vendorId, fromPlan: payment.vendor.planType, toPlan: payment.planType, reason: "payment_confirmed", actorId: req.user.id });
     }
@@ -2093,7 +2128,7 @@ export async function confirmSubscriptionRenewal(req, res) {
     notes: `hasta el ${periodEnd.toLocaleDateString("es-CU")}`,
   }).catch(() => {});
 
-  res.json({ payment: updated });
+  res.json({ payment: withMaskedAccount(updated) });
 }
 
 // --- Solicitudes de cambio de identidad (Bloque 153, pedido explícito) ----
@@ -2952,11 +2987,13 @@ const NOTICE_WHERE = [
 // está en la sección o en una de sus subsecciones.
 export async function getSectionCounts(_req, res) {
   const alive = { deletedAt: null };
-  const [docs, pago, cobro, renovaciones, cambios, mensajes, comentarios, casos, sugerencias, erroresSistema, tickets] = await Promise.all([
+  const [activaciones, docs, pago, cobro, renovaciones, cambios, mensajes, comentarios, casos, sugerencias, erroresSistema, tickets] = await Promise.all([
+    // Primer pago de una tienda nueva (cola de Activaciones): aparte de las renovaciones de tiendas que ya estaban activas.
+    prisma.subscriptionPayment.count({ where: { confirmedAt: null, claimedAt: { not: null }, vendor: { activationStatus: { not: "ACTIVE" } } } }),
     prisma.vendor.count({ where: { ...alive, verificationStatus: { in: ["PENDING_DOCS", "IN_REVIEW"] } } }),
     prisma.vendor.count({ where: { ...alive, verificationStatus: "PENDING_PAYMENT" } }),
     prisma.vendor.count({ where: { ...alive, verificationStatus: { in: ["PAYMENT_FAILED", "SUSPENDED"] } } }),
-    prisma.subscriptionPayment.count({ where: { confirmedAt: null, claimedAt: { not: null } } }),
+    prisma.subscriptionPayment.count({ where: { confirmedAt: null, claimedAt: { not: null }, vendor: { activationStatus: "ACTIVE" } } }),
     prisma.vendorChangeRequest.count({ where: { status: "PENDING" } }),
     prisma.vendorMessage.count({ where: { senderRole: "VENDOR", readAt: null } }),
     prisma.review.count({ where: { reportStatus: "REPORTED" } }),
@@ -2966,6 +3003,7 @@ export async function getSectionCounts(_req, res) {
     prisma.supportTicket.count({ where: { status: { in: ["NEW", "IN_REVIEW"] } } }),
   ]);
   res.json({
+    activaciones: { total: activaciones },
     verificaciones: { total: docs + pago + renovaciones + cambios, tabs: { docs, pago, cobro, renovaciones, cambios } },
     mensajes: { total: mensajes },
     comentarios: { total: comentarios },
@@ -3211,7 +3249,8 @@ export async function listActivityLog(req, res) {
   const PAGE = 100;
   const logs = await prisma.activityLog.findMany({
     where: {
-      actorRole: ["VENDOR", "CUSTOMER", "VENDOR_STAFF", "ADMIN"].includes(role) ? role : undefined,
+      // Soporte actúa con rol ADMIN en la sesión (lib/roles.js): se distingue por el rol de su cuenta.
+      ...(role === "SUPPORT" ? { actorRole: "ADMIN", actor: { is: { role: "SUPPORT" } } } : role === "ADMIN" ? { actorRole: "ADMIN", NOT: { actor: { is: { role: "SUPPORT" } } } } : { actorRole: ["VENDOR", "CUSTOMER", "VENDOR_STAFF"].includes(role) ? role : undefined }),
       vendorId: vendorId ? String(vendorId) : undefined,
       action: action ? String(action) : undefined,
       ...(before && !Number.isNaN(before.getTime()) ? { createdAt: { lt: before } } : {}),
@@ -3226,7 +3265,7 @@ export async function listActivityLog(req, res) {
         : {}),
     },
     include: {
-      actor: { select: { fullName: true, email: true } },
+      actor: { select: { fullName: true, email: true, role: true } },
       vendor: { select: { companyName: true, slug: true } },
     },
     orderBy: { createdAt: "desc" },

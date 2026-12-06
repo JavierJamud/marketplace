@@ -14,7 +14,7 @@ import { releaseVendorSlugData } from "./vendorSlug.js";
 // criterio de anonimizado en los 3 roles por consistencia. El email se
 // reescribe para liberar la columna @unique para un futuro registro nuevo.
 // `record`: cómo se eliminó, para el admin. source: CUSTOMER_REQUEST (lo pidió el cliente), ADMIN (un admin, al momento),
-// ADMIN_PENDING (eliminación pendiente de una tienda que venció), MODERATION (reportes confirmados), ADMIN_MERGE (unida con
+// ADMIN_PENDING (eliminación pendiente de una tienda que venció), MODERATION (reportes confirmados), INACTIVITY (3 meses sin actividad), UNPAID (cuenta sin primer pago), ADMIN_MERGE (unida con
 // la cuenta de su tienda; herramienta retirada el 2026-10-30, quedan los registros viejos). byId: el admin, si hubo.
 export async function finalizeUserDeletion(userId, record = {}) {
   const user = await prisma.user.findUnique({
@@ -71,7 +71,7 @@ export async function finalizeUserDeletion(userId, record = {}) {
   ]);
 
   if (user.vendor) {
-    const how = { CUSTOMER_REQUEST: "a pedido de su dueño", ADMIN: "por un administrador", ADMIN_PENDING: "al vencer la eliminación pendiente", MODERATION: "por moderación (reportes confirmados)" }[record.source] ?? "";
+    const how = { CUSTOMER_REQUEST: "a pedido de su dueño", ADMIN: "por un administrador", ADMIN_PENDING: "al vencer la eliminación pendiente", MODERATION: "por moderación (reportes confirmados)", INACTIVITY: "sola, por 3 meses sin actividad", UNPAID: "sola, por no pagar su plan en el plazo" }[record.source] ?? "";
     await logVendorLifecycle({
       vendorId: user.vendor.id,
       actorId: record.byId ?? user.id,

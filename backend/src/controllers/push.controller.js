@@ -67,7 +67,7 @@ export async function getPreferences(req, res) {
   const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { role: true, pushMuted: true } });
   if (!user) throw new AppError("No autenticado.", 401);
   const isVendor = user.role === "VENDOR" || (await prisma.vendorStaff.count({ where: { userId: req.user.id } })) > 0;
-  const audiences = user.role === "ADMIN" ? ["ADMIN", "BOTH"] : isVendor ? ["VENDOR", "BOTH"] : ["CLIENT"];
+  const audiences = user.role === "ADMIN" || user.role === "SUPPORT" ? ["ADMIN", "BOTH"] : isVendor ? ["VENDOR", "BOTH"] : ["CLIENT"];
   const categories = Object.entries(PUSH_CATEGORIES)
     .filter(([, c]) => audiences.includes(c.audience))
     .map(([id, c]) => ({ id, label: c.label, hint: c.hint, enabled: !user.pushMuted.includes(id) }));

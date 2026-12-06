@@ -44,6 +44,10 @@ import * as adminRankingAnomaliesController from "../controllers/adminRankingAno
 import * as partnersController from "../controllers/partners.controller.js";
 import * as partnerApps from "../controllers/partnerApplications.controller.js";
 import * as adminWhatsapp from "../controllers/adminWhatsapp.controller.js";
+import * as adminRefunds from "../controllers/adminRefunds.controller.js";
+import * as adminPayerAccount from "../controllers/adminPayerAccount.controller.js";
+import * as supportAgents from "../controllers/supportAgents.controller.js";
+import { supportScope } from "../middleware/supportScope.js";
 import { authenticate } from "../middleware/auth.js";
 import { requireRole } from "../middleware/requireRole.js";
 import { notifyVendorChoice } from "../middleware/notifyVendorChoice.js";
@@ -63,7 +67,8 @@ const partnerStatusCode = (req, res, next) => (req.body?.status !== undefined ? 
 const massEmailCode = requireActionCode("MASS_EMAIL");
 
 // Todo el módulo admin exige rol ADMIN (rechaza 403 a vendedor/cliente).
-router.use(authenticate, requireRole("ADMIN"), notifyVendorChoice);
+// Un agente de soporte (adminLevel SUPPORT) solo entra a las secciones de supportScope.js.
+router.use(authenticate, requireRole("ADMIN"), supportScope, notifyVendorChoice);
 // Cada cambio que el admin hace queda registrado con sección, motivo, IP y dispositivo (lib/adminAudit.js).
 router.use(adminAudit);
 
@@ -236,6 +241,18 @@ router.post("/vendors/:id/grant-business", requireActionCode("PLAN_CHANGE"), adm
 // pagos"): renovaciones de suscripción mientras la tienda ya está VERIFIED.
 router.get("/subscription-payments/pending", adminController.listPendingSubscriptionPayments);
 router.patch("/subscription-payments/:id/confirm", requireActionCode("PAYMENT_CONFIRM"), adminController.confirmSubscriptionRenewal);
+router.get("/subscription-payments", adminRefunds.listConfirmedPayments);
+router.get("/subscription-payments/:id/payer-account", adminPayerAccount.revealPaymentAccount);
+router.get("/verifications/:vendorId/payer-account", adminPayerAccount.revealVerificationAccount);
+router.get("/subscription-payments/:id/refund-quote", adminRefunds.getRefundQuote);
+router.post("/subscription-payments/:id/refund", requireActionCode("PAYMENT_REFUND"), adminRefunds.refundPayment);
+router.patch("/subscription-payments/:id/take", adminController.takeSubscriptionPayment);
+// Agentes de soporte: solo el administrador completo (fuera de la lista de supportScope.js).
+router.get("/support-agents", supportAgents.listSupportAgents);
+router.post("/support-agents", requireActionCode("SUPPORT_AGENT_MANAGE"), supportAgents.createSupportAgent);
+router.patch("/support-agents/:id", requireActionCode("SUPPORT_AGENT_MANAGE"), supportAgents.updateSupportAgent);
+router.delete("/support-agents/:id", requireActionCode("SUPPORT_AGENT_MANAGE"), supportAgents.deleteSupportAgent);
+router.patch("/subscription-payments/:id/reject", adminController.rejectSubscriptionPayment);
 
 // Bloque 153 (pedido explícito — "si se desea cambiar el nombre o algo o
 // responsable se debe enviar la solicitud al admin para prevenir fraudes").

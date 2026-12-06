@@ -142,6 +142,9 @@ export const planPatchSchema = z.object({
     .max(6, "Hasta 6 descuentos por plan.")
     .refine((a) => new Set(a.map((d) => d.months)).size === a.length, "Hay dos descuentos para la misma cantidad de meses.")
     .optional(),
+  // Descuento de la oferta de temporada (Navidad) por pagar 12 meses o más, en cada moneda.
+  promoDiscountCup: z.number().int().min(0, "No puede ser negativo.").max(90, "Hasta 90 %.").optional(),
+  promoDiscountUsd: z.number().int().min(0, "No puede ser negativo.").max(90, "Hasta 90 %.").optional(),
   // Arreglo = beneficios en texto libre (como siempre). Objeto = valores de las funciones del catálogo (contrato nuevo). Se
   // validan en buildPlanPatch según la forma que llegue.
   features: z.unknown().optional(),

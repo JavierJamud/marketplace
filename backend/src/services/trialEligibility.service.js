@@ -113,6 +113,9 @@ export async function isTrialChecklistComplete(vendorOrId) {
 export async function maybeAutoActivateTrial(vendorId) {
   // Un plan que el equipo dejó pendiente hasta que la tienda complete su cuenta se aplica en estos mismos puntos.
   const { applyPendingActivationIfReady } = await import("./pendingActivation.service.js");
+  // Tienda con el pago ya aprobado que esperaba solo sus datos obligatorios: sale al público y su plan empieza a contar.
+  const { activateWhenProfileComplete } = await import("./activation.service.js");
+  if (await activateWhenProfileComplete(vendorId).catch(() => false)) return true;
   if (await applyPendingActivationIfReady(vendorId).catch(() => false)) return true;
   const vendor = await loadVendorForChecklist(vendorId);
   if (!vendor) return false;

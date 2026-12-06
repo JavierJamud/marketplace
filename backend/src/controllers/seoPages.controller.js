@@ -47,6 +47,7 @@ const STATIC_PAGES = [
   ["/", 1.0, "daily"],
   ["/tiendas", 0.9, "daily"],
   ["/catalogo", 0.9, "daily"],
+  ["/mapa", 0.7, "daily"],
   ["/ventas-rapidas", 0.6, "daily"],
   ["/planes", 0.7, "weekly"],
   ["/faq", 0.7, "weekly"],
@@ -57,6 +58,7 @@ const STATIC_PAGES = [
   ["/socios/solicitar", 0.4, "monthly"],
   ["/terminos", 0.3, "yearly"],
   ["/privacidad", 0.3, "yearly"],
+  ["/reembolsos", 0.3, "yearly"],
 ];
 
 const SITEMAP_TTL_MS = 10 * 60 * 1000;

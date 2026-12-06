@@ -33,6 +33,8 @@ const ownerWrite = [requireRole("VENDOR"), requireVendorWrite()];
 const ownerAny = [requireRole("VENDOR"), requireVendorAccess()];
 
 router.get("/", publicCache(20_000, { skip: (req) => !!req.query.q }), vendorsController.listVendors);
+// Antes de "/:slug", que se tragaría "map" como si fuera una tienda.
+router.get("/map", publicCache(20_000), vendorsController.listMapVendors);
 // optionalAuth: quien ya tiene cuenta y termina de crear su tienda manda su sesión; sin ella su propio teléfono salía como
 // "de otra cuenta" y no podía continuar.
 router.post("/check-availability", registerRateLimit, optionalAuth, vendorsController.checkVendorAvailability);

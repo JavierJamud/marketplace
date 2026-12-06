@@ -13,8 +13,8 @@ export function LoginMenu() {
   const buttonRef = useRef(null);
   const panelId = useId();
   const location = useLocation();
-  const { plans } = usePlatformSettings();
-  const signupIsFree = plans.find((p) => p.isDefault)?.isFree === true;
+  const { plans, requirePaymentToActivate } = usePlatformSettings();
+  const signupIsFree = !requirePaymentToActivate && plans.find((p) => p.isDefault)?.isFree === true;
 
   useEffect(() => setOpen(false), [location.pathname, location.search]);
 

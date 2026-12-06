@@ -51,6 +51,9 @@ export function usePlatformSettings() {
     maxTablesByPlan: data?.maxTablesByPlan ?? {},
     // Días de la prueba gratis (los configura el admin en Suscripciones).
     trialDays: data?.trialDays ?? 30,
+    // Sin plan gratis: registro corto y pago antes de publicar. Lo enciende el admin en Activaciones.
+    requirePaymentToActivate: data?.requirePaymentToActivate === true,
+    activationReviewHours: data?.activationReviewHours ?? 24,
     // Planes: antes había 4 claves fijas con su nombre escrito acá ("Básico", "Premium"...) y un plan creado desde el admin
     // no tenía nombre. Ahora todo sale de la base: `plans` son las filas de /settings: completas para los públicos, el por
     // defecto, el de prueba y el plan propio de la tienda (todos para el admin); los demás ocultos llegan en versión mínima

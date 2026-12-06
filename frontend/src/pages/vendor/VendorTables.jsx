@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { Link, useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { QRCodeCanvas } from "qrcode.react";
@@ -635,7 +636,12 @@ export default function VendorTables() {
           />
         ))}
       </div>
-      {data && tableCount === 0 && <p className="text-body-md text-on-surface-variant">Todavía no agregaste ninguna mesa.</p>}
+      {data && tableCount === 0 && (
+        <div>
+          <p className="mb-3 text-body-md text-on-surface-variant">Todavía no agregaste ninguna mesa.</p>
+          <EmptyHelp title="¿Qué es una mesa con QR?">Cada mesa de tu local tiene su propio código QR. El cliente lo escanea con el teléfono, ve tu menú y pide desde su mesa; el pedido te llega con el número de mesa.</EmptyHelp>
+        </div>
+      )}
     </div>
   );
 }

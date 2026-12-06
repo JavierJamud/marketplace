@@ -17,6 +17,7 @@ import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 const PAGE_META = {
   terminos: { label: "Términos y condiciones", path: "/terminos" },
   privacidad: { label: "Política de privacidad", path: "/privacidad" },
+  reembolsos: { label: "Política de reembolso", path: "/reembolsos" },
 };
 
 function fmtDate(iso) {

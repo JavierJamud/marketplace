@@ -5,6 +5,7 @@ import toast from "../../lib/toast.jsx";
 import { User, FileText, Receipt, Check, Bot, UserCheck, CreditCard, Landmark, Clock, Eye, Archive, X, Pencil, Trash2, RotateCcw, ShieldCheck, HandCoins, ChevronDown } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { api } from "../../lib/api.js";
+import PayerAccount from "../../components/admin/PayerAccount.jsx";
 import { showPendingPlanToast } from "../../lib/pendingPlanToast.js";
 import { PrivateDocument } from "../../components/PrivateDocument.jsx";
 import { imgUrl } from "../../lib/imgUrl.js";
@@ -353,11 +354,13 @@ function RenewalsList() {
   });
 
   if (isLoading) return <PanelSkeleton />;
-  if (!data?.length) return <p className="text-body-md text-on-surface-variant">No hay renovaciones esperando confirmación.</p>;
+  // Los primeros pagos de tiendas nuevas tienen su propia cola (Activaciones).
+  const renewals = (data ?? []).filter((p) => !p.isActivation);
+  if (!renewals.length) return <p className="text-body-md text-on-surface-variant">No hay renovaciones esperando confirmación.</p>;
 
   return (
     <div className="flex flex-col gap-4">
-      {data.map((p) => (
+      {renewals.map((p) => (
         <div key={p.id} className="rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)] p-[22px]">
           <div className="mb-3 flex items-center gap-3">
             <VendorAvatar vendor={p.vendor} />
@@ -373,7 +376,7 @@ function RenewalsList() {
             </div>
             <div className="mt-1">Pagó: {p.payerName ?? "—"}</div>
             {p.paymentMethod === "CUP_TRANSFER" ? (
-              <div className="mt-1">Cuenta: {p.payerAccountNumber ?? "—"} · Teléfono: {p.payerPhone ?? "—"}</div>
+              <div className="mt-1">Cuenta: <PayerAccount value={p.payerAccountNumber} masked={p.payerAccountMasked} url={`/admin/subscription-payments/${p.id}/payer-account`} /> · Teléfono: {p.payerPhone ?? "—"}</div>
             ) : (
               p.proofUnavailable && (
                 <div className="mt-1">
@@ -970,7 +973,7 @@ export default function AdminVerifications() {
                   )}
                   {v.paymentMethod === "CUP_TRANSFER" ? (
                     <p className="mb-2 text-[12px] text-outline">
-                      Cuenta: <strong className="text-on-surface">{v.payerAccountNumber ?? "—"}</strong> · Teléfono:{" "}
+                      Cuenta: <strong className="text-on-surface"><PayerAccount value={v.payerAccountNumber} masked={v.payerAccountMasked} url={`/admin/verifications/${v.vendorId}/payer-account`} /></strong> · Teléfono:{" "}
                       <strong className="text-on-surface">{v.payerPhone ?? "—"}</strong>
                     </p>
                   ) : (

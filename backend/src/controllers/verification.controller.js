@@ -1,4 +1,5 @@
 import { mirrorInitialPayment } from "../lib/initialPayment.js";
+import { getActivationSettings, isPendingActivation, onPaymentSent, profileMissing } from "../services/activation.service.js";
 import { z } from "zod";
 import { readFile, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
@@ -43,6 +44,7 @@ import {
   planDisplayName,
   isPaidConfig,
   PLAN_KEY_PATTERN,
+  promoSummary,
 } from "../lib/planConfig.js";
 import { sendVerificationUpdateEmail } from "../lib/email.js";
 import { env } from "../config/env.js";
@@ -54,7 +56,7 @@ import { recordLocationSuggestions } from "../services/locationSuggestions.servi
 // adelanto el vendedor — el monto real (precio mensual × meses) se calcula
 // en cada punto que lo necesita, ver quotePlan en lib/planConfig.js (precio y descuento del plan elegido).
 const MIN_PAYMENT_MONTHS = 1;
-const MAX_PAYMENT_MONTHS = 24;
+const MAX_PAYMENT_MONTHS = 60;
 // Plan que una tienda puede elegir al pagar: cualquier clave con el formato de la base. Antes era una lista fija de 3 claves
 // y un plan creado por el admin no se podía pagar. Que exista, no esté archivado y se ofrezca lo comprueba assertOfferedPlan;
 // el gratis y el "por WhatsApp" se rechazan en quotePlan.
@@ -698,7 +700,7 @@ export async function getMySubscription(req, res) {
   const ownPlan = await getPlanConfig(vendor.planType);
   // Un plan sin insignia que se cobra (el Básico cuando deja de ser gratis) también tiene suscripción, sin verificación.
   const paysWithoutBadge = !!ownPlan && !ownPlan.isFree && !ownPlan.contactOnly && !ownPlan.grantsBadge;
-  const relevant = paysWithoutBadge || vendor.verificationStatus === "VERIFIED" || (["PAYMENT_FAILED", "SUSPENDED", "PLAN_ENDED"].includes(vendor.verificationStatus) && (vendor.stripeCustomerId || vendor.nextPaymentDueDate));
+  const relevant = isPendingActivation(vendor) || !!vendor.planChoiceDueAt || paysWithoutBadge || vendor.verificationStatus === "VERIFIED" || (["PAYMENT_FAILED", "SUSPENDED", "PLAN_ENDED"].includes(vendor.verificationStatus) && (vendor.stripeCustomerId || vendor.nextPaymentDueDate));
   if (!relevant) return res.json({ subscription: null });
 
   const [plan, lastConfirmed, pending, history, firstVerified, card, allPlans] = await Promise.all([
@@ -742,8 +744,15 @@ export async function getMySubscription(req, res) {
       paymentProofReceived: !!pending.proofUrl,
       paymentProofUnavailable: pending.proofUnavailable,
       paymentClaimedAt: pending.claimedAt,
+      rejectReason: pending.claimedAt ? null : pending.rejectReason,
+      rejectedAt: pending.claimedAt ? null : pending.rejectedAt,
     };
   }
+  const activationSettings = await getActivationSettings();
+  // Pago aprobado y tienda oculta hasta completar los datos obligatorios: se le dice exactamente qué le falta.
+  const missingProfile = vendor.activationStatus === "AWAITING_PROFILE" ? (await profileMissing(vendor.id)).map((m) => ({ key: m.key, label: m.label })) : [];
+  // Pagos ya aprobados que empiezan cuando termine lo que tiene hoy (renovación adelantada): se muestran como programados.
+  const scheduled = history.filter((h) => h.periodStart && new Date(h.periodStart) > new Date()).map((h) => ({ id: h.id, months: h.months, planName: nameOf(paymentPlanOf(h.planType)), periodStart: h.periodStart, periodEnd: h.periodEnd }));
 
   res.json({
     subscription: {
@@ -778,6 +787,11 @@ export async function getMySubscription(req, res) {
       cardPricePerMonthUsd: plan?.priceUsd ?? null,
       priceCup: plan?.priceCup ?? null,
       pendingRenewal,
+      // Estado de una tienda nueva (AWAITING_PAYMENT, IN_REVIEW) o ACTIVE; la vigencia es una fecha fija: la de `periodEnd`.
+      activation: { status: vendor.activationStatus, requestedAt: vendor.activationRequestedAt, activatedAt: vendor.activatedAt, reviewHours: activationSettings.reviewHours, expiredAt: vendor.planExpiredAt, missing: missingProfile },
+      // Días para elegir un plan al terminar la prueba gratis (subscriptionExpiry.service.js): null si no aplica.
+      planChoice: vendor.planChoiceDueAt && activationSettings.required ? { dueAt: vendor.planChoiceDueAt, daysLeft: Math.max(0, Math.ceil((new Date(vendor.planChoiceDueAt).getTime() - Date.now()) / 86400000)), promo: promoSummary(allPlans) } : null,
+      scheduled,
       history: history.map((h) => ({
         id: h.id,
         paymentMethod: h.paymentMethod,
@@ -815,6 +829,12 @@ async function renewalPlanFor(vendor, requested, { allowArchivedPending = false 
   const target = requested ?? vendor.planType;
   const targetConfig = await getPlanConfig(target);
   if (!targetConfig) throw new AppError("Ese plan no existe.", 400);
+  // Tienda nueva sin activar: elige cualquier plan que se venda y que se pueda pagar en línea (el plan "por WhatsApp" y el
+  // gratis los rechaza quotePlan). Aún no tiene un plan propio que renovar.
+  if (isPendingActivation(vendor)) {
+    if (!allowArchivedPending) await assertOfferedPlan(target, null);
+    return target;
+  }
   if (!allowArchivedPending) {
     if (targetConfig.archivedAt) throw new AppError(`El plan ${targetConfig.displayName} ya no se ofrece. Elige otro plan.`, 409);
     if (target !== vendor.planType) await assertOfferedPlan(target, vendor);
@@ -985,6 +1005,7 @@ export async function claimRenewalPayment(req, res) {
     }`,
     vendor.id
   );
+  await onPaymentSent(vendor.id, updated).catch((err) => console.error("[activation] aviso al equipo:", err.message));
   logActivity({
     actorId: req.user.id,
     actorRole: actorRoleForVendorAction(req),
@@ -1142,6 +1163,12 @@ async function handleRenewalCheckoutCompleted(session) {
     data: { stripePaidAt: new Date(), stripePaymentIntentId: session.payment_intent ?? null },
   });
   if (await canPayRenewal(payment.vendor, payment.planType)) {
+    // Tienda nueva sin activar: lo cobrado en Stripe ya es el comprobante, no hace falta subir captura. Pasa directo a revisión.
+    if (isPendingActivation(payment.vendor)) {
+      const sent = await prisma.subscriptionPayment.update({ where: { id: payment.id }, data: { claimedAt: new Date(), proofUnavailable: true, payerName: payment.vendor.ownerName ?? payment.vendor.companyName } });
+      await onPaymentSent(payment.vendorId, sent).catch((err) => console.error("[activation] aviso al equipo:", err.message));
+      return;
+    }
     await notifyRenewalStripePaid(payment);
     return;
   }

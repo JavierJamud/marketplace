@@ -24,6 +24,7 @@ const Shop = lazyRetry(() => import("./pages/public/Shop.jsx"));
 const Product = lazyRetry(() => import("./pages/public/Product.jsx"));
 const Store = lazyRetry(() => import("./pages/public/Store.jsx"));
 const Stores = lazyRetry(() => import("./pages/public/Stores.jsx"));
+const MapPage = lazyRetry(() => import("./pages/public/MapPage.jsx"));
 const QuickSaleListings = lazyRetry(() => import("./pages/public/QuickSaleListings.jsx"));
 const QuickSaleDetail = lazyRetry(() => import("./pages/public/QuickSaleDetail.jsx"));
 const Cart = lazyRetry(() => import("./pages/public/Cart.jsx"));
@@ -32,6 +33,7 @@ const Checkout = lazyRetry(() => import("./pages/public/Checkout.jsx"));
 const Account = lazyRetry(() => import("./pages/public/Account.jsx"));
 const TableOrder = lazyRetry(() => import("./pages/public/TableOrder.jsx"));
 const Terms = lazyRetry(() => import("./pages/public/Terms.jsx"));
+const Refunds = lazyRetry(() => import("./pages/public/Refunds.jsx"));
 const Privacy = lazyRetry(() => import("./pages/public/Privacy.jsx"));
 const Faq = lazyRetry(() => import("./pages/public/Faq.jsx"));
 const Ayuda = lazyRetry(() => import("./pages/public/Ayuda.jsx"));
@@ -62,6 +64,7 @@ const PosBoard = lazyRetry(() => import("./pages/pos/PosBoard.jsx"));
 const VendorTables = lazyRetry(() => import("./pages/vendor/VendorTables.jsx"));
 const VendorVerification = lazyRetry(() => import("./pages/vendor/VendorVerification.jsx"));
 const PagoManual = lazyRetry(() => import("./pages/vendor/PagoManual.jsx"));
+const VendorActivation = lazyRetry(() => import("./pages/vendor/VendorActivation.jsx"));
 const VendorChat = lazyRetry(() => import("./pages/vendor/VendorChat.jsx"));
 const VendorReviews = lazyRetry(() => import("./pages/vendor/VendorReviews.jsx"));
 const VendorSettings = lazyRetry(() => import("./pages/vendor/VendorSettings.jsx"));
@@ -89,6 +92,8 @@ const AdminKnowledge = lazyRetry(() => import("./pages/admin/AdminKnowledge.jsx"
 const AdminReviews = lazyRetry(() => import("./pages/admin/AdminReviews.jsx"));
 const AdminCampaigns = lazyRetry(() => import("./pages/admin/AdminCampaigns.jsx"));
 const AdminSubscriptions = lazyRetry(() => import("./pages/admin/AdminSubscriptions.jsx"));
+const AdminActivations = lazyRetry(() => import("./pages/admin/AdminActivations.jsx"));
+const AdminSupportAgents = lazyRetry(() => import("./pages/admin/AdminSupportAgents.jsx"));
 const AdminAnnouncements = lazyRetry(() => import("./pages/admin/AdminAnnouncements.jsx"));
 const AdminSettings = lazyRetry(() => import("./pages/admin/AdminSettings.jsx"));
 const AdminAssistant = lazyRetry(() => import("./pages/admin/AdminAssistant.jsx"));
@@ -228,6 +233,7 @@ export default function App() {
         <Route path="/producto/:vendorSlug/:productSlug" element={<Product />} />
         <Route path="/tienda/:slug" element={<Store />} />
         <Route path="/tiendas" element={<Stores />} />
+        <Route path="/mapa" element={<MapPage />} />
         <Route path="/ventas-rapidas" element={<QuickSaleListings />} />
         <Route path="/ventas-rapidas/:id" element={<QuickSaleDetail />} />
         <Route path="/carrito" element={<Cart />} />
@@ -255,6 +261,7 @@ export default function App() {
         <Route path="/vender" element={<VenderRedirect />} />
         <Route path="/mesa/:qrToken" element={<TableOrder />} />
         <Route path="/terminos" element={<Terms />} />
+        <Route path="/reembolsos" element={<Refunds />} />
         <Route path="/privacidad" element={<Privacy />} />
         <Route path="/faq" element={<Faq />} />
         <Route path="/ayuda" element={<Ayuda />} />
@@ -337,6 +344,7 @@ export default function App() {
         <Route path="mesas" element={<VendorTables />} />
         <Route path="verificacion" element={<VendorVerification />} />
         <Route path="pago-manual" element={<PagoManual />} />
+        <Route path="activar" element={<VendorActivation />} />
         <Route path="mensajes" element={<VendorChat />} />
         <Route path="resenas" element={<VendorReviews />} />
         <Route path="reportes" element={<VendorFraudReports />} />
@@ -387,6 +395,8 @@ export default function App() {
         <Route path="mensajes/:vendorId" element={<AdminChat />} />
         <Route path="campanas" element={<AdminCampaigns />} />
         <Route path="suscripciones" element={<AdminSubscriptions />} />
+        <Route path="activaciones" element={<AdminActivations />} />
+        <Route path="soporte" element={<AdminSupportAgents />} />
         <Route path="ofertas" element={<AdminOffers />} />
         <Route path="socios-api" element={<AdminPartners />} />
         <Route path="codigos-descuento" element={<AdminDiscountCodes />} />

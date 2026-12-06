@@ -24,6 +24,7 @@ const ROLE_FILTERS = [
   { value: "CUSTOMER", label: "Clientes" },
   { value: "VENDOR_STAFF", label: "Equipos" },
   { value: "ADMIN", label: "Administración" },
+  { value: "SUPPORT", label: "Soporte" },
 ];
 
 const ROLE_LABEL = { VENDOR: "Vendedor", VENDOR_STAFF: "Equipo de la tienda", ADMIN: "Admin", CUSTOMER: "Cliente" };
@@ -64,7 +65,7 @@ function LogRow({ log }) {
           <span className="flex flex-wrap items-center gap-1.5 text-[13px] text-on-surface">
             <span className="font-bold">{log.actor?.fullName ?? log.actor?.email ?? "Cuenta eliminada"}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${log.actorRole === "VENDOR" ? "bg-secondary-container text-on-secondary-container" : log.actorRole === "ADMIN" ? "bg-tertiary-accent/10 text-tertiary" : "bg-surface-container text-on-surface-variant"}`}>
-              {ROLE_LABEL[log.actorRole] ?? "Cliente"}
+              {log.actorRole === "ADMIN" && log.actor?.role === "SUPPORT" ? "Soporte" : ROLE_LABEL[log.actorRole] ?? "Cliente"}
             </span>
             {log.vendor && <span className="text-[11.5px] text-outline">· {log.vendor.companyName}</span>}
           </span>

@@ -35,9 +35,9 @@ function SocialLink({ href, label, Icon }) {
 }
 
 export function Footer() {
-  const { siteName, logoUrl, whatsappUrl, instagramUrl, facebookUrl, pwaEnabled, plans } = usePlatformSettings();
+  const { siteName, logoUrl, whatsappUrl, instagramUrl, facebookUrl, pwaEnabled, plans, requirePaymentToActivate } = usePlatformSettings();
   // "Gratis" solo si el plan por defecto (el de las tiendas nuevas) lo es: el admin puede cobrarlo.
-  const signupIsFree = plans.find((p) => p.isDefault)?.isFree === true;
+  const signupIsFree = !requirePaymentToActivate && plans.find((p) => p.isDefault)?.isFree === true;
   const storeAccess = useStoreAccess();
   return (
     <footer className="rounded-t-[28px] bg-primary">
@@ -82,6 +82,7 @@ export function Footer() {
               <div className="flex flex-col md:gap-2.5">
                 <Link to="/catalogo" className={LINK}>Catálogo</Link>
                 <Link to="/tiendas" className={LINK}>Tiendas</Link>
+                <Link to="/mapa" className={LINK}>Mapa de negocios</Link>
                 <Link to="/tiendas?isRestaurant=true" className={LINK}>Menú QR restaurantes</Link>
                 <Link to="/ventas-rapidas" className={LINK}>Ventas rápidas</Link>
                 <Link to="/rastrear-pedido" className={LINK}>Rastrear pedido</Link>
@@ -106,6 +107,7 @@ export function Footer() {
               <Link to="/contacto" className={LINK}>Contacto</Link>
               <Link to="/terminos" className={LINK}>Términos y condiciones</Link>
               <Link to="/privacidad" className={LINK}>Política de privacidad</Link>
+              <Link to="/reembolsos" className={LINK}>Política de reembolso</Link>
             </div>
           </nav>
         </div>

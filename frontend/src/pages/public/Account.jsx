@@ -1,4 +1,5 @@
 import { clientInfo } from "../../lib/clientInfo.js";
+import { MapPinField, MAP_PIN_WARNING } from "../../components/map/MapPinField.jsx";
 import { ComboSelect } from "../../components/ui/ComboSelect.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -123,7 +124,8 @@ function BrandStat({ value, label }) {
 const SHELL_COPY = {
   customer: {
     headline: "El marketplace de Cuba, cerca de ti.",
-    subtitle: "Compra a tiendas locales por WhatsApp o abre tu propia tienda gratis. Pagas solo si quieres verificarte.",
+    subtitle: "Compra a tiendas locales por WhatsApp o abre tu propia tienda en Baznova.",
+    subtitleFree: "Compra a tiendas locales por WhatsApp o abre tu propia tienda gratis. Pagas solo si quieres verificarte.",
     showStats: true,
   },
   vendor: {
@@ -276,7 +278,9 @@ function ActiveSessionNotice({ user, mode, onLogout }) {
 
 // `badge`: recuerda arriba si es la cuenta de cliente o la de vendedor (la pantalla principal pone la suya).
 function AccountShell({ mode = "customer", badge = true, children }) {
-  const { siteName, logoUrl } = usePlatformSettings();
+  const { siteName, logoUrl, plans, requirePaymentToActivate } = usePlatformSettings();
+  // "Gratis" solo si el plan con el que nace una tienda lo es y el admin no exige pagar antes de activar.
+  const freeSignup = !requirePaymentToActivate && plans.find((p) => p.isDefault)?.isFree === true;
   // Cifras reales (backend getPublicStats): países activos en el admin y categorías para abrir tiendas y comprar.
   const { data: stats } = useQuery({ queryKey: ["public-stats"], queryFn: async () => (await api.get("/settings/stats")).data, staleTime: 5 * 60 * 1000 });
   const copy = SHELL_COPY[mode];
@@ -297,7 +301,7 @@ function AccountShell({ mode = "customer", badge = true, children }) {
           <span className="font-display text-lg font-bold text-white">{siteName}</span>
         </Link>
         <h1 className="mb-4 max-w-md font-display text-headline-lg font-extrabold leading-tight text-white">{copy.headline}</h1>
-        <p className="mb-8 max-w-sm text-body-md text-white/60">{copy.subtitle}</p>
+        <p className="mb-8 max-w-sm text-body-md text-white/60">{freeSignup && copy.subtitleFree ? copy.subtitleFree : copy.subtitle}</p>
         {copy.showStats && (
           <div className="flex gap-8">
             <BrandStat value={stats?.countries ?? "…"} label={stats?.countries === 1 ? "país" : "países"} />
@@ -430,6 +434,8 @@ const emptyStoreForm = {
   // Solo se pide cuando no hay un municipio real con el que ubicar la tienda
   // (ver LocationPicker.computeLocationStatus).
   companyAddress: "",
+  // Pin del mapa (opcional): { lat, lng } o null.
+  mapPin: null,
   businessCategoryId: "",
   isRestaurant: false,
   tableCount: "",
@@ -487,7 +493,7 @@ export default function Account({ mode = "customer" }) {
   const accountType = mode === "vendor" ? "vendor" : "customer";
   // Bloque 170: se puede declarar cualquier número de mesas; el plan por defecto (el de toda tienda nueva) solo decide
   // cuántas se muestran, y aquí se avisa. El plan y su tope salen de la misma consulta (/settings).
-  const { maxTablesByPlan, defaultPlanKey, defaultPlanName } = usePlatformSettings();
+  const { maxTablesByPlan, defaultPlanKey, defaultPlanName, requirePaymentToActivate } = usePlatformSettings();
   const maxTables = defaultPlanKey ? maxTablesByPlan?.[defaultPlanKey] ?? null : null;
   const startPlanText = defaultPlanName ? `Con el plan ${defaultPlanName}` : "Con tu plan inicial";
   const tablesLimitText =
@@ -620,7 +626,9 @@ export default function Account({ mode = "customer" }) {
   // tienda, redundantes entre sí); el del cliente sigue siendo su propia
   // ubicación.
   // Bloque 293: la tienda se registra en 4 pasos (datos, contraseña, tienda, ubicación) para que el formulario no sea tan largo.
-  const totalSteps = accountType === "vendor" ? 4 : 3;
+  // Sin plan gratis el registro de la tienda es corto (sin el paso de ubicación): dónde opera y la dirección se piden al completar la tienda, después del pago.
+  const shortSignup = accountType === "vendor" && requirePaymentToActivate;
+  const totalSteps = accountType === "vendor" && !shortSignup ? 4 : 3;
 
   // Bloque 244: los selectores de país → provincia → municipio (y el texto
   // manual cuando no aparece el suyo) viven en LocationPicker, compartido por
@@ -878,11 +886,11 @@ export default function Account({ mode = "customer" }) {
     // dirección cuando hace falta) la valida LocationPicker y reporta su estado
     // en locStatus — igual para el cliente y para la tienda. Lo escrito a
     // mano es válido: llega al admin como solicitud para revisar.
-    if (locStatus.error) {
+    if (!shortSignup && locStatus.error) {
       toast.error(locStatus.error);
       return;
     }
-    if (locStatus.needsAddress && !(accountType === "customer" ? form.address : storeForm.companyAddress).trim()) {
+    if (!shortSignup && locStatus.needsAddress && !(accountType === "customer" ? form.address : storeForm.companyAddress).trim()) {
       toast.error(accountType === "customer" ? "Indica tu dirección." : "Indica la dirección de tu tienda.");
       return;
     }
@@ -969,22 +977,27 @@ export default function Account({ mode = "customer" }) {
       whatsapp: form.phone,
       email: form.email,
       companyAddress: storeForm.companyAddress.trim() || undefined,
+      latitude: storeForm.mapPin ? Number(storeForm.mapPin.lat.toFixed(6)) : undefined,
+      longitude: storeForm.mapPin ? Number(storeForm.mapPin.lng.toFixed(6)) : undefined,
       isRestaurant: storeForm.isRestaurant,
       tableCount: storeForm.isRestaurant ? Number(storeForm.tableCount) : undefined,
       businessCategoryId: storeForm.businessCategoryId,
       // Bloque 114: countryId siempre real (nunca "otro país");
       // provinceId/municipalityId solo con Cuba, stateOther solo con
       // cualquier otro país real.
-      locations: [
-        {
-          countryId: storeForm.countryId || undefined,
-          countryOther: storeForm.countryOther.trim() || undefined,
-          provinceId: storeForm.provinceId || undefined,
-          municipalityId: storeForm.municipalityId || undefined,
-          municipalityOther: storeForm.municipalityOther.trim() || undefined,
-          stateOther: storeForm.stateOther.trim() || undefined,
-        },
-      ],
+      // Registro corto: sin ubicación todavía (se pide al completar la tienda, después del pago).
+      locations: shortSignup
+        ? []
+        : [
+            {
+              countryId: storeForm.countryId || undefined,
+              countryOther: storeForm.countryOther.trim() || undefined,
+              provinceId: storeForm.provinceId || undefined,
+              municipalityId: storeForm.municipalityId || undefined,
+              municipalityOther: storeForm.municipalityOther.trim() || undefined,
+              stateOther: storeForm.stateOther.trim() || undefined,
+            },
+          ],
     });
     // La cuenta ya tiene tienda: se vuelve a leer para que el panel no la mande de nuevo a crearla (needsStore).
     await refetch();
@@ -998,6 +1011,12 @@ export default function Account({ mode = "customer" }) {
   }
 
   async function finishVendorSignup() {
+    // Sin plan gratis: la tienda nace sin activar y lo que sigue es elegir el plan y pagar (con el plan que ya miró en /planes, si lo hay).
+    if (requirePaymentToActivate) {
+      toast.success("¡Tu cuenta está lista!", "Elige tu plan y paga para activar tu tienda.");
+      navigate(`/vendedor/activar${chosenPlanKey ? `?plan=${encodeURIComponent(chosenPlanKey)}` : ""}`);
+      return;
+    }
     // La tienda ya existe: lo que sigue depende del plan elegido en /planes. La lista de planes casi siempre ya está en
     // caché; si no, se pide aquí. Si tampoco llega, con un plan elegido se va a la verificación (esa pantalla ignora una
     // clave que no sea de pago) y sin plan, al panel. Nada de esto debe hacer fallar el alta: la tienda ya se creó.
@@ -1594,12 +1613,12 @@ export default function Account({ mode = "customer" }) {
               {completingStore ? "Termina de crear tu tienda" : mode === "vendor" ? `Crea tu tienda en ${siteName}` : `Crea tu cuenta ${siteName}`}
             </h1>
             <p className="mb-4 text-label-sm text-outline">
-              {completingStore ? `Paso ${step - 2} de 2 · cuenta ${form.email}` : `Paso ${step} de ${totalSteps}`}
+              {completingStore ? `Paso ${step - 2} de ${totalSteps - 2} · cuenta ${form.email}` : `Paso ${step} de ${totalSteps}`}
             </p>
             <div className="mb-6 h-1.5 w-full overflow-hidden rounded-full bg-surface-container">
               <div
                 className="h-full rounded-full bg-secondary-container transition-all duration-300"
-                style={{ width: `${completingStore ? ((step - 2) / 2) * 100 : (step / totalSteps) * 100}%` }}
+                style={{ width: `${completingStore ? ((step - 2) / (totalSteps - 2)) * 100 : (step / totalSteps) * 100}%` }}
               />
             </div>
             <form onSubmit={goNext} className="space-y-4">
@@ -1707,7 +1726,9 @@ export default function Account({ mode = "customer" }) {
                 <div key="step-3" className="animate-step-in space-y-4">
                   <h2 className="text-title-lg font-bold text-on-surface">Tu tienda</h2>
                   <p className="text-label-md text-on-surface-variant">
-                    Tu tienda se crea al terminar el registro. Tus clientes la verán cuando publiques tu primer producto.
+                    {shortSignup
+                      ? "Solo lo básico para crear tu cuenta. Después eliges tu plan y pagas; cuando el equipo apruebe el pago completas los datos de tu tienda (dónde vendes, tu documento y tu logo) y sale al público."
+                      : "Tu tienda se crea al terminar el registro. Tus clientes la verán cuando publiques tu primer producto."}
                   </p>
                   <Input
                     label="Nombre de la tienda (público)"
@@ -1811,6 +1832,11 @@ export default function Account({ mode = "customer" }) {
                     }}
                     addressLabel="Dirección de la tienda"
                   />
+                  <div className="mt-4">
+                    <p className="mb-1 text-[13px] font-bold text-on-surface">Ubicación en el mapa <span className="font-normal text-outline">(opcional)</span></p>
+                    <p className="mb-2 text-[12px] text-on-surface-variant">{MAP_PIN_WARNING}</p>
+                    <MapPinField value={storeForm.mapPin} onChange={(mapPin) => setStoreForm((prev) => ({ ...prev, mapPin }))} />
+                  </div>
                 </div>
               )}
 

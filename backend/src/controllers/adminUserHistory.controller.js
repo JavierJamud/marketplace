@@ -11,6 +11,8 @@ const SOURCE_LABEL = {
   ADMIN: "La eliminó un administrador",
   ADMIN_PENDING: "Venció la eliminación pendiente que puso un administrador",
   MODERATION: "Por reportes confirmados (moderación)",
+  INACTIVITY: "Se eliminó sola por 3 meses sin actividad",
+  UNPAID: "Se eliminó sola por no pagar su plan en el plazo",
   ADMIN_MERGE: "Un administrador la unió con la cuenta de su tienda",
 };
 const REPORT_STATUS = {

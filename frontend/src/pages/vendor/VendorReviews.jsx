@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -148,6 +149,7 @@ export default function VendorReviews() {
         <div className="max-w-[640px] rounded-2xl border border-surface-container-high bg-surface-container-lowest py-16 text-center text-body-md text-on-surface-variant">
           <MessageSquare className="mx-auto mb-3 h-8 w-8 text-outline-variant" />
           Todavía no tienes reseñas.
+          <EmptyHelp title="¿Qué es una reseña?" className="mt-4">Es la opinión que deja un cliente después de recibir su pedido: estrellas y un comentario. Se muestran en tu tienda y ayudan a que otros confíen en ti. Desde aquí puedes responderlas.</EmptyHelp>
         </div>
       )}
 

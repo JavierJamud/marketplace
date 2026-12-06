@@ -27,6 +27,11 @@ export function staticSeoFor(path, siteName) {
       description: `Directorio de tiendas locales y restaurantes de Cuba por provincia y tipo de negocio. Encuentra tiendas verificadas cerca de ti y haz tu pedido en ${n}.`,
       keywords: [...common, "directorio de tiendas Cuba", "tiendas por provincia", "restaurantes en Cuba", "negocios locales Cuba"],
     },
+    "/mapa": {
+      title: `Mapa de negocios en Cuba | ${n}`,
+      description: `Encuentra tiendas y restaurantes de Cuba cerca de ti en el mapa de ${n}. Filtra por tipo de negocio y abre su tienda para pedir.`,
+      keywords: [...common, "mapa de negocios Cuba", "negocios cerca de mí", "tiendas cerca de mí", "restaurantes cerca de mí"],
+    },
     "/catalogo": {
       title: `Catálogo de productos en Cuba | ${n}`,
       description: `Explora productos de tiendas locales de Cuba: alimentos, ropa, tecnología, hogar, belleza y más. Compara precios y pide directo a la tienda en ${n}.`,
@@ -67,6 +72,11 @@ export function staticSeoFor(path, siteName) {
       title: `Política de privacidad | ${n}`,
       description: `Cómo ${n} recopila, usa y protege tus datos personales: cookies, inteligencia artificial, verificación de tiendas, tus derechos y declaración de datos para tiendas de aplicaciones.`,
       keywords: ["política de privacidad", "protección de datos", "privacidad"],
+    },
+    "/reembolsos": {
+      title: `Política de reembolso | ${n}`,
+      description: `Cuándo y cómo se devuelve lo que una tienda pagó por su plan en ${n}: pagos sin empezar, primeras 48 horas y meses prepagados.`,
+      keywords: ["política de reembolso", "reembolso de planes", "devolución"],
     },
     "/api-socios": {
       title: `API para socios y sitios web | ${n}`,

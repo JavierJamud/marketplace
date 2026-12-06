@@ -28,6 +28,7 @@ import { resolvePersonRegistrationLocation } from "../services/registrationLocat
 import { recordLocationSuggestions } from "../services/locationSuggestions.service.js";
 import { TRUSTED_DEVICE_TTL_MS, isSessionIdle, revokeSession, IDLE_MESSAGE } from "../lib/sessionPolicy.js";
 import { emailTakenInRealm, findAccountByEmail, realmForContext, realmForRole } from "../lib/accountRealm.js";
+import { adminLevelOf, effectiveRole, isStaffRole } from "../lib/roles.js";
 
 // Formulario de ingreso que se usó. Cliente y vendedor son cuentas separadas (lib/accountRealm.js): cada formulario busca
 // solo en su lado, aunque la misma persona tenga las dos cuentas con el mismo correo. Sin valor = /cuenta (cliente).
@@ -97,7 +98,7 @@ async function createSession(user, browserId, userAgent = null) {
     },
   });
 
-  const accessToken = jwt.sign({ sub: user.id, role: user.role, sid: session.id }, env.jwtSecret, { expiresIn: "1h" });
+  const accessToken = jwt.sign({ sub: user.id, role: effectiveRole(user.role), lvl: adminLevelOf(user.role) ?? undefined, sid: session.id }, env.jwtSecret, { expiresIn: "1h" });
   // Cada entrada de un usuario del equipo queda registrada (dónde y cuándo), para que el dueño pueda supervisarla.
   if (user.role === "VENDOR_STAFF") {
     void prisma.vendorStaff.findUnique({ where: { userId: user.id }, select: { vendorId: true } }).then((staff) => {
@@ -147,7 +148,7 @@ function publicUser(user) {
     ...rest
   } = user;
   // Bloque 273: el panel solo necesita saber SI tiene activada la app autenticadora.
-  return { ...rest, totpEnabled: !!user.totpEnabledAt };
+  return { ...rest, role: effectiveRole(user.role), adminLevel: adminLevelOf(user.role), totpEnabled: !!user.totpEnabledAt };
 }
 
 // Cuenta de vendedor que todavía no creó su tienda (se cortó el registro después de verificar el correo): la pantalla de
@@ -230,7 +231,12 @@ export async function register(req, res) {
   // Bloque 113: valida el país/provincia/municipio ANTES de mandar ningún
   // código — un dato mal armado nunca debe llegar a ocupar un envío de
   // correo real.
-  const location = await resolvePersonRegistrationLocation({
+  // Registro corto de una tienda (sin plan gratis): no pide ubicación; el país es el del teléfono y el resto se completa después del pago.
+  const site = forStore ? await prisma.siteSettings.findFirst({ select: { requirePaymentToActivate: true } }) : null;
+  const shortStoreSignup = !!site?.requirePaymentToActivate && !data.registrationCountryId && !data.registrationCountryOther;
+  const location = shortStoreSignup
+    ? { registrationCountryId: phoneCountry.id, registrationCountryOther: null, provinceId: null, municipalityId: null, municipalityOther: null, stateOther: null, address: null, suggestions: [] }
+    : await resolvePersonRegistrationLocation({
     countryId: data.registrationCountryId,
     countryOther: data.registrationCountryOther,
     provinceId: data.provinceId,
@@ -400,7 +406,7 @@ const loginSchema = z.object({
 // login separado. Ambos roles son "de vendedor" a los ojos de este check.
 // Cada formulario ya busca solo en su lado (findAccountByEmail); esto separa los roles dentro del lado de negocio.
 function assertRoleMatchesContext(user, context) {
-  if (context === "admin" && user.role !== "ADMIN") throw new AppError("Esta cuenta no tiene permisos de administrador.", 401);
+  if (context === "admin" && !isStaffRole(user.role)) throw new AppError("Esta cuenta no tiene permisos de administrador.", 401);
   if (context === "partner" && user.role !== "PARTNER") throw new AppError("Esta cuenta no es de un socio de la API.", 401);
   if (context === "vendor" && user.role !== "VENDOR" && user.role !== "VENDOR_STAFF") throw new AppError("Esta cuenta no es de vendedor.", 401);
   if (realmForContext(context) === "customer" && user.role !== "CUSTOMER") throw new AppError("Esta cuenta no es de cliente.", 401);
@@ -675,7 +681,7 @@ export async function refresh(req, res) {
     data: { lastUsedAt: new Date(), expiresAt: new Date(Date.now() + TRUSTED_DEVICE_TTL_MS) },
   });
 
-  const accessToken = jwt.sign({ sub: user.id, role: user.role, sid: session.id }, env.jwtSecret, { expiresIn: "1h" });
+  const accessToken = jwt.sign({ sub: user.id, role: effectiveRole(user.role), lvl: adminLevelOf(user.role) ?? undefined, sid: session.id }, env.jwtSecret, { expiresIn: "1h" });
   res.json({ accessToken });
 }
 
@@ -951,7 +957,7 @@ export async function requestMyEmailChange(req, res) {
   await assertNotBlacklisted({ email: newEmail }, { userId: user.id });
 
   // Bloque 275: para el administrador, antes de iniciar el cambio de correo se confirma con un código.
-  if (user.role === "ADMIN" && !(await confirmActionCode(req, res, "ADMIN_EMAIL_CHANGE"))) return;
+  if (isStaffRole(user.role) && !(await confirmActionCode(req, res, "ADMIN_EMAIL_CHANGE"))) return;
 
   const code = generateEmailChangeCode();
   const emailChangeCodeHash = await bcrypt.hash(code, 10);
@@ -1021,7 +1027,7 @@ export async function updateMyPassword(req, res) {
 
   // Bloque 275 (pedido explícito): el administrador, después de poner la contraseña actual y las
   // dos nuevas, confirma el cambio con un código enviado a su correo.
-  if (user.role === "ADMIN" && !(await confirmActionCode(req, res, "ADMIN_PASSWORD_CHANGE"))) return;
+  if (isStaffRole(user.role) && !(await confirmActionCode(req, res, "ADMIN_PASSWORD_CHANGE"))) return;
 
   const passwordHash = await bcrypt.hash(newPassword, 10);
   // Se cierran las demás sesiones (no la de quien cambia la contraseña): si alguien más tenía la cuenta abierta, cambiar la
@@ -1062,7 +1068,7 @@ const adminPhoneSchema = z.object({
 export async function updateMyAdminPhone(req, res) {
   const { phone } = adminPhoneSchema.parse(req.body ?? {});
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-  if (!user || user.role !== "ADMIN") throw new AppError("Solo para administradores.", 403);
+  if (!user || !isStaffRole(user.role)) throw new AppError("Solo para el equipo de la plataforma.", 403);
   // El número vinculado como emisor no sirve para recibir: se rechaza aquí para no llegar hasta el paso del código.
   if (phone && samePhone(phone, (await getSession()).phone)) {
     throw new AppError("Ese es el número de la plataforma, el que envía los mensajes. Pon aquí tu número personal.", 400);
@@ -1076,7 +1082,7 @@ export async function updateMyPersonalData(req, res) {
 
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });
   if (!user) throw new AppError("Usuario no encontrado.", 404);
-  if (user.role !== "ADMIN") return res.json({ user: publicUser(user) });
+  if (!isStaffRole(user.role)) return res.json({ user: publicUser(user) });
 
   const data = {};
   if (req.body && "firstName" in req.body) data.firstName = firstName;

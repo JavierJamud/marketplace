@@ -15,6 +15,7 @@ import { notifyVendorConfig } from "../../lib/notifyVendor.js";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 import { PlansSection } from "../../components/admin/plans/PlansSection.jsx";
 import { Chip, ChipRow } from "../../components/ui/Chip.jsx";
+import { PaymentsRefunds } from "../../components/admin/PaymentsRefunds.jsx";
 
 const PAYMENT_METHOD_ICON = { CARD: CreditCard, CUP_TRANSFER: Landmark, MANUAL: HandCoins };
 const PAYMENT_METHOD_LABEL = { CARD: "Tarjeta (Stripe)", CUP_TRANSFER: "Transferencia CUP", MANUAL: "Registrado por el equipo" };
@@ -700,6 +701,7 @@ export default function AdminSubscriptions() {
       </p>
 
       <SubscriptionsTab />
+      <PaymentsRefunds />
     </div>
   );
 }

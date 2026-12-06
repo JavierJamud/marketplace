@@ -11,7 +11,7 @@ import { AppError } from "../utils/AppError.js";
 // un bloque de HTML libre editable desde acá. Una fila vieja con slug "faq"
 // que haya quedado en la tabla no se borra (no hace falta), simplemente
 // queda inalcanzable por este endpoint.
-export const STATIC_PAGE_SLUGS = ["terminos", "privacidad", "ayuda", "contacto"];
+export const STATIC_PAGE_SLUGS = ["terminos", "privacidad", "reembolsos", "ayuda", "contacto"];
 
 function assertKnownSlug(slug) {
   if (!STATIC_PAGE_SLUGS.includes(slug)) throw new AppError("Esa página no existe.", 404);

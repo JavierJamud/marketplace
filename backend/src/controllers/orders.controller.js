@@ -262,6 +262,11 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   await assertVendorAcceptsOrders(vendor);
 
   const pickup = data.fulfillment === "PICKUP";
+  // La tienda pausó los pedidos con entrega (VendorSettings > Cobertura). Solo frena los del cliente en la web: la tienda sigue
+  // pudiendo registrar a mano un pedido con entrega, y recoger en un punto no se toca.
+  if (!pickup && source === "WEB" && vendor.deliveryPausedAt) {
+    throw new AppError("Esta tienda pausó los pedidos con entrega por ahora." + (vendor.deliveryPausedNote ? ` ${vendor.deliveryPausedNote}` : " Vuelve más tarde."), 409, { deliveryPaused: true });
+  }
   if (!pickup && !data.shippingAddress) throw new AppError("Falta la dirección.", 400);
   if (!pickup && !data.shippingProvinceId) throw new AppError("Falta la provincia.", 400);
 

@@ -5,6 +5,7 @@ import { transitionVendorVerification, reconcilePlanVerification } from "../serv
 import { applyScheduledDowngrades } from "../services/planDowngrade.service.js";
 import { pauseVerifiedWithoutDocuments } from "../services/pendingActivation.service.js";
 import { getDefaultPlanKey, getAllPlanConfigs } from "../lib/planConfig.js";
+import { startPlanChoiceWindow } from "../services/subscriptionExpiry.service.js";
 
 // Bloque 235 (pedido explícito — trial gratuito de 30 días del plan de
 // prueba, hoy Premium): mismo molde EXACTO que verificationPayment.job.js (incluyendo
@@ -57,7 +58,8 @@ async function sendTrialExpiringSoonReminders() {
 // Antes miraba solo planType "BUSINESS". Ahora entra toda prueba vencida que no esté ya en el plan por defecto: si el admin
 // cambia cuál es el plan de prueba, las pruebas que empezaron con el anterior también vencen (con la clave fija se
 // quedaban para siempre con las funciones de pago).
-async function expireTrials() {
+// Con el interruptor "sin plan gratis" encendido, además, empieza la ventana de días para elegir un plan (startPlanChoiceWindow).
+export async function expireTrials() {
   const now = new Date();
   const defaultKey = await getDefaultPlanKey();
   const names = new Map((await getAllPlanConfigs({ includeArchived: true })).map((c) => [c.planType, c.displayName]));
@@ -88,6 +90,8 @@ async function expireTrials() {
       notify: { type: "TRIAL_EXPIRED" },
       planChangeReason: "trial_end",
     });
+    // Sin plan gratis (interruptor encendido): la tienda tiene unos días (7 por defecto) para elegir un plan y pagar; si no, se suspende.
+    await startPlanChoiceWindow(vendor.id).catch((err) => console.error("[trialExpiryJob] ventana para elegir plan:", err?.message ?? err));
     expired++;
   }
   return expired;

@@ -84,6 +84,8 @@ export function formFromPlan(plan, catalog) {
     isPublic: plan.isPublic !== false,
     isDefault: !!plan.isDefault,
     isTrialPlan: !!plan.isTrialPlan,
+    promoCup: toText(plan.promoDiscountCup || ""),
+    promoUsd: toText(plan.promoDiscountUsd || ""),
     monthDiscounts: (plan.monthDiscounts ?? []).map((d) => ({ months: toText(d.months), cup: toText(d.cup), usd: toText(d.usd) })),
     features: [...(plan.features ?? [])],
     cols: Object.fromEntries(editableRegistry(catalog).map((f) => [f.column, columnValue(plan, f)])),
@@ -91,7 +93,7 @@ export function formFromPlan(plan, catalog) {
   };
 }
 
-const SCALAR_KEYS = ["displayName", "tagline", "sortOrder", "priceCup", "priceUsd", "listPriceCup", "listPriceUsd", "isFree", "contactOnly", "highlighted", "grantsBadge", "isPublic"];
+const SCALAR_KEYS = ["displayName", "tagline", "sortOrder", "priceCup", "priceUsd", "listPriceCup", "listPriceUsd", "isFree", "contactOnly", "highlighted", "grantsBadge", "isPublic", "promoDiscountCup", "promoDiscountUsd"];
 
 function scalarsOfForm(form) {
   return {
@@ -107,6 +109,8 @@ function scalarsOfForm(form) {
     highlighted: form.highlighted,
     grantsBadge: form.grantsBadge,
     isPublic: form.isPublic,
+    promoDiscountCup: Number(form.promoCup) || 0,
+    promoDiscountUsd: Number(form.promoUsd) || 0,
   };
 }
 
@@ -124,6 +128,8 @@ function scalarsOfPlan(plan) {
     highlighted: !!plan.highlighted,
     grantsBadge: !!plan.grantsBadge,
     isPublic: plan.isPublic !== false,
+    promoDiscountCup: Number(plan.promoDiscountCup) || 0,
+    promoDiscountUsd: Number(plan.promoDiscountUsd) || 0,
   };
 }
 
@@ -202,6 +208,7 @@ export function validateForm(form, base) {
   } else if (new Set(discounts.map((d) => Number(d.months))).size !== discounts.length) {
     errors.discounts = "Hay dos descuentos para la misma cantidad de meses.";
   }
+  if (Number(form.promoCup) > 90 || Number(form.promoUsd) > 90) errors.promo = "La oferta de temporada llega hasta 90 %.";
   const lines = cleanLines(form.features);
   if (!base || JSON.stringify(lines) !== JSON.stringify(cleanLines(base.features))) {
     if (lines.length > MAX_TEXT_LINES) errors.lines = `Hasta ${MAX_TEXT_LINES} líneas por plan. Quita ${plural(lines.length - MAX_TEXT_LINES, "línea", "líneas")}.`;

@@ -16,6 +16,8 @@ import { connectedCount } from "../lib/realtime.js";
 import { clearPublicCache } from "../middleware/publicCache.js";
 import { resolveSessionUser } from "../middleware/auth.js";
 import { normalizeSocialLinks } from "../lib/socialLinks.js";
+import { startOfDayInTimezone } from "../lib/timezone.js";
+import { invalidatePlanConfigCache } from "../lib/planConfig.js";
 
 // Bloque 294: tope de mesas de cada plan (null = sin tope, 0 = sin mesas con QR), para los formularios del restaurante. Solo de los planes que
 // quien pide puede ver con detalle (ver plansForViewer).
@@ -266,6 +268,12 @@ export async function getSettings(req, res) {
       trialDays: settings.trialDays,
       // Días sin pagar hasta que una tienda queda suspendida (planBilling.service.js).
       unpaidSuspendDays: settings.unpaidSuspendDays,
+      // Sin plan gratis: la tienda nueva se activa cuando el equipo aprueba su primer pago, y esto es lo que se le promete.
+      requirePaymentToActivate: settings.requirePaymentToActivate,
+      activationReviewHours: settings.activationReviewHours,
+      unpaidAccountDeleteDays: settings.unpaidAccountDeleteDays,
+      trialChoiceDays: settings.trialChoiceDays,
+      ...(await planDeadlineView(settings)),
       // Bloque 66: catálogo de etiquetas que un vendedor puede elegir para
       // un producto — "Nuevo" es fijo del sistema, no viaja en esta lista
       // (ver assertBadgeAllowed en products.controller.js).
@@ -686,6 +694,30 @@ export async function getSiteTimezone() {
   return settings.timezone || "America/Havana";
 }
 
+const dayStringSchema = z
+  .union([z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha no válida."), z.literal(""), z.null()])
+  .transform((v) => v || null);
+
+// "AAAA-MM-DD" -> instante real: el comienzo de ese día en la zona del negocio, o el último milisegundo de ese día (fin = true).
+function dayToInstant(day, tz, end = false) {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(startOfDayInTimezone(new Date(Date.UTC(y, m - 1, d + (end ? 1 : 0), 12)), tz).getTime() - (end ? 1 : 0));
+}
+const instantToDay = (date, tz) => (date ? new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(date)) : null);
+
+// Fecha límite para elegir plan y oferta de temporada, tal como las ve el admin (días del negocio).
+async function planDeadlineView(settings) {
+  const tz = settings.timezone || "America/Havana";
+  return {
+    planChoiceDeadline: instantToDay(settings.planChoiceDeadline, tz),
+    planPromoEnabled: settings.planPromoEnabled,
+    planPromoName: settings.planPromoName,
+    planPromoStartsAt: instantToDay(settings.planPromoStartsAt, tz),
+    planPromoEndsAt: instantToDay(settings.planPromoEndsAt, tz),
+    planPromoMinMonths: settings.planPromoMinMonths,
+  };
+}
+
 const cupPaymentSettingsSchema = z.object({
   cupBankAccountNumber: z.string().trim().optional().nullable(),
   cupBankAccountHolder: z.string().trim().optional().nullable(),
@@ -696,6 +728,16 @@ const cupPaymentSettingsSchema = z.object({
   cupBankPhone: z.string().trim().optional().nullable(),
   trialDays: z.number().int().min(1, "La prueba debe durar al menos 1 día.").max(365, "La prueba puede durar hasta 365 días.").optional(),
   unpaidSuspendDays: z.number().int().min(1, "Al menos 1 día.").max(365, "Hasta 365 días.").optional(),
+  requirePaymentToActivate: z.boolean().optional(),
+  activationReviewHours: z.number().int().min(1, "Al menos 1 hora.").max(168, "Hasta 168 horas.").optional(),
+  unpaidAccountDeleteDays: z.number().int().min(3, "Al menos 3 días.").max(60, "Hasta 60 días.").optional(),
+  trialChoiceDays: z.number().int().min(1, "Al menos 1 día.").max(30, "Hasta 30 días.").optional(),
+  // Fechas como "AAAA-MM-DD" (día del negocio) o null/"" para quitarlas.
+  planChoiceDeadline: dayStringSchema.optional(),
+  planPromoEnabled: z.boolean().optional(),
+  planPromoName: z.string().trim().min(2, "Ponle un nombre a la oferta.").max(60, "Hasta 60 caracteres.").optional(),
+  planPromoStartsAt: dayStringSchema.optional(),
+  planPromoEndsAt: dayStringSchema.optional(),
 });
 
 // Admin — datos bancarios de la transferencia CUP + precio mensual de la
@@ -712,6 +754,23 @@ export async function updateCupPaymentSettings(req, res) {
   if (data.cupBankPhone !== undefined) update.cupBankPhone = data.cupBankPhone || null;
   if (data.trialDays !== undefined) update.trialDays = data.trialDays;
   if (data.unpaidSuspendDays !== undefined) update.unpaidSuspendDays = data.unpaidSuspendDays;
+  if (data.requirePaymentToActivate !== undefined) update.requirePaymentToActivate = data.requirePaymentToActivate;
+  if (data.activationReviewHours !== undefined) update.activationReviewHours = data.activationReviewHours;
+  if (data.unpaidAccountDeleteDays !== undefined) update.unpaidAccountDeleteDays = data.unpaidAccountDeleteDays;
+  if (data.trialChoiceDays !== undefined) update.trialChoiceDays = data.trialChoiceDays;
+  const tz = settings.timezone || "America/Havana";
+  if (data.planChoiceDeadline !== undefined) {
+    const at = data.planChoiceDeadline ? dayToInstant(data.planChoiceDeadline, tz, true) : null;
+    if (at && at.getTime() <= Date.now()) throw new AppError("La fecha límite tiene que ser de hoy en adelante.", 400);
+    update.planChoiceDeadline = at;
+  }
+  if (data.planPromoEnabled !== undefined) update.planPromoEnabled = data.planPromoEnabled;
+  if (data.planPromoName !== undefined) update.planPromoName = data.planPromoName;
+  if (data.planPromoStartsAt !== undefined) update.planPromoStartsAt = data.planPromoStartsAt ? dayToInstant(data.planPromoStartsAt, tz) : null;
+  if (data.planPromoEndsAt !== undefined) update.planPromoEndsAt = data.planPromoEndsAt ? dayToInstant(data.planPromoEndsAt, tz, true) : null;
+  const startsAt = update.planPromoStartsAt !== undefined ? update.planPromoStartsAt : settings.planPromoStartsAt;
+  const endsAt = update.planPromoEndsAt !== undefined ? update.planPromoEndsAt : settings.planPromoEndsAt;
+  if (startsAt && endsAt && endsAt < startsAt) throw new AppError("La oferta no puede terminar antes de empezar.", 400);
   const updated = await prisma.siteSettings.update({ where: { id: settings.id }, data: update });
   res.json({
     settings: {
@@ -721,8 +780,23 @@ export async function updateCupPaymentSettings(req, res) {
       cupBankPhone: updated.cupBankPhone,
       trialDays: updated.trialDays,
       unpaidSuspendDays: updated.unpaidSuspendDays,
+      requirePaymentToActivate: updated.requirePaymentToActivate,
+      activationReviewHours: updated.activationReviewHours,
+      unpaidAccountDeleteDays: updated.unpaidAccountDeleteDays,
+      trialChoiceDays: updated.trialChoiceDays,
+      ...(await planDeadlineView(updated)),
     },
   });
+  invalidatePlanConfigCache();
+  clearPublicCache();
+  // Fecha única para elegir plan: si se quitó, las tiendas que la tenían la pierden; si se puso, se mueve o se enciende el modo, se
+  // reparte ya y se avisa (sin esperar a la pasada de cada hora).
+  if (data.planChoiceDeadline !== undefined || data.requirePaymentToActivate !== undefined) {
+    if (data.planChoiceDeadline === null && settings.planChoiceDeadline) {
+      await prisma.vendor.updateMany({ where: { planChoiceDueAt: settings.planChoiceDeadline }, data: { planChoiceDueAt: null, planChoiceNoticeStage: 0 } });
+    }
+    void import("../services/subscriptionExpiry.service.js").then((m) => m.syncPlanDeadline()).catch((err) => console.error("[settings] fecha para elegir plan:", err?.message ?? err));
+  }
 }
 
 // "Nuevo" no se incluye acá — es fijo del sistema, siempre disponible,

@@ -14,6 +14,7 @@ import { KycSubmitForm } from "../../components/vendor/KycSubmitForm.jsx";
 import { STAGE_META } from "../../lib/verificationMeta.js";
 import { StoreBrandingCard } from "./VendorProfile.jsx";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
+import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 
 // "Completa tu tienda": todo lo que hace falta para la insignia de verificada (y para que la prueba gratis se active sola) en
 // una sola pantalla, un paso a la vez y con el formulario de cada paso aquí mismo. El orden importa: los documentos van al
@@ -221,6 +222,7 @@ function IdentityStep({ vendor, verificationStatus, blocked, onSaved }) {
 
 export default function VendorSetupGuide() {
   const { vendor } = useOutletContext();
+  const { requirePaymentToActivate } = usePlatformSettings();
   const queryClient = useQueryClient();
   const { data: trial, isLoading, isError } = useQuery({ queryKey: ["vendor-trial"], queryFn: async () => (await api.get("/vendors/me/trial")).data.trial });
   const [openId, setOpenId] = useState(null);
@@ -258,7 +260,9 @@ export default function VendorSetupGuide() {
             ? trial?.trialBilling === "CARD"
               ? `Cuando termines los ${steps.length} pasos, registra tu tarjeta (hoy no se cobra nada) y tu prueba gratis empieza.`
               : `Cuando termines los ${steps.length} pasos, tu prueba gratis se activa sola y tu tienda recibe la insignia de verificada.`
-            : `Estos ${steps.length} pasos son obligatorios para obtener la insignia de tienda verificada. Hazlos en orden: el último es enviar tus documentos.`}
+            : requirePaymentToActivate
+              ? `Estos ${steps.length} pasos son obligatorios: tu tienda no sale al público, ni recibe la insignia de verificada, hasta que los completes todos. Son los datos que hacen que tus clientes confíen en ti.`
+              : `Estos ${steps.length} pasos son obligatorios para obtener la insignia de tienda verificada. Hazlos en orden: el último es enviar tus documentos.`}
       </p>
 
       <div className="mb-5 flex items-center gap-3">

@@ -280,7 +280,8 @@ export default function Home() {
   //  - la invitación a verificarse nombra el plan solo si hay uno público que da la insignia; con varios, habla de la insignia.
   const sitePlans = settings?.plans ?? [];
   const defaultPlan = sitePlans.find((p) => p.isDefault);
-  const signupIsFree = !!defaultPlan?.isFree || settingsStatus === "pending";
+  // Sin plan gratis (el admin exige el pago antes de activar) nunca se promete "gratis", aunque algún plan conserve la bandera.
+  const signupIsFree = settings?.requirePaymentToActivate !== true && (!!defaultPlan?.isFree || settingsStatus === "pending");
   const badgePlans = sitePlans.filter((p) => p.isPublic && !p.archivedAt && p.grantsBadge);
   // Imágenes del Hero que sube el admin (HeroImageSlider hace el fundido entre ellas).
   const heroImages = (settings?.heroImages ?? []).map((u) => `${api.defaults.baseURL}${u}`);

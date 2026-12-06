@@ -174,7 +174,8 @@ function OfferCard({ offer }) {
 // mueve solo. Bloque 252 (pedido explícito): no es un desplazamiento constante
 // sino que pasa de UNA oferta a la vez cada cierto tiempo (AutoCarousel, con arrastre manual), en una
 // sola dirección y sin hueco blanco al final, igual que las tiendas verificadas.
-export function OffersSlider({ offers }) {
+// `single`: una oferta por vista en cualquier ancho (el catálogo la muestra en un panel angosto junto al título).
+export function OffersSlider({ offers, single = false }) {
   if (!offers?.length) return null;
 
   if (offers.length === 1) {
@@ -196,7 +197,7 @@ export function OffersSlider({ offers }) {
       )}
       // Dos por fila desde md y tres desde xl (antes desde sm y lg): entre 640 y 767px, y entre 1024 y 1279px, la tarjeta 12:5
       // quedaba de 117 a 129px de alto, más baja que en el teléfono, y no cabían ni la tienda, el título y el cupón.
-      itemClassName="basis-full px-1.5 md:basis-1/2 md:px-2 xl:basis-1/3"
+      itemClassName={single ? "basis-full" : "basis-full px-1.5 md:basis-1/2 md:px-2 xl:basis-1/3"}
       align="start"
       delay={4500}
       label="Ofertas de la semana"

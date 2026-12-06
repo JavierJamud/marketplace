@@ -21,6 +21,8 @@ import { VendorPanelNoticePopup } from "../../components/vendor/VendorPanelNotic
 import { VendorSearchBar } from "../../components/vendor/VendorSearchBar.jsx";
 import { AudioUnlockBanner } from "../../components/vendor/AudioUnlockBanner.jsx";
 import { PlanBillingBanner } from "../../components/vendor/PlanBillingBanner.jsx";
+import { ActivationBanner } from "../../components/vendor/ActivationBanner.jsx";
+import { RenewalReminder } from "../../components/vendor/RenewalReminder.jsx";
 import { unlockAudioOnFirstInteraction } from "../../lib/orderNotificationSound.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { vendorPlanStatus, planIncludesFlag } from "../../lib/planStatus.js";
@@ -39,6 +41,7 @@ import { StaffTermsGate } from "../../components/vendor/StaffTerms.jsx";
 import { StaffFundCard } from "../../components/vendor/StaffFundCard.jsx";
 import { AppShellSkeleton } from "../../components/ui/Skeleton.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
+import { SupportCard } from "../../components/vendor/SupportCard.jsx";
 
 // Bloque 183 (pedido explícito — "saldrán siempre todas las secciones que
 // están en el panel de vendedor, para que el vendedor pueda asignar... el
@@ -417,7 +420,7 @@ export default function VendorLayout() {
   const { user, logout } = useAuth();
   // `plans` (filas de /settings) sirve para nombrar, en el aviso de una sección fuera del plan, desde qué plan la tiene; antes
   // se pedía /settings aparte con la misma clave de caché.
-  const { siteName, logoUrl, supportWhatsapp, planNames, defaultPlanKey, plans } = usePlatformSettings();
+  const { siteName, logoUrl, supportWhatsapp, planNames, defaultPlanKey, plans, requirePaymentToActivate } = usePlatformSettings();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -691,7 +694,10 @@ export default function VendorLayout() {
     .filter((n) => !n.staffAlways || isStaff)
     // Lo que el plan no trae no sale en el menú, ni para el dueño ni para el personal: antes se mostraba y cada botón de
     // adentro terminaba en un 403 del servidor.
-    .filter((n) => planIncludes(n, vendor?.planFeatures))
+    // El dueño sí ve lo que su plan no trae, con la etiqueta del plan que lo incluye (al abrirlo, la pantalla explica y lleva a
+    // Suscripción). El personal y el soporte no pueden cambiar el plan: para ellos sigue sin salir.
+    .filter((n) => planIncludes(n, vendor?.planFeatures) || (!isStaff && !isSupportMode))
+    .map((n) => (planIncludes(n, vendor?.planFeatures) ? n : { ...n, lockedPlan: firstPlanWith(plans, n.planFlag)?.displayName ?? "Plan superior" }))
     .filter((n) => !isSupportMode || supportCanOpen(n.to))
     .map((n) => (isSupportMode && n.to === "/vendedor/perfil" ? { ...n, label: "Datos y logo" } : n))
     .filter((n) => {
@@ -741,7 +747,9 @@ export default function VendorLayout() {
 
   // Bloque 183 + auditoría de roles: la tarjeta "Mejora tu plan" es para la tienda sin verificar que tampoco tiene un plan de
   // pago activo. Antes salía a cualquier tienda sin la insignia, también a la que ya paga un plan que no la da.
-  const showUpgradeCard = !isStaff && !isSupportMode && !!vendor && !vendor.isVerified && !vendorPlanStatus(vendor, planNames, defaultPlanKey ?? null).premium;
+  // Sin plan gratis la suscripción es obligatoria: en vez de invitar a mejorarla, el menú cierra con la tarjeta de soporte.
+  const showUpgradeCard = !requirePaymentToActivate && !isStaff && !isSupportMode && !!vendor && !vendor.isVerified && !vendorPlanStatus(vendor, planNames, defaultPlanKey ?? null).premium;
+  const showSupportCard = !!requirePaymentToActivate && !isSupportMode && !!vendor;
 
   return (
     // Bloque 220 (pedido explícito, con imagen de referencia de un dashboard
@@ -906,7 +914,7 @@ export default function VendorLayout() {
             storageKey="vendor-nav-groups"
             defaultOpen
             badgeFor={(n) => (n.badge ? fraudReportsPendingCount : 0)}
-            renderLink={({ to, label, icon: Icon, end, badge }) => (
+            renderLink={({ to, label, icon: Icon, end, badge, lockedPlan }) => (
             <NavLink
               key={to}
               to={to}
@@ -918,7 +926,13 @@ export default function VendorLayout() {
               }
             >
               <Icon className="h-[17px] w-[17px]" />
-              <span className="flex-1">{label}</span>
+              <span className={`min-w-0 flex-1 ${lockedPlan ? "truncate" : ""}`}>{label}</span>
+              {lockedPlan && (
+                <span className="flex max-w-[86px] flex-shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white/75" title={`Disponible desde el plan ${lockedPlan}`}>
+                  <Lock className="h-2.5 w-2.5 flex-shrink-0" aria-hidden="true" />
+                  <span className="truncate">{lockedPlan}</span>
+                </span>
+              )}
               {badge && fraudReportsPendingCount > 0 && (
                 <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-error px-1 text-[10px] font-bold text-white">
                   {fraudReportsPendingCount}
@@ -933,7 +947,8 @@ export default function VendorLayout() {
             negocio/pago del DUEÑO — nunca se le muestra a un usuario de
             sistema, que ni siquiera puede entrar a Verificación y plan
             para actuar sobre esto. */}
-        {showUpgradeCard && <div aria-hidden="true" className="min-h-3 flex-1" />}
+        {(showUpgradeCard || showSupportCard) && <div aria-hidden="true" className="min-h-3 flex-1" />}
+        {showSupportCard && <SupportCard supportWhatsapp={supportWhatsapp} siteName={siteName} storeName={vendor?.companyName} />}
 
         {/* Pedido explícito: llamado a la acción "glass" visible SOLO para
             tiendas todavía no verificadas — desaparece solo en cuanto
@@ -1043,7 +1058,9 @@ export default function VendorLayout() {
         {!isStaff && <StoreVisibilityBanner vendor={vendor} />}
         {!isStaff && !isSupportMode && <TrialChecklistBanner vendor={vendor} />}
         {!isStaff && <TrialStatusBanner vendor={vendor} />}
+        {!isStaff && !isSupportMode && <ActivationBanner vendor={vendor} />}
         {!isStaff && !isSupportMode && <PlanBillingBanner vendor={vendor} />}
+        {!isStaff && !isSupportMode && <RenewalReminder vendor={vendor} />}
         <OfflineBar />
         {/* Bloque 185: `sectionPermissions` (null para dueño/admin — sin
             restricción de nivel) viaja a cada página hija para que pueda

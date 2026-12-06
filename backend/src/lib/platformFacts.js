@@ -1,4 +1,5 @@
 import { getAllPlanConfigs, buildPlanIncludes, normalizeMonthDiscounts } from "./planConfig.js";
+import { prisma } from "./prisma.js";
 import { planFeatureList } from "./planFeatures.js";
 
 // Datos de la plataforma que el asistente da a los clientes (planes, precios, límites). Salen SIEMPRE de la base de datos
@@ -80,8 +81,14 @@ export async function planFactsForPrompt() {
 // Las filas salen del catálogo de funciones (planFeatureList, el mismo de la página de planes): antes eran una lista fija
 // aquí y no mostraban las funciones nuevas ni las personalizadas que crea el admin. Un interruptor con tope (usuarios,
 // mesas, códigos, ofertas, correos) va en UNA fila con el nombre del interruptor y el valor del tope ("No" si está apagado).
+// Sin plan gratis (el admin exige pagar antes de activar): el asistente nunca dice que abrir una tienda es gratis.
+async function paidOnly() {
+  return !!(await prisma.siteSettings.findFirst({ select: { requirePaymentToActivate: true } }))?.requirePaymentToActivate;
+}
+
 export async function plansAnswer() {
   const { plans } = await getPlansFacts();
+  const noFree = await paidOnly();
   if (plans.length === 0) {
     return { text: "Los planes se muestran al registrar tu tienda. Entra a tu panel de vendedor para verlos.", links: [link("plans"), link("registerVendor")] };
   }
@@ -103,7 +110,7 @@ export async function plansAnswer() {
   const discountLines = plans.map((p) => [p.displayName, discountsText(p)]).filter(([, d]) => d);
   const discounts = discountLines.length ? `\n\nDescuentos por pagar varios meses juntos:\n${discountLines.map(([name, d]) => `- ${name}: ${d}`).join("\n")}` : "";
   // Toda tienda nueva entra en el plan por defecto (isDefault): solo se puede decir "empieza gratis" si ESE plan es gratis.
-  const start = plans.find((p) => p.isDefault && p.isFree);
+  const start = noFree ? null : plans.find((p) => p.isDefault && p.isFree);
   const outro = start ? `Puedes empezar gratis con el plan ${start.displayName} y cambiar de plan cuando quieras desde tu panel.` : "Puedes cambiar de plan cuando quieras desde tu panel.";
   const text = `Estos son los planes vigentes:\n\n${table}${discounts}\n\n${outro}`;
   return { text, links: [link("plans"), link("registerVendor")] };
@@ -121,15 +128,17 @@ function badgePlansText(plans, joiner = "o") {
 export async function sellAnswer() {
   const { plans } = await getPlansFacts();
   // El plan en el que se abre la tienda es el por defecto (isDefault); "gratis" solo si ese plan lo es.
-  const free = plans.find((p) => p.isDefault && p.isFree);
+  const noFree = await paidOnly();
+  const free = noFree ? null : plans.find((p) => p.isDefault && p.isFree);
   const badgePlans = badgePlansText(plans);
   const text = [
     free ? `Abrir tu tienda en Baznova es gratis con el plan ${free.displayName}:` : "Así abres tu tienda en Baznova:",
     "",
     "1. Crea tu cuenta de vendedor.",
     "2. Confirma tu correo con el código que te enviamos.",
-    "3. Completa los datos de tu tienda y publica tus productos.",
-    "4. Recibe pedidos por WhatsApp o por tu panel.",
+    ...(noFree
+      ? ["3. Elige tu plan y paga: el equipo revisa tu pago y activa tu tienda.", "4. Completa los datos de tu tienda y publica tus productos.", "5. Recibe pedidos por WhatsApp o por tu panel."]
+      : ["3. Completa los datos de tu tienda y publica tus productos.", "4. Recibe pedidos por WhatsApp o por tu panel."]),
     "",
     badgePlans ? `Cuando quieras más funciones y la insignia de tienda verificada, pasa a ${badgePlans}.` : "",
   ]
@@ -146,7 +155,7 @@ export function buyAnswer() {
 
 export function registerAnswer({ vendor }) {
   if (vendor) {
-    return { text: "Para vender, crea tu cuenta de vendedor. Es gratis y toma unos minutos.", links: [link("registerVendor"), link("loginVendor")] };
+    return { text: "Para vender, crea tu cuenta de vendedor. Toma unos minutos.", links: [link("registerVendor"), link("loginVendor")] };
   }
   return { text: "Crea tu cuenta gratis para hacer pedidos, guardar favoritos y ver tu historial. Si ya tienes una, inicia sesión.", links: [link("registerCustomer"), link("loginCustomer")] };
 }

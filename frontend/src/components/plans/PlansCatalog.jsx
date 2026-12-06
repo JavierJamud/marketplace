@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BadgeCheck, Check, MessageCircle, Minus } from "lucide-react";
+import { BadgeCheck, Check, Gift, MessageCircle, Minus } from "lucide-react";
 import { api } from "../../lib/api.js";
 
 // Los planes de las tiendas tal como los configura el admin (GET /settings/plans): tarjetas con precio, descuento por meses
@@ -18,9 +18,34 @@ const MONTH_CHOICES = [1, 3, 6, 12];
 const BADGE_GROUP = "Visibilidad";
 const fmt = (n, currency) => `${Number(n).toLocaleString("es-CU", { maximumFractionDigits: currency === "USD" ? 2 : 0, minimumFractionDigits: currency === "USD" && n % 1 ? 2 : 0 })} ${currency}`;
 
+// Oferta de temporada (Navidad) de un plan: el servidor la manda en plan.promo solo mientras está vigente.
+function promoPct(plan, months, currency) {
+  const promo = plan.promo;
+  if (!promo || months < promo.minMonths) return 0;
+  return (currency === "USD" ? promo.usd : promo.cup) ?? 0;
+}
+
+// El descuento que se cobra: el mayor entre el escalón por meses y la oferta de temporada (no se suman).
 function discountFor(plan, months, currency) {
   const key = currency === "USD" ? "usd" : "cup";
-  return [...(plan.monthDiscounts ?? [])].reverse().find((d) => months >= d.months)?.[key] ?? 0;
+  const tier = [...(plan.monthDiscounts ?? [])].reverse().find((d) => months >= d.months)?.[key] ?? 0;
+  return Math.max(tier, promoPct(plan, months, currency));
+}
+
+// Escalones de descuento de un plan en una moneda para listarlos: los de siempre y, si la oferta de temporada supera al escalón de
+// sus meses, la oferta (con su nombre).
+export function discountTiers(plan, currency) {
+  const key = currency === "USD" ? "usd" : "cup";
+  const tiers = (plan.monthDiscounts ?? []).filter((d) => d[key] > 0).map((d) => ({ months: d.months, pct: d[key], label: null }));
+  const promo = plan.promo;
+  const pct = promo ? (promo[key] ?? 0) : 0;
+  if (pct > 0) {
+    const at = tiers.find((t) => t.months === promo.minMonths);
+    if (at) {
+      if (pct > at.pct) Object.assign(at, { pct, label: promo.name });
+    } else tiers.push({ months: promo.minMonths, pct, label: promo.name });
+  }
+  return tiers.sort((a, b) => a.months - b.months);
 }
 
 // Mismo cálculo que planPrice en backend/src/lib/planConfig.js (el servidor es el que cobra).
@@ -30,7 +55,8 @@ export function planPrice(plan, months, currency) {
   const gross = monthly * months;
   const raw = gross * (1 - pct / 100);
   const total = currency === "USD" ? Math.round(raw * 100) / 100 : Math.round(raw);
-  return { monthly, pct, gross, total, perMonth: currency === "USD" ? Math.round((total / months) * 100) / 100 : Math.round(total / months) };
+  const promo = !!plan.promo && promoPct(plan, months, currency) > 0 && promoPct(plan, months, currency) >= pct;
+  return { monthly, pct, promo, gross, total, perMonth: currency === "USD" ? Math.round((total / months) * 100) / 100 : Math.round(total / months) };
 }
 
 export function usePublicPlans() {
@@ -177,6 +203,7 @@ function PriceBlock({ plan, months, currency, dark, supportWhatsapp }) {
         {p.pct > 0 && <span className={`text-[13px] font-semibold line-through ${muted}`}>{fmt(p.monthly, currency)}</span>}
       </p>
       <p className={`text-[12.5px] ${muted}`}>
+        {p.promo && <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-secondary-container/25 px-2 py-0.5 text-[11.5px] font-bold text-secondary"><Gift className="h-3.5 w-3.5" aria-hidden="true" />{plan.promo.name}</span>}
         {months === 1 ? "Pago mensual." : `Pagas ${fmt(p.total, currency)} por ${months} meses${p.pct > 0 ? `: ahorras ${fmt(p.gross - p.total, currency)} (−${p.pct} %)` : ""}.`}
       </p>
     </div>
@@ -188,8 +215,9 @@ export function PlansCatalog({ cta, currentPlanType, compact = false }) {
   const [currency, setCurrency] = useState("CUP");
   const [months, setMonths] = useState(1);
   const plans = data?.plans ?? [];
-  const maxDiscount = useMemo(() => Math.max(0, ...plans.flatMap((p) => (p.monthDiscounts ?? []).map((d) => (currency === "USD" ? d.usd : d.cup)))), [plans, currency]);
-  const monthChoices = useMemo(() => [...new Set([...MONTH_CHOICES, ...plans.flatMap((p) => (p.monthDiscounts ?? []).map((d) => d.months))])].sort((a, b) => a - b).filter((m) => m <= 24), [plans]);
+  const maxDiscount = useMemo(() => Math.max(0, ...plans.flatMap((p) => discountTiers(p, currency).map((d) => d.pct))), [plans, currency]);
+  const promo = plans.find((p) => p.promo)?.promo ?? null;
+  const monthChoices = useMemo(() => [...new Set([...MONTH_CHOICES, ...plans.flatMap((p) => (p.monthDiscounts ?? []).map((d) => d.months)), ...plans.flatMap((p) => (p.promo ? [p.promo.minMonths] : []))])].sort((a, b) => a - b).filter((m) => m <= 24), [plans]);
   const groups = useMemo(() => comparisonGroups(plans), [plans]);
 
   if (isLoading) {
@@ -213,6 +241,14 @@ export function PlansCatalog({ cta, currentPlanType, compact = false }) {
 
   return (
     <div>
+      {promo && (
+        <div role="note" className="mx-auto mb-5 flex max-w-2xl items-start gap-3 rounded-2xl border border-secondary/30 bg-secondary-container/20 p-4">
+          <Gift className="mt-0.5 h-5 w-5 flex-shrink-0 text-secondary" aria-hidden="true" />
+          <p className="text-[13.5px] text-on-surface">
+            <strong>{promo.name}:</strong> paga {promo.minMonths} meses o más de una vez y ahorra hasta {Math.max(...plans.map((p) => (currency === "USD" ? p.promo?.usd : p.promo?.cup) ?? 0))} %{promo.endsAt ? `, hasta el ${new Date(promo.endsAt).toLocaleDateString("es-CU", { day: "numeric", month: "long" })}` : ""}.
+          </p>
+        </div>
+      )}
       <div className="mb-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
         <div role="radiogroup" aria-label="Moneda" className="inline-flex rounded-full bg-surface-container p-1">
           {[

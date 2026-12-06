@@ -33,7 +33,8 @@ const caches = { admins: { at: 0, ids: [] }, vendor: new Map() };
 
 export async function adminUserIds() {
   if (Date.now() - caches.admins.at > AUDIENCE_CACHE_MS) {
-    const rows = await prisma.user.findMany({ where: { role: "ADMIN", deletedAt: null }, select: { id: true } });
+    // Administradores y agentes de soporte: los avisos de pagos por revisar y de tiendas les llegan a todos.
+    const rows = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "SUPPORT"] }, deletedAt: null }, select: { id: true } });
     caches.admins = { at: Date.now(), ids: rows.map((r) => r.id) };
   }
   return caches.admins.ids;

@@ -268,6 +268,59 @@ con la orden del dueño.
 
 ## 10. Estado y próximos pasos
 
-- **Estado:** investigado y documentado. No se escribió código ni se tocó la base de datos.
+### Hecho en local el 2026-12-05 (sin subir; migración 20270201000000_store_activation)
+Se construyeron las partes 1 (en parte), 2, 4 y 5 con estos valores por defecto (el dueño aún no respondió las 5 preguntas; todos se cambian fácil):
+- **Interruptor** en Admin > Activaciones: "Exigir el pago para activar tiendas nuevas" (SiteSettings.requirePaymentToActivate, apagado por defecto: subir esto no cambia nada hasta encenderlo). Encendido: la prueba gratis deja de ofrecerse y no se puede aceptar.
+- **Estados** (Vendor.activationStatus): ACTIVE, AWAITING_PAYMENT, IN_REVIEW. Una tienda sin activar queda oculta con la misma suspensión del cobro (status SUSPENDED + billingSuspendedAt): no sale en público, no recibe pedidos (web, mesas), el cobro por planes (planBilling) la ignora. El dueño entra a su panel a prepararla y a pagar (decisión 1: sí puede preparar la tienda).
+- **Pago**: se reutiliza el pago de renovación (SubscriptionPayment): plan a elegir (cualquiera de pago), 1 a 60 meses con los descuentos del admin, transferencia CUP con comprobante o tarjeta (Stripe; el cobro ya cuenta como comprobante). Todo pago lo aprueba el equipo (decisión 2: la tarjeta también espera aprobación).
+- **Vigencia**: empieza al aprobar y dura meses de calendario hasta una fecha fija ("vigente hasta"). Si a la tienda le faltan requisitos de la insignia, el pago queda aprobado y la tienda se activa, pero el plan con insignia queda pendiente y su tiempo cuenta cuando completa los datos (regla anterior de pendingActivation).
+- **Revisión**: Admin > Activaciones (cola con "tomar caso", aprobar con código de acción, rechazar con motivo; el vendedor ve el motivo y reenvía sin perder plan ni meses). Avisos a todos los admins (panel, push y WhatsApp) al recibir el pago; recordatorio a las 2 h y otro al pasar las horas prometidas (por defecto 24, configurable).
+- **Vendedor**: página /vendedor/activar (pasos Registro, Pago, Revisión, Tienda activa; "aún no está activa" dicho claro), aviso en el panel y pago en /vendedor/pago-manual.
+
+### Falta
+- Parte 3 (registro más corto) y mover datos del registro a después del pago; el registro hoy sigue pidiendo todo.
+- Quitar "gratis" y "prueba" de los textos públicos (planes, inicio, términos, correos) cuando el dueño decida precios; hoy solo se corta la oferta de la prueba.
+- Recibir el pago por tarjeta sin esperar (decisión 2 alternativa), días de gracia tras vencer, reembolsos y plan de entrada de 1 mes (decisiones 3 a 5).
+- Agentes de soporte con permiso para aprobar: hoy no existe ese rol en el panel de la plataforma; los avisos y la cola son de los administradores.
+- Avisos de vencimiento a 15, 7, 3 y 1 día con la fecha fija y limpieza de cuentas sin pago a los 14 días (parte 8); corte de tiendas existentes (parte 6); mejoras de Suscripciones (parte 7).
+- Probar con una tienda real: crear tienda con el interruptor encendido desde el registro, WhatsApp y correo reales.
 - **Reglas de trabajo:** todo se prueba en local primero; se sube solo con la orden y el código del dueño.
-- **Sesión de trabajo:** viernes o sábado en la noche. Empezar por la sección 8 (decisiones) y la parte 1 de la sección 6.
+
+### Hecho en local el 2026-12-06 (sin subir; migración 20270202000000_expiry_lifecycle_support)
+Todo corre solo con el interruptor "sin plan gratis" encendido (Admin > Activaciones), salvo la eliminación por inactividad y el rol de soporte, que valen siempre.
+- **Perfil completo antes de salir:** el pago aprobado con datos faltantes deja la tienda oculta (`AWAITING_PROFILE`); la vigencia empieza al completar los datos (`activateWhenProfileComplete`). Los documentos nunca son públicos.
+- **Vencimiento sin días de gracia** (`subscriptionExpiry.service.js`, cada hora): avisos a 15, 7, 3 y 1 día con fecha fija; el día que vence se suspende, pierde insignia y funciones, y el panel queda solo para leer y pagar (`planExpiredAt`). Volver = pagar otra vez en /vendedor/activar.
+- **Pagos programados:** un pago aprobado antes de vencer empieza cuando termina el periodo actual (se ve en Suscripción).
+- **Aviso emergente** a 30 días (una vez al día) y aviso fijo a 15 días en el panel (`RenewalReminder.jsx`).
+- **Limpieza** (`storeCleanup.service.js`, diaria): cuenta sin primer pago, avisos a 1, 3, 7, 10 y 13 días y eliminación a los 14 (configurable). Tienda sin actividad 3 meses (entrar al panel o recibir pedidos): avisos a 30, 14, 7, 3 y 1 día y eliminación (`vendorLifecycle.job.js`); mínimo 30 días de aviso desde el primer aviso para las que ya pasaron los 90 días al estrenar la regla.
+- **Registro corto:** sin ubicación; dónde vende y dirección se piden al completar la tienda, después del pago.
+- **Reembolsos:** política en /reembolsos (editable en Admin > Páginas), cálculo y registro en Admin > Suscripciones > Pagos y reembolsos (`refund.service.js`, código de acción PAYMENT_REFUND). Los datos que da la tienda al pagar quedan en el pago; con tarjeta, el resto está en Stripe.
+- **Rol de soporte** (`Role.SUPPORT`, se presenta como admin con `adminLevel: SUPPORT`): el administrador los crea en Admin > Equipo de soporte; lista blanca de secciones en `middleware/supportScope.js`.
+- Textos "gratis"/"prueba" de la web pública, términos y asistente dependen del interruptor.
+- **Falta:** corte de las tiendas existentes, probar con WhatsApp/correo/Stripe reales, la aprobación con código TOTP desde pantalla, y que el admin ponga precios del plan de entrada.
+
+### Pruebas gratis en curso: 7 días para elegir plan (2026-12-05)
+- Con el interruptor encendido, al terminar la prueba gratis la tienda pasa al plan por defecto (sin insignia ni funciones de pago, como siempre) y empieza una ventana de `SiteSettings.trialChoiceDays` días (7 por defecto, ajustable en Admin > Activaciones, de 1 a 30). Sigue vista y puede editar.
+- Avisos: al empezar (con la fecha fija), a 3 días y a 1 día, por panel, push, WhatsApp y correo; aviso fijo en cada pantalla del panel (`RenewalReminder.jsx`).
+- Al cumplirse sin pago aprobado, se suspende igual que un plan vencido (oculta, solo lectura, `AWAITING_PAYMENT`). Un pago enviado y en revisión la mantiene; un pago aprobado o una suscripción de Stripe cierran la ventana; una tienda suspendida a mano por un administrador no se toca.
+- Código: `startPlanChoiceWindow` y `runPlanChoiceWindow` en `subscriptionExpiry.service.js` (la pasada horaria), enganchado en `expireTrials` de `trialExpiry.job.js`. Migración `20270203000000_trial_choice_window`. Con el interruptor apagado no cambia nada.
+- Pendiente de decidir: las tiendas que ya están en el plan por defecto (Básico) sin haber pasado por una prueba no tienen esta ventana.
+
+## Fecha única para elegir plan y oferta de Navidad (2026-12-05, local, sin subir)
+- **Fecha única** (Admin > Activaciones, `SiteSettings.planChoiceDeadline`, día del negocio, vale hasta el final de ese día en hora de Cuba). Reemplaza a los "7 días por tienda": `trialChoiceDays` queda solo como red de seguridad si no hay fecha.
+- Les toca a las tiendas activas en el plan por defecto y a las pruebas gratis en curso. No les toca: plan de pago vigente, tarjeta (Stripe), suspendida a mano, o sin activar (esas ya deben pagar).
+- Al guardar la fecha se reparte y se avisa ya; luego avisos a 15, 7, 3 y 1 día, y pop-up diario más aviso fijo en el panel. Mover la fecha vuelve a avisar; quitarla la cancela. Ese día, sin pago aprobado, se suspende (`expireVendor`); con un pago en revisión espera al equipo. Con la fecha ya pasada no se asigna a tiendas nuevas.
+- **Oferta de temporada**: `planPromoEnabled/Name/StartsAt/EndsAt` en Activaciones y `PlanConfig.promoDiscountCup/Usd` (% por moneda) en cada plan; aplica desde 12 meses; se cobra el mayor entre el escalón del plan y la oferta (no se suman). Sale en `plan.promo`, en Suscripción de la tienda, en /planes, en el pop-up y en los avisos.
+- Migración `20270204000000_global_plan_deadline_and_promo`. Pruebas: a6 51/51 (más a1, a2, a3, a4, a5 en verde).
+
+## Ideas tomadas de El Yerro (2026-12-06, local, sin subir)
+- **Tarjeta de soporte** al final del menú del panel (`SupportCard.jsx`): con el modo "sin plan gratis" encendido reemplaza a "Mejora tu plan"; abre el WhatsApp de soporte con el nombre de la tienda ya escrito.
+- **Ubicación en el mapa**: `Vendor.latitude/longitude` (migración 20270205000000), tarjeta "Ubicación en el mapa" en Configuración > Facturación y otros (`MapPinCard.jsx`, Leaflet + OpenStreetMap), `GET /vendors/map` y página pública `/mapa` con filtro por tipo y "Cerca de mí". Solo salen tiendas activas, no privadas y con un producto a la vista.
+- Pendiente de la lista: interruptor de pausar domicilio, textos "¿Qué es…?" en pantallas vacías, etiqueta de plan en funciones bloqueadas, POS sin conexión con cola de sincronización (proyecto aparte).
+
+### Segunda tanda de ideas (2026-12-06, local, sin subir)
+- **Pin del mapa**: se puede poner al crear la tienda (paso de ubicación del registro completo) y se mueve desde Configuración > Cobertura y visibilidad. Mover o quitar un pin ya guardado pide confirmación y todo el flujo advierte que el mapa cambia en tiempo real. El marcador es un pin con una tienda de toldo (dibujo propio; aro dorado si la tienda es verificada).
+- **Pausar pedidos con entrega** (`Vendor.deliveryPausedAt/Note`, migración 20270206000000): interruptor en Cobertura y visibilidad, aplica al instante; el servidor rechaza con 409 los pedidos web con entrega (recoger y los pedidos registrados a mano no se frenan) y el checkout muestra el aviso.
+- **Ayuda "¿Qué es…?"** (`EmptyHelp`) en pantallas vacías: productos, clientes, reseñas, facturas, ofertas, códigos, mesas y usuarios.
+- **Funciones fuera del plan en el menú**: el dueño las ve con candado y el nombre del plan que las incluye (el personal y el soporte siguen sin verlas).
+- Pendiente: POS sin conexión con cola de sincronización (proyecto aparte).

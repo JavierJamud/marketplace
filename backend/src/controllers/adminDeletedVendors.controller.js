@@ -18,6 +18,8 @@ const SOURCE_LABEL = {
   ADMIN: "La eliminó un administrador",
   ADMIN_PENDING: "Venció la eliminación pendiente",
   MODERATION: "Moderación (reportes confirmados)",
+  INACTIVITY: "Se eliminó sola por 3 meses sin actividad",
+  UNPAID: "Se eliminó sola por no pagar su plan en el plazo",
 };
 
 // GET /admin/deleted-vendors?status=deleted|pending|all&q=

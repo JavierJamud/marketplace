@@ -6,6 +6,7 @@ export const SITE_AREAS = {
   inicio: "Inicio",
   catalogo: "Catálogo y búsqueda",
   tiendas: "Lista de tiendas",
+  mapa: "Mapa de negocios",
   tienda: "Página de una tienda",
   producto: "Ficha de producto",
   "ventas-rapidas": "Ventas rápidas",

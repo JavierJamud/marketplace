@@ -1,4 +1,5 @@
 import { orderIsAtPoint, ownOrdersAgentId, staffPointOfRequest } from "../lib/staffPoint.js";
+import { getActivationSettings, awaitingVendorData } from "../services/activation.service.js";
 import { presentProducts, priceWhere, vendorPlaceWhere, zoneFromQuery } from "../lib/salePointPublic.js";
 import { storeProductsWhere, storeSections } from "../lib/storeSections.js";
 import { logVendorLifecycle, LIFECYCLE_ACTIONS } from "../lib/vendorLifecycle.js";
@@ -131,6 +132,9 @@ const createVendorSchema = z.object({
   // invoices.controller.js: sin esto no se puede generar ningún PDF.
   ownerIdNumber: z.string().trim().min(1).optional(),
   companyAddress: z.string().trim().min(1).optional(),
+  // Pin del mapa al crear la tienda (opcional; las dos juntas).
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
   description: z.string().max(200, "La descripción de la tienda admite hasta 200 caracteres.").optional(),
   whatsapp: z.string().regex(E164_REGEX, "El WhatsApp debe incluir código de país (ej. +5355512345)."),
   // Bloque 11: obligatorio — puede ser el mismo correo personal de la cuenta,
@@ -163,7 +167,8 @@ const createVendorSchema = z.object({
         stateOther: z.string().trim().max(80).optional(),
       })
     )
-    .min(1, "Selecciona dónde va a operar tu tienda.")
+    // Sin plan gratis el registro es corto: el lugar donde opera se pide después del pago, al completar la tienda. Con el pago
+    // previo apagado sigue siendo obligatorio (se valida abajo).
     // El tope de provincias del plan cuenta provincias distintas: sin este máximo se podían mandar cientos de ubicaciones
     // de la misma provincia y crearlas todas de una vez (lo mismo que pasaba con tableCount). El formulario manda una.
     .max(30, "Puedes indicar hasta 30 ubicaciones."),
@@ -201,6 +206,11 @@ export async function createVendor(req, res) {
   // guarda y el registro sigue. Las mesas se crean todas, sin importar el plan: el plan decide cuántas se usan.
   const canSaveSchedule = await planAllows(defaultPlanKey, "allowSchedules");
 
+  // Sin plan gratis: la tienda nueva nace oculta y sin activar hasta que el equipo apruebe su primer pago (activation.service.js).
+  // Las tiendas que llegan por un socio de la API quedan fuera: el socio tiene su propio acuerdo de precios.
+  const activationRequired = (await getActivationSettings()).required;
+
+  if (!activationRequired && !data.locations.length) throw new AppError("Selecciona dónde va a operar tu tienda.", 400);
   const existing = await prisma.vendor.findUnique({ where: { userId: req.user.id } });
   if (existing) throw new AppError("Este usuario ya tiene una tienda registrada.", 409);
   // Lista negra: ni con el correo, el WhatsApp ni el documento de alguien eliminado por fraude.
@@ -283,6 +293,8 @@ export async function createVendor(req, res) {
         ownerName: data.ownerName,
         ownerIdNumber: data.ownerIdNumber,
         companyAddress: data.companyAddress,
+        latitude: data.latitude !== undefined && data.longitude !== undefined ? data.latitude : undefined,
+        longitude: data.latitude !== undefined && data.longitude !== undefined ? data.longitude : undefined,
         slug,
         description: data.description,
         whatsapp: data.whatsapp,
@@ -293,6 +305,7 @@ export async function createVendor(req, res) {
         businessCategoryId: data.businessCategoryId,
         currency: data.currency,
         planType: defaultPlanKey,
+        ...(activationRequired && !partner ? awaitingVendorData() : {}),
         orderDestination,
         locations: { create: resolvedLocations },
         verification: { create: {} },
@@ -617,6 +630,58 @@ const LIST_VISIBLE_PRODUCT_WHERE = {
   overQuota: false,
   NOT: { availableForTableMenu: true, vendor: { menuPublic: false } },
 };
+// Mapa público: tiendas visibles que fijaron su pin, con lo mínimo para dibujarlas. Mismas reglas de visibilidad que el listado
+// (activa, no privada, con al menos un producto a la vista). Filtros opcionales: tipos de negocio y caja visible del mapa.
+const MAP_MAX_PINS = 500;
+export async function listMapVendors(req, res) {
+  const list = (v) => (v ? [...new Set(String(v).split(",").map((s) => s.trim()).filter(Boolean))].slice(0, 12) : []);
+  const ids = list(req.query.businessCategoryId);
+  const num = (v) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
+  const [south, north, west, east] = [num(req.query.south), num(req.query.north), num(req.query.west), num(req.query.east)];
+  const inBox = south !== undefined && north !== undefined && west !== undefined && east !== undefined;
+  const vendors = await prisma.vendor.findMany({
+    where: {
+      isBlocked: false,
+      deletedAt: null,
+      status: "ACTIVE",
+      isPrivate: false,
+      latitude: inBox ? { gte: south, lte: north } : { not: null },
+      longitude: inBox ? { gte: west, lte: east } : { not: null },
+      businessCategoryId: ids.length ? { in: ids } : undefined,
+      products: { some: LIST_VISIBLE_PRODUCT_WHERE },
+    },
+    select: {
+      id: true,
+      slug: true,
+      companyName: true,
+      logoUrl: true,
+      latitude: true,
+      longitude: true,
+      verificationStatus: true,
+      isRestaurant: true,
+      businessCategory: { select: { id: true, name: true, icon: true } },
+      locations: { take: 1, select: { province: { select: { name: true } }, municipality: { select: { name: true } } } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: MAP_MAX_PINS,
+  });
+  res.json({
+    vendors: vendors.map((v) => ({
+      id: v.id,
+      slug: v.slug,
+      companyName: v.companyName,
+      logoUrl: v.logoUrl,
+      latitude: v.latitude,
+      longitude: v.longitude,
+      isVerified: v.verificationStatus === "VERIFIED",
+      isRestaurant: v.isRestaurant,
+      businessCategory: v.businessCategory,
+      place: v.locations[0]?.municipality?.name ?? v.locations[0]?.province?.name ?? null,
+    })),
+    limited: vendors.length >= MAP_MAX_PINS,
+  });
+}
+
 export async function listVendors(req, res) {
   const { countryId, provinceId, municipalityId, isRestaurant, isVerified, q, businessCategoryId, payment, accepts, minPrice, maxPrice, currency, minRating, sort } = req.query;
 
@@ -817,6 +882,12 @@ const updateVendorSchema = z.object({
   // de zod tal cual, en vez de guardar null como corresponde.
   ownerIdNumber: z.string().trim().min(1).optional().nullable(),
   companyAddress: z.string().trim().min(1).optional().nullable(),
+  // Pin del mapa: las dos juntas o ninguna (null en las dos = quitarlo).
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  // Pausar o reanudar los pedidos con entrega (la configuración no se toca).
+  deliveryPaused: z.boolean().optional(),
+  deliveryPausedNote: z.string().trim().max(200, "Hasta 200 caracteres.").optional().nullable(),
   description: z.string().max(200, "La descripción de la tienda admite hasta 200 caracteres.").optional().nullable(),
   whatsapp: z.string().regex(E164_REGEX, "El WhatsApp debe incluir código de país (ej. +5355512345).").optional(),
   email: emailField().optional(),
@@ -915,6 +986,7 @@ export async function updateMyVendor(req, res) {
   // spread (VendorSettings.jsx) — tratarlo como "no cambiar" en vez de
   // intentar guardar un id vacío (rompería la foreign key).
   if (data.businessCategoryId === "") data.businessCategoryId = undefined;
+  if ((data.latitude === undefined) !== (data.longitude === undefined) || (data.latitude === null) !== (data.longitude === null)) throw new AppError("La ubicación necesita latitud y longitud juntas.", 400);
 
   if (data.businessCategoryId) {
     const businessCategory = await prisma.businessCategory.findUnique({ where: { id: data.businessCategoryId } });
@@ -1039,6 +1111,10 @@ export async function updateMyVendor(req, res) {
       ownerName: data.ownerName,
       ownerIdNumber: data.ownerIdNumber,
       companyAddress: data.companyAddress,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      deliveryPausedAt: data.deliveryPaused === undefined ? undefined : data.deliveryPaused ? vendor.deliveryPausedAt ?? new Date() : null,
+      deliveryPausedNote: data.deliveryPaused === false ? null : data.deliveryPausedNote === undefined ? undefined : data.deliveryPausedNote || null,
       description: data.description,
       whatsapp: data.whatsapp,
       email: data.email,
@@ -1314,8 +1390,10 @@ export async function getMyTrial(req, res) {
   // por día", pedido explícito.
   // Una tienda que ya tiene o tuvo Premium (pagado o de prueba) nunca ve la oferta.
   const hadPremium = await hasHadPremium(vendor.id);
+  // Sin plan gratis: con el pago previo exigido ya no se ofrece la prueba gratis.
+  const noFreeTrial = (await getActivationSettings()).required;
   const eligibleForOffer =
-    !hadPremium && !vendor.trialStartedAt && (!vendor.trialOfferDismissedAt || vendor.trialOfferDismissedAt < startOfToday);
+    !noFreeTrial && !hadPremium && !vendor.trialStartedAt && (!vendor.trialOfferDismissedAt || vendor.trialOfferDismissedAt < startOfToday);
 
   const checklist = await getTrialChecklist(vendor.id);
   res.json({
@@ -1349,6 +1427,7 @@ export async function acceptTrialOffer(req, res) {
   const vendor = await prisma.vendor.findUnique({ where: { userId: req.user.id } });
   if (!vendor) throw new AppError("No tienes una tienda registrada.", 404);
   const { billing } = acceptTrialSchema.parse(req.body ?? {});
+  if ((await getActivationSettings()).required) throw new AppError("Ya no ofrecemos la prueba gratis. Elige tu plan desde Suscripción.", 409);
   // Una pestaña vieja con la oferta abierta no puede aceptarla si la tienda ya tiene o tuvo Premium.
   // El nombre del plan de prueba sale de la base (isTrialPlan), no de un texto fijo.
   if (await hasHadPremium(vendor.id)) throw new AppError(`Tu tienda ya tiene o tuvo un plan de pago: la prueba gratis del plan ${await planDisplayName(await getTrialPlanKey())} es solo para tiendas nuevas.`, 409);

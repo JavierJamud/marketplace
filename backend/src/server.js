@@ -26,6 +26,8 @@ import { startReviewAnomalyJob } from "./jobs/reviewAnomaly.job.js";
 import { startClickAnomalyJob } from "./jobs/clickAnomaly.job.js";
 import { startTrialExpiryJob } from "./jobs/trialExpiry.job.js";
 import { startPlanBillingJob } from "./jobs/planBilling.job.js";
+import { startActivationRemindersJob } from "./jobs/activationReminders.job.js";
+import { startSubscriptionExpiryJob } from "./jobs/subscriptionExpiry.job.js";
 import { startWeeklyVendorSummaryJob } from "./jobs/weeklyVendorSummary.job.js";
 import { startVendorMotivationJob } from "./jobs/vendorMotivation.job.js";
 import { startVendorPeakHourJob } from "./jobs/vendorPeakHour.job.js";
@@ -174,6 +176,8 @@ startTableReminderJob();
 startAdminWeeklySummaryJob();
 // Cobro de los planes sin insignia (el Básico cuando deja de ser gratis): avisos, pedidos en pausa y suspensión por falta de pago.
 startPlanBillingJob();
+startActivationRemindersJob();
+startSubscriptionExpiryJob();
 // Plan Pro activo <=> insignia: corrige al arrancar cualquier tienda que haya quedado a medias.
 reconcilePlanVerification().catch((err) => console.error("[planes] no se pudo revisar:", err));
 // Al arrancar también: una tienda con insignia sin documento de identidad o selfie la pierde hasta completar su verificación.

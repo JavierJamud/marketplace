@@ -28,6 +28,10 @@ export const ACTION_LABELS = {
   PLAN_CHANGE: "cambiar el plan de una tienda",
   VERIFICATION_CHANGE: "decidir sobre la verificación de una tienda",
   PAYMENT_CONFIRM: "confirmar un pago de suscripción",
+  // Devolver dinero de un plan pagado (política de reembolso): solo el administrador completo.
+  PAYMENT_REFUND: "registrar el reembolso de un pago de suscripción",
+  // Crear, suspender o eliminar un agente de soporte: le da o le quita el acceso al panel.
+  SUPPORT_AGENT_MANAGE: "crear, suspender o eliminar a un agente de soporte",
   FRAUD_DECISION: "resolver un reporte de fraude",
   CONTENT_MODERATION: "moderar o eliminar una reseña",
   // Pedidos de una tienda gestionados desde el admin (confirmar, cambiar de estado, anular o reactivar).

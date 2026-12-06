@@ -351,7 +351,7 @@ export async function adminNoticeBlock(admin, platformPhone) {
 // ¿Hay algún admin que reciba avisos por WhatsApp? Lo usa el vigilante (jobs/whatsappWatch.job.js).
 export async function anyAdminReceivesNotices(platformPhone) {
   const admins = await prisma.user.findMany({
-    where: { role: "ADMIN", deletedAt: null },
+    where: { role: { in: ["ADMIN", "SUPPORT"] }, deletedAt: null },
     select: { phone: true, whatsappVerifiedPhone: true },
   });
   for (const admin of admins) {
@@ -365,7 +365,7 @@ export async function anyAdminReceivesNotices(platformPhone) {
 let warnedNoAdminAt = 0;
 async function verifiedAdmins() {
   const admins = await prisma.user.findMany({
-    where: { role: "ADMIN", deletedAt: null, whatsappVerifiedPhone: { not: null } },
+    where: { role: { in: ["ADMIN", "SUPPORT"] }, deletedAt: null, whatsappVerifiedPhone: { not: null } },
     select: { id: true, phone: true, whatsappVerifiedPhone: true },
   });
   const ready = admins.filter((a) => samePhone(a.whatsappVerifiedPhone, a.phone));

@@ -28,6 +28,10 @@ enum Role {
   // recorte real de qué puede tocar pasa por requireVendorAccess(section)
   // en las rutas del panel de vendedor, nunca solo en el frontend.
   VENDOR_STAFF
+  // Agente de soporte de la plataforma: lo crea el administrador y entra al panel de administración, pero solo a las secciones
+  // de tiendas, pagos, verificaciones, pedidos, clientes, reseñas y tickets (middleware/supportScope.js). Nada de ajustes,
+  // integraciones, seguridad, planes ni eliminaciones definitivas.
+  SUPPORT
 }
 
 // Planes de las tiendas: ya no hay enum. La clave de un plan es PlanConfig.planType (texto único, A-Z0-9_, hasta 30) y
@@ -1190,6 +1194,9 @@ model PlanConfig {
   // Descuentos por pagar varios meses juntos: [{ months, cup, usd }] con el % en cada moneda. Se aplica el escalón más alto
   // alcanzado (12 meses o más = el de 12).
   monthDiscounts Json  @default("[]")
+  // Descuento de la oferta de temporada (SiteSettings.planPromo*): % en cada moneda al pagar los meses mínimos de la oferta o más.
+  promoDiscountCup Int @default(0)
+  promoDiscountUsd Int @default(0)
   // Lista de beneficios en texto libre que ve el vendedor/comprador — antes
   // SiteSettings.planFeaturesRegular/Business.
   features    String[] @default([])
@@ -1428,6 +1435,12 @@ model Vendor {
   // tenía en curso (pedidos existentes, mensajes, etc.). El vendedor comparte
   // su propio link/QR desde VendorSettings.jsx; nadie más la encuentra sola.
   isPrivate   Boolean  @default(false)
+  // Ubicación exacta del negocio (pin del mapa). Nulas = sin pin: no sale en el mapa público.
+  latitude  Float?
+  longitude Float?
+  // Pausa de los pedidos con entrega: la configuración de envíos y zonas queda intacta. Nulo = recibe pedidos con entrega.
+  deliveryPausedAt   DateTime?
+  deliveryPausedNote String?
   // Bloque 12: soft-delete de tienda — al eliminar se fuerza isBlocked:true
   // también (así los ~8 puntos del código que ya filtran por isBlocked:false
   // ocultan la tienda sin tocar cada uno) y se guarda deletedAt como marca
@@ -1474,6 +1487,27 @@ model Vendor {
   billingSuspendedAt    DateTime?
   billingNoticeStage    String?
   billingNoticeDue      DateTime?
+  // Activación de una tienda nueva (sin plan gratis): ACTIVE = ya activa (o anterior a esta regla); AWAITING_PAYMENT = registrada,
+  // todavía no envió su pago; IN_REVIEW = envió el pago y el equipo lo revisa. Mientras no sea ACTIVE la tienda está suspendida
+  // para el público (status SUSPENDED + billingSuspendedAt) pero el dueño entra a su panel a prepararla y a pagar.
+  // activatedAt: cuándo el equipo aprobó el primer pago (de ahí corre la vigencia).
+  activationStatus      VendorActivationStatus @default(ACTIVE)
+  activationRequestedAt DateTime?
+  activatedAt           DateTime?
+  // Vencimiento sin pago (sin días de gracia): el día que vence el plan sin renovación la tienda se suspende, pierde la insignia y
+  // lo que dio el plan, y su panel queda solo para pagar. planExpiredAt la distingue de una tienda nueva que aún se prepara.
+  planExpiredAt         DateTime?
+  // Avisos de vencimiento ya enviados para la fecha expiryNoticeDue: 0 = ninguno, 1 = a 15 días, 2 = a 7, 3 = a 3, 4 = a 1, 5 = el día.
+  expiryNoticeDue       DateTime?
+  expiryNoticeStage     Int       @default(0)
+  // Cuenta sin primer pago: último recordatorio enviado (1, 3, 7, 10 y 13 días) antes de la limpieza a los 14 días.
+  unpaidNoticeStage     Int       @default(0)
+  // Eliminación por inactividad (3 meses sin actividad): fecha en que se elimina y último aviso enviado de esta racha.
+  inactivityDeleteAt    DateTime?
+  inactivityNoticeStage Int       @default(0)
+  // Ventana para elegir un plan al terminar la prueba gratis: fecha límite y último aviso enviado (0 = ninguno).
+  planChoiceDueAt       DateTime?
+  planChoiceNoticeStage Int       @default(0)
   // Para no reenviar el recordatorio de 7 días todos los días — se re-manda
   // cada 7 días de inactividad continua (día 7, 14, 21... hasta reactivar o
   // llegar a los 90 días de suspensión automática).
@@ -1669,6 +1703,7 @@ model Vendor {
 
   @@index([planType, createdAt])
   @@index([adminDeletionRequestedAt])
+  @@index([activationStatus])
   @@index([partnerId])
   // Avisos al dueño de lo que hace su equipo con dinero o inventario (pedidos entregados o anulados, productos, facturas, ventas
   // manuales). Todo se registra siempre; esto solo decide si además llega como aviso. Ver lib/staffSupervision.js.
@@ -2058,6 +2093,16 @@ model WinbackEmailLog {
 enum VendorStatus {
   ACTIVE
   SUSPENDED
+}
+
+// Activación de una tienda nueva por su primer pago (ver Vendor.activationStatus).
+enum VendorActivationStatus {
+  ACTIVE
+  AWAITING_PAYMENT
+  IN_REVIEW
+  // El equipo aprobó el pago pero a la tienda le faltan datos obligatorios: sigue oculta y su plan empieza a contar cuando los
+  // completa (services/activation.service.js: activateWhenProfileComplete).
+  AWAITING_PROFILE
 }
 
 model VendorLocation {
@@ -2949,6 +2994,18 @@ model SubscriptionPayment {
   // "ahora" — así nunca se pierden días ya pagados por renovar temprano.
   periodStart DateTime?
   periodEnd   DateTime?
+  // Revisión del equipo: quién tomó el caso y desde cuándo, motivo si se rechazó, y hasta qué recordatorio se avisó al equipo
+  // (0 = ninguno, 1 = a las 2 h, 2 = a las 24 h). Un rechazo devuelve el pago al vendedor para que lo corrija y lo reenvíe.
+  takenById        String?
+  takenAt          DateTime?
+  rejectedAt       DateTime?
+  rejectReason     String?
+  reviewReminderStage Int @default(0)
+  // Reembolso (política de reembolso): cuánto se devolvió, cuándo, quién lo registró y la nota (referencia de la devolución).
+  refundedAt     DateTime?
+  refundAmount   Decimal?  @db.Decimal(12, 2)
+  refundNote     String?
+  refundedById   String?
 
   createdAt DateTime @default(now())
 
@@ -3249,6 +3306,23 @@ model SiteSettings {
   // Tienda que no paga su plan: pasa a modo limitado al vencer y, pasados estos días sin pagar, queda oculta y suspendida
   // hasta que pague o el admin la reactive.
   unpaidSuspendDays Int @default(30)
+  // Sin plan gratis: la tienda nueva nace sin activar (oculta, sin pedidos) y solo se activa cuando el equipo aprueba su
+  // primer pago. Apagado = el registro funciona como siempre. activationReviewHours: lo que se le promete al vendedor.
+  requirePaymentToActivate Boolean @default(false)
+  activationReviewHours    Int     @default(24)
+  // Cuentas que nunca pagaron: se eliminan solas a los X días de registrarse (con avisos antes).
+  unpaidAccountDeleteDays  Int     @default(14)
+  // Al terminar la prueba gratis (con el interruptor encendido) la tienda tiene estos días para elegir un plan y pagar; pasados, se suspende.
+  trialChoiceDays          Int     @default(7)
+  // Fecha única (la pone el admin): desde ese día toda tienda necesita un plan de pago. Antes, las del plan por defecto y las
+  // pruebas reciben avisos y el pop-up; ese día, sin pago aprobado, se suspenden. Nula = sin fecha.
+  planChoiceDeadline       DateTime?
+  // Oferta de temporada (Navidad): descuento extra por pagar planPromoMinMonths meses o más; el % de cada plan va en PlanConfig.
+  planPromoEnabled         Boolean   @default(false)
+  planPromoName            String    @default("Oferta de Navidad")
+  planPromoStartsAt        DateTime?
+  planPromoEndsAt          DateTime?
+  planPromoMinMonths       Int       @default(12)
   // Bloque 66 (pedido explícito): catálogo administrable de etiquetas que un
   // vendedor puede elegir para un producto (mismo patrón que
   // productPaymentMethods/availableCurrencies arriba) — "Nuevo" es un valor

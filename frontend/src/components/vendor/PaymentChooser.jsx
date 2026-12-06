@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { CreditCard, Landmark, Lock, Minus, Plus } from "lucide-react";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
-import { planPrice, usePublicPlans } from "../plans/PlansCatalog.jsx";
+import { discountTiers, planPrice, usePublicPlans } from "../plans/PlansCatalog.jsx";
 
 // Elegir cómo pagar la suscripción.
 //  - Tarjeta: se elige el plazo (1, 3, 6 o 12 meses) y un solo botón lleva a la página de pago de Stripe. Al pagar, la tienda
@@ -18,16 +18,72 @@ import { planPrice, usePublicPlans } from "../plans/PlansCatalog.jsx";
 // de cobro cuando el equipo lo confirma.
 const CARD_INTERVALS = [1, 3, 6, 12];
 const CUP_MIN = 1;
-const CUP_MAX = 24;
+const CUP_MAX = 60;
 
 const fmt = (n, currency) => `${Number(n).toLocaleString("es-CU", { maximumFractionDigits: currency === "USD" ? 2 : 0 })} ${currency}`;
+
+// Fecha en que vencería lo que se paga si el equipo lo aprobara hoy (meses de calendario, igual que el servidor).
+function untilDate(months) {
+  const d = new Date();
+  const day = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + months);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return d.toLocaleDateString("es-CU", { day: "numeric", month: "long", year: "numeric" });
+}
 
 function every(n) {
   return n === 1 ? "cada mes" : `cada ${n} meses`;
 }
 
-export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar tu plan?", intro, onChoseCup, switching = false, renewal = false, onlyPlanType, onPlanChange }) {
+const MONTH_SHORTCUTS = [1, 3, 6, 12, 24, 36, 60];
+const shortcutLabel = (m) => (m === 12 ? "1 año" : m === 24 ? "2 años" : m === 36 ? "3 años" : m === 60 ? "5 años" : `${m} ${m === 1 ? "mes" : "meses"}`);
+
+// Meses a pagar (1 a 60): contador, atajos de 1 mes a 5 años y el total con su descuento. Lo usan la tarjeta y la transferencia
+// cuando se paga por adelantado (primer pago o renovación).
+function MonthsPicker({ value, onChange, quote, currency, discounts }) {
+  return (
+    <div>
+      <p className="mb-2 text-[12.5px] font-semibold text-on-surface">Meses a pagar</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center rounded-xl border border-outline-variant">
+          <button type="button" onClick={() => onChange(Math.max(CUP_MIN, value - 1))} disabled={value <= CUP_MIN} aria-label="Un mes menos" className="flex h-11 w-11 items-center justify-center text-on-surface disabled:opacity-30">
+            <Minus className="h-4 w-4" />
+          </button>
+          <span className="w-12 text-center text-[15px] font-bold text-on-surface" aria-live="polite">
+            {value}
+          </span>
+          <button type="button" onClick={() => onChange(Math.min(CUP_MAX, value + 1))} disabled={value >= CUP_MAX} aria-label="Un mes más" className="flex h-11 w-11 items-center justify-center text-on-surface disabled:opacity-30">
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+        <span className="text-[13.5px] font-bold text-on-surface">
+          {quote.pct > 0 && <span className="mr-1.5 font-normal text-on-surface-variant line-through">{fmt(quote.gross, currency)}</span>}
+          {fmt(quote.total, currency)}
+        </span>
+        {quote.pct > 0 && <span className="rounded-full bg-verified/10 px-2 py-0.5 text-[11.5px] font-bold text-verified-dark">{quote.pct}% menos{quote.promo ? ` · ${discounts.find((d) => d.label)?.label ?? "Oferta"}` : ""}</span>}
+      </div>
+      <div role="group" aria-label="Atajos de meses" className="mt-3 flex flex-wrap gap-2">
+        {MONTH_SHORTCUTS.map((m) => (
+          <button key={m} type="button" aria-pressed={value === m} onClick={() => onChange(m)} className={`min-h-11 rounded-full border px-4 text-[13px] font-bold ${value === m ? "border-primary bg-primary text-white" : "border-outline-variant text-on-surface hover:border-primary/60"}`}>
+            {shortcutLabel(m)}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-[12.5px] text-on-surface-variant">
+        Si el equipo aprueba tu pago hoy, tu plan queda vigente hasta el <strong className="text-on-surface">{untilDate(value)}</strong>.
+      </p>
+      {discounts.length > 0 && <p className="mt-1 text-[12px] text-on-surface-variant">Descuentos: {discounts.map((d) => `${d.months} meses o más, ${d.pct}%${d.label ? ` (${d.label})` : ""}`).join(" · ")}.</p>}
+    </div>
+  );
+}
+
+// `activation`: el primer pago de una tienda nueva. Puede elegir cualquier plan de pago (no solo los de insignia) y, como todo
+// pago anticipado, el pago es único por los meses elegidos; la vigencia empieza cuando el equipo lo aprueba.
+export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar tu plan?", intro, onChoseCup, switching = false, renewal: renewalProp = false, activation = false, onlyPlanType, onPlanChange }) {
+  const renewal = renewalProp || activation;
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const titleId = useId();
   const [method, setMethod] = useState("CARD");
   const [cardMonths, setCardMonths] = useState(1);
@@ -37,8 +93,8 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
   // nuevo gratis hasta el vencimiento), así que no se ofrece elegir otro.
   const lockedPlanType = onlyPlanType ?? (switching ? initialPlanType : undefined);
   const plans = useMemo(
-    () => (plansData?.plans ?? []).filter((p) => (lockedPlanType ? p.planType === lockedPlanType : p.grantsBadge) && !p.isFree && !p.contactOnly),
-    [plansData, lockedPlanType]
+    () => (plansData?.plans ?? []).filter((p) => (lockedPlanType ? p.planType === lockedPlanType : activation || p.grantsBadge) && !p.isFree && !p.contactOnly),
+    [plansData, lockedPlanType, activation]
   );
   const [planType, setPlanType] = useState(null);
   // Si se elige otro plan desde fuera (las tarjetas de planes de la misma pantalla), el pago lo sigue.
@@ -71,6 +127,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
       toast.success("Listo", "Ahora haz la transferencia y avisa cuando hayas pagado.");
       onChoseCup?.();
       if (renewal) navigate("/vendedor/pago-manual");
+      queryClient.invalidateQueries({ queryKey: ["my-subscription"] });
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar el método de pago."),
   });
@@ -90,7 +147,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
   }
   const card = planPrice(plan, cardMonths, "USD");
   const cup = planPrice(plan, cupMonths, "CUP");
-  const cupDiscounts = (plan.monthDiscounts ?? []).filter((d) => d.cup > 0);
+  const cupDiscounts = discountTiers(plan, "CUP");
 
   return (
     <section className="mb-5 rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)] sm:p-6" aria-labelledby={titleId}>
@@ -145,30 +202,38 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
 
       {method === "CARD" ? (
         <div className="mt-4">
-          <p className="mb-2 text-[12.5px] font-semibold text-on-surface">{renewal ? "Meses a pagar" : "Cada cuánto se cobra"}</p>
-          <div role="radiogroup" aria-label="Plazo" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {CARD_INTERVALS.map((m) => {
-              const q = planPrice(plan, m, "USD");
-              const on = cardMonths === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => setCardMonths(m)}
-                  className={`min-h-12 rounded-xl border px-2 py-1.5 text-center ${on ? "border-primary bg-primary text-white" : "border-outline-variant text-on-surface hover:border-primary/60"}`}
-                >
-                  <span className="block text-[13.5px] font-bold">{m === 1 ? "1 mes" : `${m} meses`}</span>
-                  <span className={`block text-[11.5px] ${on ? "text-white/85" : "text-on-surface-variant"}`}>{fmt(q.total, "USD")}</span>
-                  {q.pct > 0 && <span className={`block text-[11px] font-semibold ${on ? "text-white" : "text-verified-dark"}`}>{q.pct}% menos</span>}
-                </button>
-              );
-            })}
-          </div>
+          {renewal ? (
+            <MonthsPicker value={cardMonths} onChange={setCardMonths} quote={card} currency="USD" discounts={discountTiers(plan, "USD")} />
+          ) : (
+            <>
+              <p className="mb-2 text-[12.5px] font-semibold text-on-surface">Cada cuánto se cobra</p>
+              <div role="radiogroup" aria-label="Plazo" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {CARD_INTERVALS.map((m) => {
+                  const q = planPrice(plan, m, "USD");
+                  const on = cardMonths === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setCardMonths(m)}
+                      className={`min-h-12 rounded-xl border px-2 py-1.5 text-center ${on ? "border-primary bg-primary text-white" : "border-outline-variant text-on-surface hover:border-primary/60"}`}
+                    >
+                      <span className="block text-[13.5px] font-bold">{m === 1 ? "1 mes" : `${m} meses`}</span>
+                      <span className={`block text-[11.5px] ${on ? "text-white/85" : "text-on-surface-variant"}`}>{fmt(q.total, "USD")}</span>
+                      {q.pct > 0 && <span className={`block text-[11px] font-semibold ${on ? "text-white" : "text-verified-dark"}`}>{q.pct}% menos</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
           <p className="mt-3 text-[12.5px] text-on-surface-variant">
             {renewal
-              ? `Plan ${plan.name}: pagas ${fmt(card.total, "USD")} una sola vez por ${cardMonths === 1 ? "1 mes" : `${cardMonths} meses`}, que se suman a tu fecha de cobro.`
+              ? activation
+                ? `Plan ${plan.name}: pagas ${fmt(card.total, "USD")} una sola vez por ${cardMonths === 1 ? "1 mes" : `${cardMonths} meses`}. Tu plan empieza cuando el equipo apruebe el pago.`
+                : `Plan ${plan.name}: pagas ${fmt(card.total, "USD")} una sola vez por ${cardMonths === 1 ? "1 mes" : `${cardMonths} meses`}, que se suman a tu fecha de cobro.`
               : switching
               ? `El primer cobro con tarjeta es cuando vence lo que ya pagaste; después ${fmt(card.total, "USD")} ${every(cardMonths)}.`
               : `Plan ${plan.name}: se cobran ${fmt(card.total, "USD")} ahora y ${every(cardMonths)} hasta que canceles. Tu tienda se verifica al confirmarse el pago.`}
@@ -181,32 +246,20 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
         </div>
       ) : (
         <div className="mt-4">
-          <p className="mb-2 text-[12.5px] font-semibold text-on-surface">Meses a pagar</p>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center rounded-xl border border-outline-variant">
-              <button type="button" onClick={() => setCupMonths((m) => Math.max(CUP_MIN, m - 1))} disabled={cupMonths <= CUP_MIN} aria-label="Un mes menos" className="flex h-11 w-11 items-center justify-center text-on-surface disabled:opacity-30">
-                <Minus className="h-4 w-4" />
-              </button>
-              <span className="w-12 text-center text-[15px] font-bold text-on-surface" aria-live="polite">
-                {cupMonths}
-              </span>
-              <button type="button" onClick={() => setCupMonths((m) => Math.min(CUP_MAX, m + 1))} disabled={cupMonths >= CUP_MAX} aria-label="Un mes más" className="flex h-11 w-11 items-center justify-center text-on-surface disabled:opacity-30">
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
-            <span className="text-[13.5px] font-bold text-on-surface">
-              {cup.pct > 0 && <span className="mr-1.5 font-normal text-on-surface-variant line-through">{fmt(cup.gross, "CUP")}</span>}
-              {fmt(cup.total, "CUP")}
-            </span>
-            {cup.pct > 0 && <span className="rounded-full bg-verified/10 px-2 py-0.5 text-[11.5px] font-bold text-verified-dark">{cup.pct}% menos</span>}
-          </div>
-          {cupDiscounts.length > 0 && (
-            <p className="mt-2 text-[12px] text-on-surface-variant">Descuentos: {cupDiscounts.map((d) => `${d.months} meses o más, ${d.cup}%`).join(" · ")}.</p>
-          )}
-          <button type="button" onClick={() => chooseCup.mutate()} disabled={chooseCup.isPending} className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-5 text-[14px] font-bold text-white hover:bg-primary/90 disabled:opacity-60 sm:w-auto">
+          <MonthsPicker value={cupMonths} onChange={setCupMonths} quote={cup} currency="CUP" discounts={cupDiscounts} />
+          <button type="button" onClick={() => chooseCup.mutate()} disabled={chooseCup.isPending} className="mt-4 flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-5 text-[14px] font-bold text-white hover:bg-primary/90 disabled:opacity-60 sm:w-auto">
             {chooseCup.isPending ? "Guardando..." : "Continuar con transferencia"}
           </button>
         </div>
+      )}
+      {renewal && (
+        <p className="mt-4 text-[11.5px] text-outline">
+          Al pagar aceptas la{" "}
+          <a href="/reembolsos" target="_blank" rel="noreferrer" className="font-semibold text-tertiary-accent hover:underline">
+            política de reembolso
+          </a>
+          : los meses prepagados que aún no empezaron se pueden reembolsar según sus condiciones.
+        </p>
       )}
     </section>
   );

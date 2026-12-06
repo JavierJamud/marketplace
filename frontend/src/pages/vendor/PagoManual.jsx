@@ -98,7 +98,9 @@ export default function PagoManual() {
   // en curso — si no, es el ciclo inicial de siempre.
   // También un plan sin insignia que se cobra (por ejemplo, el plan por defecto si deja de ser gratis): se paga como
   // renovación, sin verificación.
-  const isRenewal = (vendor?.verificationStatus === "VERIFIED" || !!subscription?.paysWithoutBadge) && !!subscription?.pendingRenewal;
+  // Tienda nueva sin activar: su primer pago es una "renovación" sobre un plan que aún no tiene (ver activation.service.js).
+  const activating = !!subscription?.activation && subscription.activation.status !== "ACTIVE";
+  const isRenewal = (vendor?.verificationStatus === "VERIFIED" || !!subscription?.paysWithoutBadge || activating) && !!subscription?.pendingRenewal;
   // Normaliza los 2 orígenes a la misma forma para no repetir el resto del
   // componente 2 veces.
   const data = isRenewal
@@ -114,6 +116,7 @@ export default function PagoManual() {
         stripeCheckoutUrl: subscription.pendingRenewal.stripeCheckoutUrl,
         stripePaidAt: subscription.pendingRenewal.stripePaidAt,
         paymentClaimedAt: subscription.pendingRenewal.paymentClaimedAt,
+        rejectReason: subscription.pendingRenewal.rejectReason,
         verificationStatus: "VERIFIED",
       }
     : verification;
@@ -194,10 +197,12 @@ export default function PagoManual() {
       </Link>
 
       <h1 className="mb-1 font-display text-[22px] font-bold text-on-surface">
-        {isRenewal ? "Renovar suscripción" : isCup ? "Pago por transferencia CUP" : "Confirmar pago con tarjeta"}
+        {activating ? "Pagar para activar tu tienda" : isRenewal ? "Renovar suscripción" : isCup ? "Pago por transferencia CUP" : "Confirmar pago con tarjeta"}
       </h1>
       <p className="mb-5 text-[13px] text-on-surface-variant">
-        {isRenewal
+        {activating
+          ? "Completa el pago y avísanos. Tu tienda se activa cuando el equipo lo apruebe, y tu plan queda vigente desde ese día."
+          : isRenewal
           ? "Completa el pago de tu renovación y avisa para que el equipo la confirme."
           : data.verificationStatus === "PAYMENT_FAILED"
             ? "Tu ciclo anterior venció: completa este aviso para recuperar la insignia de verificación."
@@ -205,6 +210,12 @@ export default function PagoManual() {
               ? `Completa la transferencia y sube el comprobante para activar ${payingPlan}.`
               : `Sube la captura del pago (o indica que no pudiste) para que el equipo confirme y active ${payingPlan}.`}
       </p>
+
+      {data?.rejectReason && (
+        <p role="alert" className="mb-4 rounded-xl border border-error/30 bg-error/[0.06] p-3.5 text-[13px] text-on-surface">
+          <strong>El equipo no pudo aprobar tu pago:</strong> {data.rejectReason} Corrígelo y envíalo de nuevo.
+        </p>
+      )}
 
       <div className="rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)] p-6">
         <div className="mb-4 flex items-center gap-2 text-[14px] font-bold text-on-surface">

@@ -7,7 +7,7 @@ import { prisma } from "./prisma.js";
 // - "business": vendedor, personal de tienda, socio y admin. Entran por /vendedor/ingresar, /socio/ingresar y /admin/ingresar.
 // Dentro de un mismo lado el correo no se repite (índices únicos parciales de la migración 20261201000000_separate_customer_
 // and_business_accounts); entre lados sí.
-export const BUSINESS_ROLES = ["VENDOR", "VENDOR_STAFF", "ADMIN", "PARTNER"];
+export const BUSINESS_ROLES = ["VENDOR", "VENDOR_STAFF", "ADMIN", "SUPPORT", "PARTNER"];
 
 export function realmForRole(role) {
   return role === "CUSTOMER" ? "customer" : "business";

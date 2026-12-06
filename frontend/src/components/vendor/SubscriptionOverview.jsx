@@ -285,6 +285,19 @@ export function SubscriptionOverview({ onChoosePayment }) {
         <p className="mt-2 text-[12px] text-on-surface-variant">Se renueva sola {s.intervalMonths ? every(s.intervalMonths) : ""} con tu tarjeta. Si cancelas, sigues con todo hasta el final de lo que pagaste.</p>
       )}
 
+      {s.scheduled?.length > 0 && (
+        <div className="mt-4 rounded-xl border border-tertiary-accent/30 bg-tertiary-accent/[0.05] p-3.5">
+          <p className="text-[13px] font-bold text-on-surface">Pagos programados</p>
+          <ul className="mt-1.5 flex flex-col gap-1 text-[12.5px] text-on-surface-variant">
+            {s.scheduled.map((p) => (
+              <li key={p.id}>
+                {p.months} {p.months === 1 ? "mes" : "meses"} del plan {p.planName}: empiezan el <strong className="text-on-surface">{fmtDate(p.periodStart)}</strong>, cuando termina tu periodo actual, y cubren hasta el <strong className="text-on-surface">{fmtDate(p.periodEnd)}</strong>.
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {s.history?.length > 0 && (
         <div className="mt-4 border-t border-surface-container-high pt-3">
           <button type="button" onClick={() => setShowHistory((v) => !v)} aria-expanded={showHistory} className="flex min-h-11 items-center gap-1.5 text-[12.5px] font-semibold text-tertiary-accent">

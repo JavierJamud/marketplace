@@ -1,4 +1,5 @@
 import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2024,6 +2025,7 @@ export default function VendorUsers() {
       {mergedStaff.length === 0 && (
         <div className="rounded-lg border border-dashed border-outline-variant p-8 text-center text-body-md text-on-surface-variant">
           Todavía no creaste ningún usuario de sistema.
+          <EmptyHelp title="¿Qué es un usuario de sistema?" className="mt-4">Es una cuenta para alguien de tu equipo (un vendedor, un cajero). Tú eliges qué secciones ve y si solo puede mirar o también modificar, sin darle acceso a todo tu negocio.</EmptyHelp>
         </div>
       )}
 

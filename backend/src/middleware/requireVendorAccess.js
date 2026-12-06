@@ -41,9 +41,15 @@ async function assertStaffPlan(staff) {
 // de bloqueo, como /vendors/me o los avisos); las secciones con datos y toda escritura quedan cerradas.
 async function assertVendorUsable(req, staff, { strict }) {
   const where = staff ? { id: staff.vendorId } : { userId: req.user.id };
-  const vendor = await prisma.vendor.findUnique({ where, select: { deletedAt: true, isBlocked: true, status: true, billingSuspendedAt: true } });
+  const vendor = await prisma.vendor.findUnique({ where, select: { deletedAt: true, isBlocked: true, status: true, billingSuspendedAt: true, planExpiredAt: true, activationStatus: true } });
   if (!vendor) return; // el controlador responde "no tienes tienda"
   if (vendor.deletedAt) throw new AppError("Esta tienda fue eliminada.", 403, { vendorState: "deleted" });
+  // Plan vencido sin pagar (sin días de gracia): el panel queda solo para leer y pagar. Ninguna modificación (perfil, productos,
+  // pedidos, ajustes) hasta que el pago se apruebe; los avisos sí se pueden marcar como leídos. Una tienda nueva que aún se prepara
+  // (planExpiredAt vacío) sí puede editar.
+  if (vendor.planExpiredAt && ["AWAITING_PAYMENT", "IN_REVIEW"].includes(vendor.activationStatus) && !["GET", "HEAD", "OPTIONS"].includes(req.method) && !String(req.originalUrl ?? "").includes("/notifications")) {
+    throw new AppError("Tu plan venció y tu tienda está suspendida. Paga un plan desde Suscripción: mientras tanto no se puede modificar nada.", 403, { vendorState: "expired" });
+  }
   // Suspendida por falta de pago del plan: no se ve en público, pero el dueño sigue usando su panel completo para pagar y
   // dejarlo todo listo para volver (decisión de planBilling.service.js: la suspensión corta la tienda pública, no el
   // panel). El personal no puede pagar, así que con la tienda suspendida no entra ni a las rutas sin sección: antes seguía

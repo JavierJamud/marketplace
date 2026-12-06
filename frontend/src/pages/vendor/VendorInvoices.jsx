@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ReceiptText } from "lucide-react";
@@ -88,6 +89,7 @@ export default function VendorInvoices() {
             <EmptyState
               icon={ReceiptText}
               title={q ? "Ninguna factura coincide" : view === "suspendidas" ? "No hay facturas suspendidas" : "Todavía no hay facturas"}
+              help={!q && view !== "suspendidas" ? <EmptyHelp title="¿Qué es una factura?">Es el documento que le das a tu cliente por una venta ya hecha: lleva tus datos fiscales, lo que compró y el total. Se genera desde un pedido, con el botón Factura, y puedes enviarla por correo o por WhatsApp.</EmptyHelp> : undefined}
               description={q || view === "suspendidas" ? null : "Emítela desde un pedido ya vendido (en preparación, listo o entregado), con el botón Factura. Toda factura lleva el número de su pedido."}
             />
           )}

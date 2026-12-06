@@ -65,7 +65,7 @@ export const SOUND_PRESETS = {
 };
 
 // Los sonidos que usa la plataforma hoy.
-const CHOSEN = { ok: "doble", dup: "buzz2", error: "fallo" };
+const CHOSEN = { ok: "doble", dup: "buzz2", error: "uhoh" };
 
 // "warn" se conserva por compatibilidad: es lo mismo que "dup".
 export function playScanSound(kind = "ok", preset) {

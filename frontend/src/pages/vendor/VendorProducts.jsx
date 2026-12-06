@@ -1,4 +1,5 @@
 import { canWriteSection } from "../../lib/vendorSections.js";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { PointStockPanel } from "../../components/vendor/PointStockPanel.jsx";
 import { currencyCodesFor, currencyLabel, universalProductPayment } from "../../lib/catalog.js";
 import { useEffect, useRef, useState } from "react";
@@ -1656,7 +1657,12 @@ export default function VendorProducts() {
             <span></span>
           </div>
           {isLoading && <ListSkeleton />}
-          {!isLoading && products.length === 0 && <p className="p-5 text-body-md text-on-surface-variant">Todavía no publicaste productos.</p>}
+          {!isLoading && products.length === 0 && (
+            <div className="p-5">
+              <p className="mb-3 text-body-md text-on-surface-variant">Todavía no publicaste productos.</p>
+              <EmptyHelp title="¿Cómo publico mi primer producto?">Toca "Nuevo producto", ponle nombre, precio y al menos una foto. Cuando lo guardes sale en tu tienda. Sin un producto a la vista, tu tienda no se muestra al público.</EmptyHelp>
+            </div>
+          )}
           {!isLoading && products.length > 0 && visibleProducts.length === 0 && (
             <p className="p-5 text-body-md text-on-surface-variant">Ningún producto coincide con este filtro.</p>
           )}

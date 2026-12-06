@@ -132,6 +132,9 @@ export async function startBillingForFreePlan(planType) {
 // Una pasada completa (la corre el job cada hora): mete en el cobro a las tiendas nuevas del plan, manda el aviso que toca
 // a cada una, suspende las que pasaron el plazo, y saca del cobro a las que ya no están en un plan cobrado.
 export async function runPlanBilling({ onlyPlanType } = {}) {
+  // Sin plan gratis el vencimiento (avisos y suspensión el mismo día, sin días de gracia) lo gobierna subscriptionExpiry.service.js.
+  const site = await prisma.siteSettings.findFirst({ select: { requirePaymentToActivate: true } });
+  if (site?.requirePaymentToActivate) return { started: 0, notices: 0, suspended: 0, lifted: 0, cleared: 0, downgraded: 0 };
   const billed = await billedPlanConfigs();
   const configBy = new Map(billed.map((c) => [c.planType, c]));
   const billedTypes = billed.map((c) => c.planType).filter((t) => !onlyPlanType || t === onlyPlanType);
@@ -139,7 +142,7 @@ export async function runPlanBilling({ onlyPlanType } = {}) {
 
   // 1. Fuera del cobro: tiendas que cambiaron de plan o cuyo plan volvió a ser gratis.
   if (!onlyPlanType) {
-    const leaving = await prisma.vendor.findMany({ where: { billingNoticeStage: { not: null }, planType: { notIn: billed.map((c) => c.planType) } }, select: { id: true, billingSuspendedAt: true } });
+    const leaving = await prisma.vendor.findMany({ where: { activationStatus: "ACTIVE", billingNoticeStage: { not: null }, planType: { notIn: billed.map((c) => c.planType) } }, select: { id: true, billingSuspendedAt: true } });
     for (const v of leaving) {
       if (v.billingSuspendedAt && (await liftBillingSuspension(v.id, "Ya no tiene un cobro pendiente del plan"))) stats.lifted++;
       await prisma.vendor.update({ where: { id: v.id }, data: { billingNoticeStage: null, billingNoticeDue: null } });
@@ -149,7 +152,7 @@ export async function runPlanBilling({ onlyPlanType } = {}) {
   if (!billedTypes.length) return stats;
 
   // 2. Entran al cobro: fecha mensual desde el día de registro y primer aviso.
-  const fresh = await prisma.vendor.findMany({ where: { deletedAt: null, isBlocked: false, planType: { in: billedTypes }, billingNoticeStage: null }, include: { user: { select: { email: true } } } });
+  const fresh = await prisma.vendor.findMany({ where: { deletedAt: null, isBlocked: false, activationStatus: "ACTIVE", planType: { in: billedTypes }, billingNoticeStage: null }, include: { user: { select: { email: true } } } });
   for (const v of fresh) {
     const due = nextBillingDate(v.createdAt);
     const updated = await prisma.vendor.update({ where: { id: v.id }, data: { nextPaymentDueDate: due, billingNoticeStage: "start", billingNoticeDue: due } });
@@ -161,7 +164,7 @@ export async function runPlanBilling({ onlyPlanType } = {}) {
   const graceDays = await unpaidSuspendDays();
   const defaultKey = await getDefaultPlanKey();
   const now = Date.now();
-  const active = await prisma.vendor.findMany({ where: { deletedAt: null, planType: { in: billedTypes }, billingNoticeStage: { not: null }, nextPaymentDueDate: { not: null } }, include: { user: { select: { email: true } } } });
+  const active = await prisma.vendor.findMany({ where: { deletedAt: null, activationStatus: "ACTIVE", planType: { in: billedTypes }, billingNoticeStage: { not: null }, nextPaymentDueDate: { not: null } }, include: { user: { select: { email: true } } } });
   for (const v of active) {
     const config = configBy.get(v.planType);
     const due = new Date(v.nextPaymentDueDate).getTime();

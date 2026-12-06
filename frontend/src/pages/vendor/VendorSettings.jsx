@@ -1,4 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
+import { MapPinCard } from "../../components/vendor/MapPinCard.jsx";
+import { DeliveryPauseCard } from "../../components/vendor/DeliveryPauseCard.jsx";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -1000,6 +1002,9 @@ export default function VendorSettings() {
 
       {activeTab === "cobertura" && (
         <>
+      <DeliveryPauseCard vendor={vendor} />
+      <MapPinCard vendor={vendor} />
+
       {/* Bloque 77 (pedido explícito): tienda privada — el toggle viaja con
           el resto del form (mismo "Guardar cambios" de arriba, igual que
           orderDestination). El link es SIEMPRE el mismo /tienda/:slug de

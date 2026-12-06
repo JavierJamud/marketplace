@@ -2,7 +2,7 @@ import cron from "node-cron";
 import { prisma } from "../lib/prisma.js";
 import { sendVendorInactivityReminderEmail, sendVendorWinbackEmail } from "../lib/email.js";
 import { enqueueVendorInactivity } from "../whatsapp/outbox.js";
-import { notifyVendorSuspended } from "../services/vendorSuspensionNotify.service.js";
+import { finalizeUserDeletion } from "../lib/accountDeletion.js";
 import { unsubscribeUrl, canSendMarketingEmail, markMarketingEmailSent } from "../lib/marketingEmail.js";
 import { filterVisibleStoreOffers, publicStoreOfferWhere } from "../lib/storeOfferVisibility.js";
 import { currencyLabel } from "../lib/catalog.js";
@@ -25,8 +25,6 @@ import { env } from "../config/env.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INACTIVITY_REMINDER_DAYS = 7;
 const SUSPENSION_DAYS = 90;
-// Bloque 160: días entre el último aviso y la pausa.
-const FINAL_NOTICE_DAYS = 3;
 const WINBACK_MIN_ORDER_AGE_DAYS = 30;
 const WINBACK_OFFER_LOOKBACK_HOURS = 24;
 
@@ -43,10 +41,13 @@ export async function lastStoreAccess(vendors) {
     if (!cur || date > cur) access.set(id, date);
   };
   if (ids.length) {
-    const [staff, usage] = await Promise.all([
+    const [staff, usage, orders] = await Promise.all([
       prisma.vendorStaff.findMany({ where: { vendorId: { in: ids }, isActive: true }, select: { vendorId: true, user: { select: { lastLoginAt: true } } } }),
       prisma.vendorSectionUsage.groupBy({ by: ["vendorId"], where: { vendorId: { in: ids } }, _max: { day: true } }),
+      // Recibir pedidos también es actividad: una tienda que vende no se elimina por no iniciar sesión.
+      prisma.order.groupBy({ by: ["vendorId"], where: { vendorId: { in: ids } }, _max: { createdAt: true } }),
     ]);
+    for (const o of orders) later(o.vendorId, o._max.createdAt);
     for (const s of staff) later(s.vendorId, s.user?.lastLoginAt ?? null);
     // El día de uso no dice la hora: se toma el final de ese día (sin pasar de ahora).
     for (const u of usage) if (u._max.day) later(u.vendorId, new Date(Math.min(Date.now(), u._max.day.getTime() + DAY_MS - 1)));
@@ -66,10 +67,14 @@ export async function inactiveVendors(days) {
   const since = new Date(Date.now() - days * DAY_MS);
   const candidates = await prisma.vendor.findMany({
     where: {
-      status: "ACTIVE",
+      // Activas, o con el plan vencido sin pagar (suspendidas por el vencimiento): una tienda vencida que nadie vuelve a abrir
+      // también se elimina a los 3 meses.
+      AND: [
+        { OR: [{ status: "ACTIVE" }, { status: "SUSPENDED", activationStatus: "AWAITING_PAYMENT", planExpiredAt: { not: null } }] },
+        { OR: [{ user: { lastLoginAt: { lte: since } } }, { user: { lastLoginAt: null }, createdAt: { lte: since } }] },
+      ],
       isBlocked: false,
       deletedAt: null,
-      OR: [{ user: { lastLoginAt: { lte: since } } }, { user: { lastLoginAt: null }, createdAt: { lte: since } }],
     },
     include: { user: true },
   });
@@ -85,12 +90,6 @@ export function pauseDateOf(vendor, lastAccess) {
   const byDays = lastAccess.getTime() + SUSPENSION_DAYS * DAY_MS;
   const grace = vendor.inactivityGraceUntil ? new Date(vendor.inactivityGraceUntil).getTime() : 0;
   return new Date(Math.max(byDays, grace));
-}
-
-// ¿Ya recibió el último aviso por esta racha sin entrar? Un aviso de antes de su último acceso no cuenta (volvió a entrar y
-// después se fue otra vez), y el admin borra la marca cuando le da más tiempo.
-function warnedForThisStretch(vendor, lastAccess) {
-  return Boolean(vendor.inactivityWarnedAt) && vendor.inactivityWarnedAt > lastAccess;
 }
 
 // --- 3.1: recordatorio de 7 días sin acceder --------------------------------
@@ -109,9 +108,9 @@ export async function sendInactivityReminders() {
     if (vendor.lastInactivityEmailAt && Date.now() - vendor.lastInactivityEmailAt.getTime() < INACTIVITY_REMINDER_DAYS * DAY_MS) {
       continue;
     }
-    // Bloque 160: en los últimos días antes de la pausa sale el último aviso (sendFinalInactivityNotices), no este saludo.
+    // En los últimos 30 días antes de la eliminación salen sus avisos (runInactivityDeletion), no este saludo.
     const pauseAt = pauseDateOf(vendor, lastAccess);
-    if (Date.now() >= pauseAt.getTime() - FINAL_NOTICE_DAYS * DAY_MS) continue;
+    if (Date.now() >= pauseAt.getTime() - DELETE_NOTICES[0].days * DAY_MS) continue;
     // Con tiempo extra del admin, la regla de los 90 días no aplica: el saludo no la menciona.
     const inGrace = vendor.inactivityGraceUntil && vendor.inactivityGraceUntil > new Date();
     await sendVendorInactivityReminderEmail(vendor, daysInactive);
@@ -126,69 +125,102 @@ export async function sendInactivityReminders() {
   return { sent, whatsapp };
 }
 
-// --- 3.2 (Bloque 160): último aviso, 3 días antes de la pausa ---------------
-// Correo, WhatsApp (si eligió recibirlos) y aviso en el panel, una sola vez por racha sin entrar. Sin este aviso no hay pausa:
-// suspendInactiveVendors espera a que hayan pasado FINAL_NOTICE_DAYS desde que salió.
-export async function sendFinalInactivityNotices({ onlyIds = null } = {}) {
-  const candidates = (await inactiveVendors(SUSPENSION_DAYS - FINAL_NOTICE_DAYS)).filter(({ vendor }) => !onlyIds || onlyIds.includes(vendor.id));
-  let sent = 0;
-  for (const { vendor, daysInactive, lastAccess } of candidates) {
-    const pauseAt = pauseDateOf(vendor, lastAccess);
-    if (Date.now() < pauseAt.getTime() - FINAL_NOTICE_DAYS * DAY_MS || warnedForThisStretch(vendor, lastAccess)) continue;
-    // Nunca menos de FINAL_NOTICE_DAYS de aviso: si la fecha ya pasó (tienda que llegó a los 90 días antes de existir este
-    // aviso), la pausa se corre a FINAL_NOTICE_DAYS desde hoy.
-    const when = new Date(Math.max(pauseAt.getTime(), Date.now() + FINAL_NOTICE_DAYS * DAY_MS));
-    const whenLabel = when.toLocaleDateString("es", { day: "numeric", month: "long", timeZone: "America/Havana" });
-    const title = "Tu tienda se pausará en 3 días";
-    const body = `Hace ${daysInactive} días que nadie entra al panel de ${vendor.companyName}. Si nadie entra antes del ${whenLabel}, la tienda deja de verse en Baznova. No se borra nada: basta con entrar a tu panel para que siga visible.`;
-    await sendVendorFinalInactivityEmail(vendor, {
-      subject: `${vendor.companyName}: tu tienda se pausará el ${whenLabel}`,
-      title,
-      paragraphs: [
-        `Hace ${daysInactive} días que nadie entra al panel de <strong>${esc(vendor.companyName)}</strong>. Si nadie entra antes del <strong>${whenLabel}</strong>, la tienda deja de verse en Baznova.`,
-        "No se borra nada: tus productos, pedidos y datos siguen intactos. Basta con entrar a tu panel para que tu tienda siga visible.",
-      ],
-      ctaUrl: `${env.frontendUrl}/vendedor`,
-    }).catch((err) => console.error(`[vendorLifecycleJob] último aviso por correo (${vendor.id}):`, err?.message ?? err));
-    // Campanita del panel; al crearse sale también el push y el WhatsApp (lib/notify.js; whatsapp/outbox.js decide si sale).
-    await prisma.vendorNotification.create({ data: { vendorId: vendor.id, type: "INACTIVITY_WARNING", title, body } });
-    await prisma.vendor.update({ where: { id: vendor.id }, data: { inactivityWarnedAt: new Date(), lastInactivityEmailAt: new Date() } });
-    sent++;
-  }
-  return sent;
+// --- 3.2: eliminación por inactividad (decisión del dueño, 2026-12-06) ----------
+// Una tienda sin ninguna actividad durante 3 meses se elimina sola. Antes se pausaba y el equipo decidía; ahora, antes de eliminar,
+// el dueño recibe cinco avisos con la fecha fija (a 30, 14, 7, 3 y 1 día, por correo, panel y WhatsApp si lo eligió). Actividad es
+// entrar al panel (dueño o personal), usarlo o recibir un pedido. Si alguien entra, el conteo se borra y empieza de cero.
+// Una tienda que ya pasó los 90 días cuando se estrena la regla no se elimina de golpe: se le da al menos 30 días desde su
+// primer aviso (decisión del dueño, 2026-12-05), con los cinco avisos completos. La eliminación es la de siempre (finalizeUserDeletion): la tienda queda en Admin > Tiendas > Eliminadas.
+const DELETE_NOTICES = [
+  { stage: 1, days: 30 },
+  { stage: 2, days: 14 },
+  { stage: 3, days: 7 },
+  { stage: 4, days: 3 },
+  { stage: 5, days: 1 },
+];
+const MIN_NOTICE_DAYS = 30;
+// Último aviso que tiene que haber salido para poder eliminar: el de 7 días o uno más cercano.
+const MIN_STAGE_TO_DELETE = 3;
+
+const fmtDay = (d) => new Date(d).toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Havana" });
+
+async function sendDeletionNotice(vendor, daysInactive, deleteAt, stage) {
+  const left = DELETE_NOTICES.find((n) => n.stage === stage)?.days ?? 1;
+  const when = fmtDay(deleteAt);
+  const title = left === 1 ? "Tu tienda se elimina mañana" : `Tu tienda se eliminará en ${left} días`;
+  const body = `Hace ${daysInactive} días que nadie entra al panel de ${vendor.companyName}. Si nadie entra antes del ${when}, la tienda se elimina. Para conservarla basta con entrar a tu panel.`;
+  await sendVendorFinalInactivityEmail(vendor, {
+    subject: `${vendor.companyName}: tu tienda se eliminará el ${when}`,
+    title,
+    paragraphs: [
+      `Hace ${daysInactive} días que nadie entra al panel de <strong>${esc(vendor.companyName)}</strong>. Si nadie entra antes del <strong>${when}</strong>, la tienda se elimina.`,
+      "Para conservarla basta con entrar a tu panel: el conteo se borra y empieza de cero.",
+    ],
+    ctaUrl: `${env.frontendUrl}/vendedor`,
+  }).catch((err) => console.error(`[vendorLifecycleJob] aviso de eliminación por correo (${vendor.id}):`, err?.message ?? err));
+  // Campanita del panel; al crearse sale también el push y el WhatsApp (lib/notify.js; whatsapp/outbox.js decide si sale).
+  await prisma.vendorNotification.create({ data: { vendorId: vendor.id, type: "INACTIVITY_WARNING", title, body } });
 }
 
-// --- 3.3: pausa automática ---------------------------------------------------
-// A los 90 días sin acceder (o al acabarse el tiempo extra del admin), y solo si el último aviso salió hace 3 días o más.
-// Cada pausa le llega al admin (correo, WhatsApp y campanita), que decide si sigue pausada o la muestra más tiempo
-// (Admin > Tiendas > Suspendidas). Exportada para probarla con `onlyIds` (solo esas tiendas), sin tocar las demás.
-export async function suspendInactiveVendors({ onlyIds = null } = {}) {
-  const candidates = (await inactiveVendors(SUSPENSION_DAYS)).filter(({ vendor }) => !onlyIds || onlyIds.includes(vendor.id));
-
-  let suspended = 0;
-  for (const { vendor, daysInactive, lastAccess } of candidates) {
-    if (Date.now() < pauseDateOf(vendor, lastAccess).getTime()) continue;
-    if (!warnedForThisStretch(vendor, lastAccess) || Date.now() - vendor.inactivityWarnedAt.getTime() < FINAL_NOTICE_DAYS * DAY_MS) continue;
-    const reason = `${daysInactive} días sin acceder al panel de vendedor`;
-    await prisma.$transaction([
-      prisma.vendor.update({
-        where: { id: vendor.id },
-        data: { status: "SUSPENDED", suspendedAt: new Date(), suspensionReason: reason, inactivityReviewedAt: null, inactivityGraceUntil: null },
-      }),
-      prisma.vendorStatusLog.create({
-        data: { vendorId: vendor.id, fromStatus: "ACTIVE", toStatus: "SUSPENDED", reason, byAdminId: null },
-      }),
-    ]);
-    await notifyVendorSuspended(vendor, reason);
-    await notifyAdminActionNeeded(
-      `Tienda pausada por inactividad: ${vendor.companyName}`,
-      `${vendor.companyName} lleva ${daysInactive} días sin que nadie entre a su panel y se pausó sola. Se le avisó 3 días antes. Decide si sigue pausada o si la vuelves a mostrar 30, 60 o 90 días más.`,
-      vendor.id,
-      { url: "/admin/tiendas?status=suspended" },
-    ).catch((err) => console.error(`[vendorLifecycleJob] aviso al admin (${vendor.id}):`, err?.message ?? err));
-    suspended++;
+// Exportada para probarla sola con `onlyIds` (solo esas tiendas), sin tocar las demás.
+export async function runInactivityDeletion({ onlyIds = null } = {}) {
+  const stats = { notices: 0, deleted: 0, reset: 0 };
+  const candidates = (await inactiveVendors(SUSPENSION_DAYS - DELETE_NOTICES[0].days)).filter(({ vendor }) => !onlyIds || onlyIds.includes(vendor.id));
+  // Alguien volvió a entrar (ya no está entre las inactivas): se borra su cuenta regresiva.
+  if (!onlyIds) {
+    const still = candidates.map((c) => c.vendor.id);
+    const back = await prisma.vendor.updateMany({ where: { deletedAt: null, id: { notIn: still }, OR: [{ inactivityDeleteAt: { not: null } }, { inactivityNoticeStage: { gt: 0 } }] }, data: { inactivityDeleteAt: null, inactivityNoticeStage: 0 } });
+    stats.reset = back.count;
   }
-  return suspended;
+  const now = Date.now();
+  for (const { vendor, daysInactive, lastAccess } of candidates) {
+    const grace = vendor.inactivityGraceUntil ? new Date(vendor.inactivityGraceUntil).getTime() : 0;
+    let deleteAt = vendor.inactivityDeleteAt ? new Date(vendor.inactivityDeleteAt).getTime() : 0;
+    let stage = vendor.inactivityNoticeStage;
+    // Solo cuentan los avisos de pasadas anteriores: un aviso que sale en esta misma pasada nunca va junto con la eliminación.
+    let alreadyWarned = vendor.inactivityNoticeStage;
+    if (!deleteAt || deleteAt <= lastAccess.getTime()) {
+      // Racha nueva: a los 90 días de su último acceso, pero nunca con menos de 30 días de aviso.
+      deleteAt = Math.max(lastAccess.getTime() + SUSPENSION_DAYS * DAY_MS, grace, now + MIN_NOTICE_DAYS * DAY_MS);
+      stage = 0;
+      alreadyWarned = 0;
+    } else if (grace > deleteAt) {
+      deleteAt = grace;
+    }
+    const left = (deleteAt - now) / DAY_MS;
+    // El más cercano que ya toca: si el servidor estuvo parado no manda los viejos de golpe.
+    const due = [...DELETE_NOTICES].reverse().find((n) => left <= n.days);
+    if (due && due.stage > stage) {
+      await sendDeletionNotice(vendor, daysInactive, new Date(deleteAt), due.stage);
+      stage = due.stage;
+      stats.notices++;
+      if (due.stage === 4) {
+        await notifyAdminActionNeeded(
+          `Se eliminará por inactividad: ${vendor.companyName}`,
+          `${vendor.companyName} lleva ${daysInactive} días sin actividad y se elimina el ${fmtDay(deleteAt)} si nadie entra. Ya recibió los avisos de 30, 14, 7 y 3 días.`,
+          vendor.id,
+          { url: `/admin/tiendas/${vendor.id}` },
+        ).catch(() => {});
+      }
+    }
+    if (now >= deleteAt && alreadyWarned >= MIN_STAGE_TO_DELETE) {
+      const reason = `${daysInactive} días sin actividad en la tienda`;
+      await sendVendorFinalInactivityEmail(vendor, {
+        subject: `${vendor.companyName}: tu tienda fue eliminada`,
+        title: "Tu tienda fue eliminada",
+        paragraphs: [`<strong>${esc(vendor.companyName)}</strong> estuvo ${daysInactive} días sin actividad y, como te avisamos, se eliminó. Si fue un error, escríbenos y el equipo revisa tu caso.`],
+        ctaUrl: `${env.frontendUrl}/contacto`,
+      }).catch(() => {});
+      await finalizeUserDeletion(vendor.userId, { source: "INACTIVITY", reason });
+      await notifyAdminActionNeeded(`Tienda eliminada por inactividad: ${vendor.companyName}`, `${vendor.companyName} se eliminó sola tras ${daysInactive} días sin actividad. Está en Tiendas > Eliminadas.`).catch(() => {});
+      stats.deleted++;
+      continue;
+    }
+    if (stage !== vendor.inactivityNoticeStage || !vendor.inactivityDeleteAt || new Date(deleteAt).getTime() !== new Date(vendor.inactivityDeleteAt).getTime()) {
+      await prisma.vendor.update({ where: { id: vendor.id }, data: { inactivityDeleteAt: new Date(deleteAt), inactivityNoticeStage: stage } });
+    }
+  }
+  return stats;
 }
 
 // --- 3.3: re-enganche de clientes con 1 sola compra -------------------------
@@ -272,11 +304,10 @@ export async function sendWinbackEmails() {
 // en un smoke test sin esperar al horario del cron ni pelear con su timing.
 export async function runVendorLifecycleJob() {
   const { sent: reminders, whatsapp: remindersWhatsapp } = await sendInactivityReminders();
-  const finalNotices = await sendFinalInactivityNotices();
-  const suspended = await suspendInactiveVendors();
+  const deletion = await runInactivityDeletion();
   const winbacks = await sendWinbackEmails();
-  console.log(`[vendorLifecycleJob] recordatorios=${reminders} (por WhatsApp=${remindersWhatsapp}) últimos avisos=${finalNotices} suspendidas=${suspended} winback=${winbacks}`);
-  return { reminders, remindersWhatsapp, finalNotices, suspended, winbacks };
+  console.log(`[vendorLifecycleJob] recordatorios=${reminders} (por WhatsApp=${remindersWhatsapp}) avisos de eliminación=${deletion.notices} eliminadas=${deletion.deleted} winback=${winbacks}`);
+  return { reminders, remindersWhatsapp, deletion, winbacks };
 }
 
 // Una vez al día, 8:00am hora Cuba — arrancado desde server.js.

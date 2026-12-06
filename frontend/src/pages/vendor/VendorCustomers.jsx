@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { Link, useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Contact, MessageCircle, Mail, Phone, X, ShoppingCart } from "lucide-react";
@@ -248,6 +249,9 @@ export default function VendorCustomers() {
         <p className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-5 text-body-md text-on-surface-variant">
           {(data ?? []).length ? "Ningún cliente coincide con ese filtro." : "Todavía no hay clientes: aparecerán aquí cuando alguien haga un pedido en tu tienda."}
         </p>
+      )}
+      {!isLoading && !isError && !(data ?? []).length && (
+        <EmptyHelp title="¿Qué es la sección Clientes?" className="mt-3">Aquí se guardan las personas que te compraron: su nombre, su contacto y sus pedidos. Se llena sola cada vez que alguien hace un pedido en tu tienda, y te sirve para volver a escribirles.</EmptyHelp>
       )}
 
       <ul className="flex flex-col gap-3">

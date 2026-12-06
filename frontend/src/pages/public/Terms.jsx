@@ -22,7 +22,7 @@ function freePlansSentence(plans, plansLoading) {
   return ` Hoy ${names} ${verb}.`;
 }
 
-const buildSections = (siteName, freeSentence) => [
+const buildSections = (siteName, freeSentence, paidOnly = false) => [
   {
     title: `1. Qué es ${siteName}`,
     body: `${siteName} es un marketplace multivendedor que conecta compradores con tiendas y restaurantes independientes en Cuba. ${siteName} no vende productos propios ni es parte de las transacciones entre comprador y vendedor: actúa únicamente como vitrina y canal de contacto (WhatsApp, panel de pedidos o menú QR de mesa).`,
@@ -57,7 +57,7 @@ const buildSections = (siteName, freeSentence) => [
     // La prueba gratis da la insignia sola cuando la tienda completa los pasos (activateVendorTrial en
     // trialEligibility.service.js), sin revisión manual ni pago: el texto lo dice para no afirmar algo falso.
     title: "5. Verificación de tiendas",
-    body: `La insignia de tienda verificada solo existe en los planes que la incluyen. Se otorga tras la revisión del equipo de ${siteName} y, en los planes de pago, con el pago confirmado, o durante la prueba gratis cuando la tienda completa los pasos que se le piden. ${siteName} puede revocar la verificación de una tienda ante incumplimientos de estos términos.`,
+    body: `La insignia de tienda verificada solo existe en los planes que la incluyen. Se otorga tras la revisión del equipo de ${siteName} y, en los planes de pago, con el pago confirmado${paidOnly ? " y todos los datos obligatorios de la tienda completos" : ", o durante la prueba gratis cuando la tienda completa los pasos que se le piden"}. ${siteName} puede revocar la verificación de una tienda ante incumplimientos de estos términos.`,
   },
   {
     title: "6. Contenido prohibido",
@@ -97,9 +97,10 @@ function TermsSkeleton() {
 // nunca se pierde este copy original, solo se reemplaza en pantalla cuando
 // hay algo guardado.
 export default function Terms() {
-  const { siteName, plans, plansLoading } = usePlatformSettings();
+  const { siteName, plans, plansLoading, requirePaymentToActivate } = usePlatformSettings();
   const { htmlContent, isLoading } = useStaticPage("terminos");
-  const sections = buildSections(siteName, freePlansSentence(plans, plansLoading));
+  // Sin plan gratis: no se habla de planes gratis ni de prueba gratis (todos los planes tienen costo y la tienda se activa con el primer pago).
+  const sections = buildSections(siteName, requirePaymentToActivate ? " Todos los planes tienen costo." : freePlansSentence(plans, plansLoading), requirePaymentToActivate);
 
   if (isLoading) {
     return (

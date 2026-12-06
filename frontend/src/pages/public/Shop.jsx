@@ -6,6 +6,7 @@ import { useZone } from "../../context/LocationContext.jsx";
 import { ZoneChip } from "../../components/ZonePicker.jsx";
 import { ProductCard, ProductGridSkeleton } from "../../components/ProductCard.jsx";
 import { MarketplaceChatGate } from "../../components/MarketplaceChatGate.jsx";
+import { CatalogSpotlight } from "../../components/shop/CatalogSpotlight.jsx";
 import { ShopFilters, ActiveFilterChips } from "../../components/shop/ShopFilters.jsx";
 import { checkoutLabel, resolvePaymentMethod } from "../../lib/catalog.js";
 import { MapPin, SlidersHorizontal, X } from "lucide-react";
@@ -195,7 +196,8 @@ export default function Shop() {
       <div>
         {/* PAGE HEADER */}
         <div className="border-b border-surface-container-high bg-surface-container-lowest">
-          <div className="container-app py-7">
+          <div className="container-app grid gap-5 py-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,540px)] lg:items-center lg:gap-10">
+            <div className="min-w-0">
             <Breadcrumbs className="mb-2" items={[{ label: "Catálogo" }]} />
             <h1 className="font-display text-headline-lg-mobile text-on-surface md:text-headline-lg">
               {hasZoneFilter ? `Catálogo en ${zoneName}` : "Catálogo completo"}
@@ -204,6 +206,9 @@ export default function Shop() {
               {hasZoneFilter ? "Solo productos de tiendas de ese lugar" : "De todas las tiendas"} · las tiendas verificadas se muestran primero
             </p>
             <ZoneChip className="mt-3" />
+            </div>
+            {/* Ofertas vigentes de una en una; sin ofertas, productos en oferta y más vendidos. */}
+            <div className="min-w-0"><CatalogSpotlight /></div>
           </div>
         </div>
 

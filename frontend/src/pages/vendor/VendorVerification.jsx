@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams, useOutletContext } from "react-router-dom";
+import { Link, Navigate, useSearchParams, useOutletContext } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { Check, Landmark, Sparkles, ArrowRight, Clock, ShieldCheck } from "lucide-react";
@@ -191,6 +191,8 @@ export default function VendorVerification() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waitingRenewal, renewalSettled]);
 
+  // Tienda sin activar o con el plan vencido: se paga desde su pantalla propia (primer pago o pago para volver).
+  if (["AWAITING_PAYMENT", "IN_REVIEW"].includes(vendor?.activationStatus)) return <Navigate to="/vendedor/activar" replace />;
   if (isLoading) return <PanelSkeleton />;
 
   const status = data?.verificationStatus ?? "NOT_STARTED";

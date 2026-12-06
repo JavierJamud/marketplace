@@ -320,6 +320,7 @@ export default function Checkout() {
     form.forSomeoneElse && !E164.test(form.recipientPhone) && ["co-recibe-telefono", "Teléfono de quien recibe"],
     form.forSomeoneElse && !isValidId(form.recipientIdType, form.recipientIdNumber) && ["co-recibe-documento", "Documento de quien recibe"],
     !form.forSomeoneElse && !isValidId(form.idType, form.idNumber) && ["co-documento", "Tu carné o pasaporte"],
+    !pickup && !!vendor?.deliveryPausedAt && ["co-pausa", "Entrega a domicilio (la tienda la pausó)"],
     !pickup && !form.provinceId && ["co-provincia", "Provincia o estado"],
     !pickup && form.provinceId && !(form.municipalityId || (writingCity && form.cityOther.trim())) && ["co-municipio", isStateSelected ? "Ciudad" : "Municipio"],
     !pickup && !form.address.trim() && ["co-direccion", "Dirección"],
@@ -775,6 +776,14 @@ export default function Checkout() {
                 </div>
               )}
             </fieldset>
+
+            {vendor?.deliveryPausedAt && !pickup && (
+              <div id="co-pausa" role="alert" tabIndex={-1} className="mb-4 rounded-xl border border-error/30 bg-error/[0.06] p-3.5 text-[13.5px] text-on-surface">
+                <p className="font-bold">Esta tienda pausó los pedidos con entrega por ahora.</p>
+                {vendor.deliveryPausedNote && <p className="mt-0.5 break-words">{vendor.deliveryPausedNote}</p>}
+                <p className="mt-0.5 text-on-surface-variant">{point?.pickup ? "Puedes elegir recoger tu pedido en la tienda." : "Vuelve más tarde o escríbeles por WhatsApp."}</p>
+              </div>
+            )}
 
             {point && (
               <div className="mb-4">

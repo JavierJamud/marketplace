@@ -23,11 +23,18 @@ const CACHE_MS = 5000;
 // Última lectura, sin vencimiento: la usan las funciones síncronas (isPremiumActive, paymentPlanOf) que necesitan saber
 // cuál es el plan por defecto o el de prueba sin esperar a la base. null = todavía no se leyó nunca.
 let snapshot = null;
+// Oferta de temporada (SiteSettings.planPromo*), leída junto con los planes. Las funciones de precio son síncronas y la miran de aquí.
+let promoSettings = null;
 
 async function loadPlanConfigs() {
   if (cache && Date.now() - cacheAt < CACHE_MS) return cache;
   // El catálogo de funciones se refresca junto con los planes: así buildPlanIncludes (síncrona) usa textos recientes.
-  const [rows] = await Promise.all([prisma.planConfig.findMany(), getPlanFeatureCatalog()]);
+  const [rows, , site] = await Promise.all([
+    prisma.planConfig.findMany(),
+    getPlanFeatureCatalog(),
+    prisma.siteSettings.findFirst({ select: { planPromoEnabled: true, planPromoName: true, planPromoStartsAt: true, planPromoEndsAt: true, planPromoMinMonths: true } }),
+  ]);
+  promoSettings = site ?? null;
   cache = Object.fromEntries(rows.map((r) => [r.planType, r]));
   cacheAt = Date.now();
   snapshot = cache;
@@ -178,14 +185,41 @@ export function normalizeMonthDiscounts(raw) {
   const clamp = (n) => Math.max(0, Math.min(90, Math.round(Number(n) || 0)));
   return raw
     .map((d) => ({ months: Math.trunc(Number(d?.months)), cup: clamp(d?.cup), usd: clamp(d?.usd) }))
-    .filter((d) => d.months >= 2 && d.months <= 36 && (d.cup > 0 || d.usd > 0))
+    .filter((d) => d.months >= 2 && d.months <= 60 && (d.cup > 0 || d.usd > 0))
     .sort((a, b) => a.months - b.months);
 }
 
+// Oferta de temporada (Navidad) vigente ahora, o null: encendida, dentro de sus fechas y con al menos un plan con descuento.
+// Un día completo cuenta: la fecha de fin incluye todo ese día en la hora de Cuba.
+export function activePromo(now = new Date()) {
+  const p = promoSettings;
+  if (!p?.planPromoEnabled) return null;
+  if (p.planPromoStartsAt && now < new Date(p.planPromoStartsAt)) return null;
+  if (p.planPromoEndsAt && now > new Date(p.planPromoEndsAt)) return null;
+  return { name: p.planPromoName || "Oferta de Navidad", minMonths: Math.max(12, p.planPromoMinMonths ?? 12), startsAt: p.planPromoStartsAt ?? null, endsAt: p.planPromoEndsAt ?? null };
+}
+
+// % de la oferta de temporada de un plan en una moneda al pagar `months` meses (0 si no hay oferta, no llega al mínimo o el plan no la trae).
+export function promoDiscountFor(config, months, currency) {
+  const promo = activePromo();
+  if (!promo || months < promo.minMonths) return 0;
+  const pct = Math.trunc(Number(currency === "USD" ? config?.promoDiscountUsd : config?.promoDiscountCup) || 0);
+  return Math.max(0, Math.min(90, pct));
+}
+
+// Resumen de la oferta de temporada para avisos y pantallas: nombre, meses mínimos, fin y el mayor % entre los planes dados. null si no hay.
+export function promoSummary(configs) {
+  const promo = activePromo();
+  if (!promo) return null;
+  const maxPercent = Math.max(0, ...(configs ?? []).filter((c) => !c.archivedAt).flatMap((c) => [c.promoDiscountCup ?? 0, c.promoDiscountUsd ?? 0]));
+  return maxPercent > 0 ? { name: promo.name, minMonths: promo.minMonths, endsAt: promo.endsAt, maxPercent } : null;
+}
+
+// El descuento que se cobra: el mayor entre el escalón por meses del plan y el de la oferta (no se suman).
 export function discountFor(config, months, currency) {
   const key = currency === "USD" ? "usd" : "cup";
   const tier = [...normalizeMonthDiscounts(config?.monthDiscounts)].reverse().find((d) => months >= d.months);
-  return tier?.[key] ?? 0;
+  return Math.max(tier?.[key] ?? 0, promoDiscountFor(config, months, currency));
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -195,10 +229,11 @@ const round2 = (n) => Math.round(n * 100) / 100;
 export function planPrice(config, months, currency) {
   const monthly = currency === "USD" ? Number(config?.priceUsd ?? 0) : Number(config?.priceCup ?? 0);
   const discountPercent = discountFor(config, months, currency);
+  const promoApplied = promoDiscountFor(config, months, currency) > 0 && promoDiscountFor(config, months, currency) >= discountPercent;
   const gross = monthly * months;
   const raw = gross * (1 - discountPercent / 100);
   const total = currency === "USD" ? round2(raw) : Math.round(raw);
-  return { monthly, months, currency, discountPercent, gross: currency === "USD" ? round2(gross) : gross, total, perMonth: currency === "USD" ? round2(total / months) : Math.round(total / months) };
+  return { monthly, months, currency, discountPercent, promoApplied, gross: currency === "USD" ? round2(gross) : gross, total, perMonth: currency === "USD" ? round2(total / months) : Math.round(total / months) };
 }
 
 // Plan de un pago guardado. Los pagos de antes de los planes configurables no lo tienen: eran todos de Premium, que es el
@@ -239,6 +274,12 @@ export function publicPlan(config) {
     isDefault: !!config.isDefault,
     isTrialPlan: !!config.isTrialPlan,
     monthDiscounts: normalizeMonthDiscounts(config.monthDiscounts),
+    // Oferta de temporada vigente para este plan (null si no hay o el plan no trae descuento en ninguna moneda).
+    promo: (() => {
+      const promo = activePromo();
+      if (!promo || !(config.promoDiscountCup > 0 || config.promoDiscountUsd > 0)) return null;
+      return { name: promo.name, minMonths: promo.minMonths, endsAt: promo.endsAt, cup: config.promoDiscountCup ?? 0, usd: config.promoDiscountUsd ?? 0 };
+    })(),
     includes: buildPlanIncludes(config),
     // Funciones del catálogo (activas, en su orden) con su valor en este plan y el texto público ya armado. Las
     // personalizadas van aquí también (kind 'custom', enforced:false). Ver planFeatureList en planFeatures.js.

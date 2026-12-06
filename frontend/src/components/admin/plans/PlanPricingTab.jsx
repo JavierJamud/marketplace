@@ -217,6 +217,19 @@ export function PlanPricingTab({ form, setForm, base, errors, plans, vendorCount
               <h4 className="mb-2 text-[13px] font-bold text-on-surface">Descuentos por pagar varios meses</h4>
               <DiscountEditor rows={form.monthDiscounts} onChange={(monthDiscounts) => patch({ monthDiscounts })} />
               {errors.discounts && <p className="mt-1 text-[12.5px] font-semibold text-error">{errors.discounts}</p>}
+              <h4 className="mb-1 mt-5 text-[13px] font-bold text-on-surface">Oferta de temporada (Navidad)</h4>
+              <p className="mb-2 text-[12.5px] text-on-surface-variant">Descuento por pagar 12 meses o más mientras la oferta esté encendida (se enciende y se le ponen fechas en Activaciones). Si el plan ya tiene un descuento mayor para esos meses, se cobra el mayor: no se suman. Déjalo en 0 si este plan no entra en la oferta.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[11.5px] font-semibold text-on-surface-variant">
+                  Desc. CUP (%)
+                  <input aria-label="Descuento de la oferta en CUP" inputMode="numeric" value={form.promoCup} onChange={(e) => patch({ promoCup: e.target.value.replace(/\D/g, "").slice(0, 2) })} className={`mt-1 ${FIELD}`} />
+                </label>
+                <label className="text-[11.5px] font-semibold text-on-surface-variant">
+                  Desc. USD (%)
+                  <input aria-label="Descuento de la oferta en USD" inputMode="numeric" value={form.promoUsd} onChange={(e) => patch({ promoUsd: e.target.value.replace(/\D/g, "").slice(0, 2) })} className={`mt-1 ${FIELD}`} />
+                </label>
+              </div>
+              {errors.promo && <p className="mt-1 text-[12.5px] font-semibold text-error">{errors.promo}</p>}
             </div>
           )}
         </Section>

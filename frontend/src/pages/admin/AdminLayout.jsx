@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, Link, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Trash2, LayoutDashboard, Store, ShieldCheck, ShieldAlert, Users, Megaphone, Plug, MessageSquare, MessageCircle, Globe2, Tags, Menu, Settings, Star, Bot, AlertTriangle, CreditCard, Image, UserCog, Search, Bell, X, FileText, Tag, Package, HelpCircle, Mail, LifeBuoy, Percent, Gift, Activity, LogOut, Zap, Wallet, Radar, Smartphone, Brain } from "lucide-react";
+import { Trash2, LayoutDashboard, Store, ShieldCheck, ShieldAlert, Users, Megaphone, Plug, MessageSquare, MessageCircle, Globe2, Tags, Menu, Settings, Star, Bot, AlertTriangle, CreditCard, Image, UserCog, Search, Bell, X, FileText, Tag, Package, HelpCircle, Mail, LifeBuoy, Percent, Gift, Activity, LogOut, Zap, Wallet, Radar, Smartphone, Brain, Rocket, Headset } from "lucide-react";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
 import { api } from "../../lib/api.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
@@ -13,23 +13,24 @@ import { GroupedNav } from "../../components/layout/GroupedNav.jsx";
 // Menú del admin por secciones (GroupedNav): el orden aquí es el orden dentro de cada sección. "Tiendas suspendidas" ya no
 // tiene entrada propia: es el filtro "Suspendidas" de Tiendas.
 const NAV = [
-  { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true, support: true },
   // notUnder: "Tiendas" no se marca también cuando se está en Tiendas eliminadas (que vive bajo /admin/tiendas/).
-  { to: "/admin/tiendas", label: "Tiendas", icon: Store, group: "tiendas", notUnder: "/admin/tiendas/eliminadas" },
-  { to: "/admin/verificaciones", label: "Verificaciones", icon: ShieldCheck, badge: "verificaciones", group: "tiendas" },
-  { to: "/admin/suscripciones", label: "Suscripciones", icon: CreditCard, group: "tiendas" },
+  { to: "/admin/tiendas", label: "Tiendas", icon: Store, group: "tiendas", notUnder: "/admin/tiendas/eliminadas", support: true },
+  { to: "/admin/activaciones", label: "Activaciones", icon: Rocket, badge: "activaciones", group: "tiendas", support: true },
+  { to: "/admin/verificaciones", label: "Verificaciones", icon: ShieldCheck, badge: "verificaciones", group: "tiendas", support: true },
+  { to: "/admin/suscripciones", label: "Suscripciones", icon: CreditCard, group: "tiendas", support: true },
   // Tiendas eliminadas o por eliminarse, con su historial (AdminDeletedVendors.jsx).
-  { to: "/admin/tiendas/eliminadas", label: "Tiendas eliminadas", icon: Trash2, group: "tiendas" },
-  { to: "/admin/ventas-manuales", label: "Agentes de Ventas", icon: Wallet, group: "tiendas" },
-  { to: "/admin/reportes-fraude", label: "Reportes y moderación", icon: ShieldAlert, badge: "fraudReportsCount", group: "tiendas" },
+  { to: "/admin/tiendas/eliminadas", label: "Tiendas eliminadas", icon: Trash2, group: "tiendas", support: true },
+  { to: "/admin/ventas-manuales", label: "Agentes de Ventas", icon: Wallet, group: "tiendas", support: true },
+  { to: "/admin/reportes-fraude", label: "Reportes y moderación", icon: ShieldAlert, badge: "fraudReportsCount", group: "tiendas", support: true },
   { to: "/admin/anomalias-ranking", label: "Anomalías del ranking", icon: Radar, badge: "rankingAnomaliesCount", group: "tiendas" },
   { to: "/admin/productos", label: "Productos", icon: Package, group: "catalogo" },
   { to: "/admin/ventas-rapidas", label: "Venta rápida", icon: Zap, group: "catalogo" },
   { to: "/admin/categorias", label: "Categorías", icon: Tags, group: "catalogo" },
-  { to: "/admin/clientes", label: "Clientes", icon: Users, group: "clientes" },
-  { to: "/admin/mensajes", label: "Mensajes", icon: MessageCircle, badge: "mensajes", group: "clientes" },
-  { to: "/admin/comentarios", label: "Comentarios", icon: Star, badge: "comentarios", group: "clientes" },
-  { to: "/admin/casos-soporte", label: "Casos de soporte", icon: LifeBuoy, badge: "casosSoporte", group: "clientes" },
+  { to: "/admin/clientes", label: "Clientes", icon: Users, group: "clientes", support: true },
+  { to: "/admin/mensajes", label: "Mensajes", icon: MessageCircle, badge: "mensajes", group: "clientes", support: true },
+  { to: "/admin/comentarios", label: "Comentarios", icon: Star, badge: "comentarios", group: "clientes", support: true },
+  { to: "/admin/casos-soporte", label: "Casos de soporte", icon: LifeBuoy, badge: "casosSoporte", group: "clientes", support: true },
   { to: "/admin/sugerencias", label: "Sugerencias", icon: MessageSquare, badge: "sugerencias", group: "clientes" },
   { to: "/admin/campanas", label: "Campañas", icon: Megaphone, group: "marketing" },
   { to: "/admin/ofertas", label: "Ofertas", icon: Tag, group: "marketing" },
@@ -47,9 +48,10 @@ const NAV = [
   { to: "/admin/whatsapp", label: "WhatsApp", icon: Smartphone, group: "sistema" },
   { to: "/admin/ubicaciones", label: "Países y provincias", icon: Globe2, badge: "locationSuggestionsCount", group: "sistema" },
   { to: "/admin/socios-api", label: "Socios de la API", icon: Plug, group: "sistema" },
+  { to: "/admin/soporte", label: "Equipo de soporte", icon: Headset, group: "sistema" },
   { to: "/admin/errores", label: "Errores", icon: AlertTriangle, badge: "errorCount", group: "sistema" },
-  { to: "/admin/actividad", label: "Actividad", icon: Activity, group: "sistema" },
-  { to: "/admin/perfil", label: "Mi perfil", icon: UserCog, group: "cuenta" },
+  { to: "/admin/actividad", label: "Actividad", icon: Activity, group: "sistema", support: true },
+  { to: "/admin/perfil", label: "Mi perfil", icon: UserCog, group: "cuenta", support: true },
 ];
 
 const NAV_GROUPS = [
@@ -90,10 +92,17 @@ const ADMIN_EXTRA_SECTIONS = [
 
 // Todas las secciones que se pueden buscar: el menú lateral y las subsecciones de arriba.
 const ADMIN_SEARCHABLE_SECTIONS = [...NAV.map((n) => ({ label: n.label, to: n.to })), ...ADMIN_EXTRA_SECTIONS];
+// Un agente de soporte solo ve (y solo puede abrir) las secciones marcadas `support`; el servidor lo vuelve a comprobar (supportScope.js).
+const SUPPORT_SECTIONS = ADMIN_SEARCHABLE_SECTIONS.filter((x) => NAV.some((n) => n.support && n.to === x.to));
+const SUPPORT_HOME = "/admin";
+function supportMayOpen(pathname) {
+  if (pathname === SUPPORT_HOME) return true;
+  return NAV.some((n) => n.support && n.to !== SUPPORT_HOME && (pathname === n.to || pathname.startsWith(`${n.to}/`)));
+}
 
 // Bloque 47: barra fija de búsqueda + notificaciones — visible en desktop y
 // mobile por igual (reemplaza el header que antes solo existía en mobile).
-function SearchAndNotifications({ onOpenSidebar, onLogout }) {
+function SearchAndNotifications({ onOpenSidebar, onLogout, isSupport }) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -134,7 +143,7 @@ function SearchAndNotifications({ onOpenSidebar, onLogout }) {
     navigate(to);
   }
 
-  const sectionResults = useMemo(() => searchSections(ADMIN_SEARCHABLE_SECTIONS, q), [q]);
+  const sectionResults = useMemo(() => searchSections(isSupport ? SUPPORT_SECTIONS : ADMIN_SEARCHABLE_SECTIONS, q), [q, isSupport]);
   const hasResults = sectionResults.length > 0 || (results && (results.vendors.length || results.customers.length || results.orders.length));
   const notifTotal = notifications?.total ?? 0;
 
@@ -290,6 +299,9 @@ export default function AdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Agente de soporte: mismo panel, solo las secciones de tiendas, pagos, atención y clientes (lib/roles.js del servidor).
+  const isSupport = user?.adminLevel === "SUPPORT";
+  const navItems = useMemo(() => (isSupport ? NAV.filter((n) => n.support) : NAV), [isSupport]);
 
   // Bloque 33: cuántos ErrorLog quedan sin resolver — mismo patrón de
   // polling que VendorNotificationBell.jsx (Bloque 16), pero acá no hay
@@ -298,7 +310,7 @@ export default function AdminLayout() {
   const { data: errorCountData } = useQuery({
     queryKey: ["admin-errors-unresolved-count"],
     queryFn: async () => (await api.get("/admin/errors/unresolved-count")).data,
-    enabled: !!user && user.role === "ADMIN",
+    enabled: !!user && user.role === "ADMIN" && !isSupport,
     refetchInterval: 20000,
   });
   const errorCount = errorCountData?.count ?? 0;
@@ -308,7 +320,7 @@ export default function AdminLayout() {
   const { data: fraudReportsCountData } = useQuery({
     queryKey: ["admin-fraud-reports-count"],
     queryFn: async () => (await api.get("/admin/reports/pending-count")).data,
-    enabled: !!user && user.role === "ADMIN",
+    enabled: !!user && user.role === "ADMIN" && !isSupport,
     refetchInterval: 20000,
   });
   const fraudReportsCount = fraudReportsCountData?.count ?? 0;
@@ -317,7 +329,7 @@ export default function AdminLayout() {
   const { data: rankingAnomaliesCountData } = useQuery({
     queryKey: ["admin-ranking-anomalies-count"],
     queryFn: async () => (await api.get("/admin/ranking-anomalies/pending-count")).data,
-    enabled: !!user && user.role === "ADMIN",
+    enabled: !!user && user.role === "ADMIN" && !isSupport,
     refetchInterval: 20000,
   });
   const rankingAnomaliesCount = rankingAnomaliesCountData?.count ?? 0;
@@ -326,7 +338,7 @@ export default function AdminLayout() {
   const { data: locationSuggestionsCountData } = useQuery({
     queryKey: ["admin-location-suggestions-count"],
     queryFn: async () => (await api.get("/admin/location-suggestions/pending-count")).data,
-    enabled: !!user && user.role === "ADMIN",
+    enabled: !!user && user.role === "ADMIN" && !isSupport,
     refetchInterval: 20000,
   });
   const locationSuggestionsCount = locationSuggestionsCountData?.count ?? 0;
@@ -341,6 +353,7 @@ export default function AdminLayout() {
     fraudReportsCount,
     locationSuggestionsCount,
     rankingAnomaliesCount,
+    activaciones: sectionCounts?.activaciones?.total ?? 0,
     verificaciones: sectionCounts?.verificaciones?.total ?? 0,
     mensajes: sectionCounts?.mensajes?.total ?? 0,
     comentarios: sectionCounts?.comentarios?.total ?? 0,
@@ -420,7 +433,7 @@ export default function AdminLayout() {
             arriba queda fijo, solo el nav se desliza internamente. */}
         <nav className="mt-[18px] flex min-h-0 flex-1 flex-col gap-[3px] overflow-y-auto">
           <GroupedNav
-            items={NAV}
+            items={navItems}
             groups={NAV_GROUPS}
             storageKey="admin-nav-groups"
             badgeFor={(n) => badgeCounts[n.badge] ?? 0}
@@ -455,14 +468,24 @@ export default function AdminLayout() {
           del mismo contenedor con padding, así el borde de la tarjeta del
           header queda exactamente alineado con las tarjetas del dashboard. */}
       <div className="flex min-h-dvh min-w-0 flex-1 flex-col overflow-x-clip px-4 py-6 lg:px-[38px] lg:py-4">
-        <SearchAndNotifications onOpenSidebar={() => setSidebarOpen(true)} onLogout={handleLogout} />
+        <SearchAndNotifications onOpenSidebar={() => setSidebarOpen(true)} onLogout={handleLogout} isSupport={isSupport} />
         <main className="flex-1 pb-28">
-          <Outlet />
+          {isSupport && !supportMayOpen(location.pathname) ? (
+            <div role="alert" className="max-w-[560px] rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6">
+              <h1 className="font-display text-[20px] font-extrabold text-on-surface">Esta sección es solo para administradores</h1>
+              <p className="mt-2 text-[13.5px] text-on-surface-variant">Tu cuenta de soporte atiende tiendas, pagos, verificaciones, pedidos, clientes y comentarios. Si necesitas algo más, pídeselo a un administrador.</p>
+              <Link to="/admin" className="mt-4 inline-flex min-h-11 items-center justify-center rounded bg-primary px-5 py-2 text-[14px] font-semibold text-on-primary hover:bg-primary-container">
+                Ir al inicio
+              </Link>
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
       {/* Bloque 259: asistente de negocio como botón flotante en TODAS las
           pantallas del panel del admin (antes era una sección del menú). */}
-      <BusinessAssistantWidget endpoint="/admin/business-assistant" quickPrompts={ADMIN_ASSISTANT_PROMPTS} isAdmin />
+      {!isSupport && <BusinessAssistantWidget endpoint="/admin/business-assistant" quickPrompts={ADMIN_ASSISTANT_PROMPTS} isAdmin />}
       <ActionCodeProvider />
     </div>
   );

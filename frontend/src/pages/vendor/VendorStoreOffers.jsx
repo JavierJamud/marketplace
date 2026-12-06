@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { EmptyHelp } from "../../components/ui/EmptyHelp.jsx";
 import { Link, useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -437,6 +438,7 @@ function StoreOffersTab({ vendor, isStaff, canWrite, canCreateCodes }) {
           icon={Gift}
           title="Todavía no publicaste ninguna oferta de tienda"
           description="Agrega un título, descripción y un código de descuento. Se muestra en tu tienda mientras esté activa."
+          help={<EmptyHelp title="¿Qué es una oferta de tienda?">Es un anuncio que aparece en la página de tu tienda, por ejemplo «20 % en toda la ropa este fin de semana». Puede llevar un código de descuento y una fecha de inicio y de fin.</EmptyHelp>}
         />
       )}
 
@@ -642,6 +644,7 @@ function DiscountCodesTab({ canWrite }) {
           icon={Percent}
           title="Todavía no creaste ningún código"
           description="Crea uno con porcentaje o monto fijo, en la moneda de tus productos, con o sin límite de usos ni vencimiento."
+          help={<EmptyHelp title="¿Qué es un código de descuento?">Es una palabra que tu cliente escribe al pagar para que se le descuente un porcentaje o un monto. Tú decides cuántas veces se puede usar y hasta cuándo vale.</EmptyHelp>}
         />
       )}
 

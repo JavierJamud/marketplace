@@ -35,7 +35,7 @@ function plansSeo(siteName) {
 
 export default function Plans() {
   const { user } = useAuth();
-  const { siteName, trialPlanName } = usePlatformSettings();
+  const { siteName, trialPlanName, requirePaymentToActivate } = usePlatformSettings();
   const { data } = usePublicPlans();
   const isVendor = user?.role === "VENDOR";
   // El personal de una tienda no contrata planes (lo hace el dueño), pero sí ve cuál tiene su tienda: /vendors/me también le
@@ -139,7 +139,7 @@ export default function Plans() {
         <h1 className="font-display text-[32px] font-extrabold leading-tight tracking-tight text-on-surface sm:text-[40px]">Elige el plan para tu tienda</h1>
         <p className="mt-3 text-[15px] leading-[23px] text-on-surface-variant">
           Sin comisiones por venta. Empieza con lo básico y sube de plan cuando tu negocio lo pida.
-          {trialDays && trialName ? ` Al registrarte puedes probar ${trialName} ${trialDays} ${trialDays === 1 ? "día" : "días"} gratis.` : ""}
+          {!requirePaymentToActivate && trialDays && trialName ? ` Al registrarte puedes probar ${trialName} ${trialDays} ${trialDays === 1 ? "día" : "días"} gratis.` : ""}
         </p>
       </header>
 
