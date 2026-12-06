@@ -928,7 +928,7 @@ export default function VendorLayout() {
               <Icon className="h-[17px] w-[17px]" />
               <span className={`min-w-0 flex-1 ${lockedPlan ? "truncate" : ""}`}>{label}</span>
               {lockedPlan && (
-                <span className="flex max-w-[86px] flex-shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white/75" title={`Disponible desde el plan ${lockedPlan}`}>
+                <span className="flex max-w-[104px] flex-shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase leading-4 tracking-wide text-white/75" title={`Disponible desde el plan ${lockedPlan}`}>
                   <Lock className="h-2.5 w-2.5 flex-shrink-0" aria-hidden="true" />
                   <span className="truncate">{lockedPlan}</span>
                 </span>

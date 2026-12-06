@@ -85,7 +85,7 @@ export default function MapPage() {
     if (!layer.current) return;
     layer.current.clearLayers();
     for (const v of shown) {
-      L.marker([v.latitude, v.longitude], { icon: pinIcon({ verified: v.isVerified }), title: v.companyName, keyboard: true }).bindPopup(() => popupNode(v)).addTo(layer.current);
+      L.marker([v.latitude, v.longitude], { icon: pinIcon({ verified: v.isVerified, logoUrl: v.logoUrl }), title: v.companyName, keyboard: true }).bindPopup(() => popupNode(v)).addTo(layer.current);
     }
     if (shown.length && (!fitted.current || category)) {
       if (!here || category) map.current.fitBounds(L.latLngBounds(shown.map((v) => [v.latitude, v.longitude])), { padding: [40, 40], maxZoom: 15 });

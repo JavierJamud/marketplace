@@ -6,7 +6,7 @@ import toast from "../../lib/toast.jsx";
 const LocationPicker = lazyRetry(() => import("./LocationPicker.jsx"));
 
 // Mapa + botones para fijar el pin del negocio. Lo usan el registro de la tienda y Configuración. `value` = { lat, lng } o null.
-export function MapPinField({ value, onChange, disabled = false }) {
+export function MapPinField({ value, onChange, disabled = false, logoUrl = null, verified = false }) {
   const [flyTo, setFlyTo] = useState(null);
   const [locating, setLocating] = useState(false);
 
@@ -22,7 +22,7 @@ export function MapPinField({ value, onChange, disabled = false }) {
       },
       () => {
         setLocating(false);
-        toast.error("No pudimos leer tu ubicación. Toca el mapa para poner el pin a mano.");
+        toast.error("No pudimos leer tu ubicación. Desliza el mapa hasta tu local para poner el pin a mano.");
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -31,10 +31,10 @@ export function MapPinField({ value, onChange, disabled = false }) {
   return (
     <div>
       <Suspense fallback={<div className="h-[280px] w-full animate-pulse rounded-2xl bg-surface-container sm:h-[340px]" aria-busy="true" />}>
-        <LocationPicker value={value} onChange={onChange} disabled={disabled} flyTo={flyTo} />
+        <LocationPicker value={value} onChange={onChange} disabled={disabled} flyTo={flyTo} logoUrl={logoUrl} verified={verified} />
       </Suspense>
       <p className="mt-2 text-[12px] text-on-surface-variant" aria-live="polite">
-        {value ? "Toca otro punto del mapa o arrastra el pin para moverlo." : "Toca el mapa para poner el pin, o usa tu ubicación actual."}
+        {value ? "Desliza el mapa hasta que la punta del pin quede justo sobre tu local." : "El pin está fijo en el centro: desliza el mapa hasta tu local, o usa tu ubicación actual."}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={useMyLocation} disabled={disabled || locating} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-outline-variant px-4 text-[13px] font-semibold text-on-surface hover:border-primary/60 disabled:opacity-50">

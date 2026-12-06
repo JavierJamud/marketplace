@@ -47,7 +47,7 @@ export function MapPinCard({ vendor, disabled = false }) {
         <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-secondary" aria-hidden="true" />
         {MAP_PIN_WARNING}
       </p>
-      <MapPinField value={pos} onChange={setPos} disabled={disabled} />
+      <MapPinField value={pos} onChange={setPos} disabled={disabled} logoUrl={vendor?.logoUrl} verified={vendor?.verificationStatus === "VERIFIED"} />
       <button type="button" onClick={onSave} disabled={disabled || !changed || save.isPending} className="mt-3 inline-flex min-h-11 items-center rounded-xl bg-primary px-5 text-[13px] font-bold text-on-primary disabled:opacity-50">
         {save.isPending ? "Guardando…" : "Guardar ubicación"}
       </button>
