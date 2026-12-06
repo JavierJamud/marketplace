@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../../lib/api.js";
 import { Copy, Eye, EyeOff, Archive, ArchiveRestore, EllipsisVertical, Info } from "lucide-react";
 import { Skeleton, SkeletonGroup } from "../../ui/Skeleton.jsx";
 import { CHIP_TONE, fmtCup, fmtDate, fmtUsd, planChips, plural } from "./planUtils.js";
@@ -7,9 +9,12 @@ import { CHIP_TONE, fmtCup, fmtDate, fmtUsd, planChips, plural } from "./planUti
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-tertiary-accent";
 
 export function PlanChips({ plan }) {
+  // Sin prueba gratis (pago obligatorio encendido) el chip "Plan de prueba" no aplica.
+  const { data: settings } = useQuery({ queryKey: ["site-settings"], queryFn: async () => (await api.get("/settings")).data.settings });
+  const chips = planChips(plan).filter((c) => !(c.id === "trial" && settings?.requirePaymentToActivate));
   return (
     <ul className="flex flex-wrap gap-1.5" aria-label="Estado del plan">
-      {planChips(plan).map((c) => (
+      {chips.map((c) => (
         <li key={c.id} className={`rounded-full px-2.5 py-1 text-[11.5px] font-bold leading-none ${CHIP_TONE[c.tone]}`}>
           {c.label}
         </li>
@@ -52,6 +57,8 @@ function mrrText(mrr) {
 // y devuelve el foco al botón. El plan por defecto y el de prueba no muestran Archivar: en su lugar dicen por qué.
 function PlanCardMenu({ plan, onDuplicate, onToggleVisible, onArchive, busy }) {
   const [open, setOpen] = useState(false);
+  // Se abre hacia abajo; si debajo no cabe en la pantalla, hacia arriba.
+  const [up, setUp] = useState(false);
   const wrapRef = useRef(null);
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
@@ -106,7 +113,7 @@ function PlanCardMenu({ plan, onDuplicate, onToggleVisible, onArchive, busy }) {
   const item = `flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[13.5px] font-semibold text-on-surface hover:bg-surface-container focus:bg-surface-container focus:outline-none disabled:cursor-not-allowed disabled:opacity-50`;
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef}>
       <button
         ref={buttonRef}
         type="button"
@@ -115,7 +122,10 @@ function PlanCardMenu({ plan, onDuplicate, onToggleVisible, onArchive, busy }) {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         disabled={busy}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setUp(window.innerHeight - (buttonRef.current?.getBoundingClientRect().bottom ?? 0) < 380);
+          setOpen((v) => !v);
+        }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) {
             e.preventDefault();
@@ -133,7 +143,7 @@ function PlanCardMenu({ plan, onDuplicate, onToggleVisible, onArchive, busy }) {
           role="menu"
           aria-label={`Acciones de ${plan.displayName}`}
           onKeyDown={onMenuKey}
-          className="absolute bottom-full right-0 z-20 mb-2 w-[min(17rem,calc(100vw-2rem))] rounded-xl border border-surface-container-high bg-surface-container-lowest p-1.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.25)]"
+          className={`absolute inset-x-0 z-20 rounded-xl ${up ? "bottom-full mb-2" : "top-full mt-2"} border border-surface-container-high bg-surface-container-lowest p-1.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.25)]`}
         >
           <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={run(onDuplicate)}>
             <Copy className="h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" /> Duplicar
@@ -226,7 +236,8 @@ export function PlanCard({ plan, onConfigure, onDuplicate, onToggleVisible, onAr
         )}
       </dl>
 
-      <div className="mt-auto flex gap-2 pt-4">
+      {/* La fila de botones es el ancla del menú: así ocupa el ancho de la tarjeta y nunca se sale por los lados. */}
+      <div className="relative mt-auto flex gap-2 pt-4">
         {archived ? (
           <button
             type="button"
