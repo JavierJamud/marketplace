@@ -4,7 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { logActivity } from "../lib/activityLog.js";
-import { findAgentByCode } from "../lib/agentCode.js";
+import { findAgentByCode, findSalesAgentByCode } from "../lib/agentCode.js";
 import { activeCodes } from "../lib/catalog.js";
 import { assertOrderIdentity, createOrderSchema, placeOrder } from "./orders.controller.js";
 import { ruleForAgent, syncOrderCommissions } from "../lib/agentWallet.js";
@@ -35,20 +35,23 @@ const summaryOf = (data) => `${data.items.length} producto${data.items.length ==
 
 export async function agentCodeStatus(req, res) {
   const vendorId = z.string().min(1).max(40).parse(req.query.vendorId);
-  const count = await prisma.vendorStaff.count({ where: { vendorId, isActive: true, profileConfirmedAt: { not: null }, user: { isSuspended: false } } });
-  res.json({ enabled: count > 0 });
+  const [count, own] = await Promise.all([
+    prisma.vendorStaff.count({ where: { vendorId, isActive: true, profileConfirmedAt: { not: null }, user: { isSuspended: false } } }),
+    prisma.agentMembership.count({ where: { vendorId, status: "APPROVED" } }),
+  ]);
+  res.json({ enabled: count + own > 0 });
 }
 
 const checkSchema = z.object({ vendorId: z.string().min(1).max(40), code: z.string().max(30) });
 // Solo dice el primer nombre del agente: el cliente confirma que escribió el código de quien lo atendió.
 export async function checkAgentCode(req, res) {
   const { vendorId, code } = checkSchema.parse(req.body);
-  const agent = await findAgentByCode(vendorId, code);
+  const agent = (await findAgentByCode(vendorId, code)) ?? (await findSalesAgentByCode(vendorId, code));
   res.json(agent ? { valid: true, agentName: agent.name.trim().split(/\s+/)[0] } : { valid: false });
 }
 
 // Lo que el formulario de pedido manual necesita de la tienda: sus productos a la venta y las formas de pago que ofrece.
-async function manualCatalog(vendorId) {
+export async function manualCatalog(vendorId) {
   const [vendor, products, active] = await Promise.all([
     prisma.vendor.findUnique({ where: { id: vendorId }, select: { checkoutPaymentOptions: true } }),
     prisma.product.findMany({

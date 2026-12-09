@@ -94,6 +94,7 @@ export function Footer() {
                 <Link to={storeAccess.to} className={LINK}>{storeAccess.label}</Link>
                 <Link to="/vendedor/ingresar?tab=registro" className={LINK}>{signupIsFree ? "Crear mi tienda gratis" : "Crear mi tienda"}</Link>
                 <Link to="/planes" className={LINK}>Planes y precios</Link>
+                <Link to="/agentes-de-ventas" className={LINK}>Ser agente de ventas</Link>
                 <Link to="/api-socios" className={LINK}>API para socios</Link>
               </div>
             </nav>

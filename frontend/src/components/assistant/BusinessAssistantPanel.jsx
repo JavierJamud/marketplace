@@ -317,7 +317,7 @@ const headerButton =
 // `quickPromptsFree`: preguntas rápidas para una tienda sin plan de pago (que
 // además recibe la recomendación del plan). `embedded`: llena el contenedor del
 // botón flotante. `isOpen`, `onNavigate` y `onClose` los pasa el botón flotante.
-export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPromptsFree, intro, embedded = false, isOpen = true, wide = false, onToggleWide, onNavigate, onClose, friendlyErrors = false }) {
+export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPromptsFree, intro, embedded = false, isOpen = true, wide = false, onToggleWide, onNavigate, onClose, friendlyErrors = false, keepHistory = false }) {
   // Con el chat abierto, Nova baja la mirada hacia la conversación; arranca mirando arriba (como el botón cerrado) y baja
   // un instante después, para que se vea el gesto.
   const [faceDown, setFaceDown] = useState(false);
@@ -570,7 +570,11 @@ export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPr
             <Plus className="h-4 w-4" aria-hidden="true" />
             Nueva conversación
           </button>
-          <p className="mb-2 px-1 text-[12px] leading-[17px] text-outline">Cada vez que entras al panel empieza una conversación nueva. Las anteriores quedan aquí y se borran solas a los 30 días sin usarlas.</p>
+          <p className="mb-2 px-1 text-[12px] leading-[17px] text-outline">
+            {keepHistory
+              ? "Cada vez que entras al panel empieza una conversación nueva. Las conversaciones quedan guardadas 90 días y las pueden ver las tiendas con las que trabajas y la administración, para mejorar el servicio."
+              : "Cada vez que entras al panel empieza una conversación nueva. Las anteriores quedan aquí y se borran solas a los 30 días sin usarlas."}
+          </p>
           {conversations.length === 0 ? (
             <p className="m-auto max-w-[260px] py-8 text-center text-[13px] text-on-surface-variant">Todavía no tienes conversaciones guardadas. Haz tu primera pregunta y aparecerá aquí.</p>
           ) : (
@@ -585,6 +589,7 @@ export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPr
                     <span className="block truncate text-[13.5px] font-semibold text-on-surface">{c.title}</span>
                     <span className="block text-[12px] text-on-surface-variant">{formatDay(c.updatedAt)}</span>
                   </button>
+                  {!keepHistory && (
                   <button
                     type="button"
                     onClick={() => removeConversation(c.id)}
@@ -593,11 +598,12 @@ export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPr
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          {conversations.length > 1 && (
+          {!keepHistory && conversations.length > 1 && (
             <button
               type="button"
               onClick={clearAll}
@@ -672,8 +678,11 @@ export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPr
             <div className="border-t border-surface-container-high/70 bg-surface-container p-4 text-[13.5px] text-on-surface" role="alert">
               <p className="mb-1 font-bold">Llegaste al límite de mensajes de hoy</p>
               <p className="mb-3 text-on-surface-variant">
-                Con el plan gratis puedes enviar {quota.limit} mensajes al día al asistente. Para seguir administrando tu negocio sin límite, suscríbete al plan de pago; si no, vuelve mañana y tu cuota se restablece.
+                {keepHistory
+                  ? `Puedes enviar ${quota.limit} mensajes al día al asistente. Vuelve mañana y tu cuota se restablece.`
+                  : `Con el plan gratis puedes enviar ${quota.limit} mensajes al día al asistente. Para seguir administrando tu negocio sin límite, suscríbete al plan de pago; si no, vuelve mañana y tu cuota se restablece.`}
               </p>
+              {!keepHistory && (
               <Link
                 to="/vendedor/verificacion"
                 onClick={onNavigate}
@@ -682,11 +691,12 @@ export default function BusinessAssistantPanel({ endpoint, quickPrompts, quickPr
                 Ver el plan de pago
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
+              )}
             </div>
           )}
           {!quotaExhausted && quota && (
             <p className="border-t border-surface-container-high/70 px-4 pt-2 text-[12px] text-on-surface-variant">
-              Plan gratis: te quedan {quota.remaining} de {quota.limit} mensajes hoy.
+              {keepHistory ? "Te quedan" : "Plan gratis: te quedan"} {quota.remaining} de {quota.limit} mensajes hoy.
             </p>
           )}
           <form

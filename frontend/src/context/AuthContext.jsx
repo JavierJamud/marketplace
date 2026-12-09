@@ -32,6 +32,8 @@ export function loginPathFor(pathname) {
   if (pathname?.startsWith("/admin")) return "/admin/ingresar";
   // Solo el panel del socio (/socio y /socio/...): /socios/solicitar es una página pública y no debe mandar al login.
   if (pathname === "/socio" || pathname?.startsWith("/socio/")) return "/socio/ingresar";
+  // Panel del agente de ventas (/agente y /agente/...): /agentes-de-ventas y /agentes/registro son páginas públicas.
+  if (pathname === "/agente" || pathname?.startsWith("/agente/")) return "/agentes/ingresar";
   return "/";
 }
 
@@ -293,8 +295,9 @@ export function AuthProvider({ children }) {
   // le avisa a Account.jsx si había pedidos de invitado con este mismo
   // correo que ya quedaron vinculados a la cuenta recién creada.
   // forStore: registro de una cuenta de vendedor (separada de la de cliente aunque use el mismo correo).
-  const verifyRegistration = async (email, code, forStore = false) => {
-    const { data } = await api.post("/auth/verify-registration", { email, code, browserId: getBrowserId(), forStore });
+  // forAgent: registro de una cuenta de agente de ventas (tercer lado, aparte de cliente y tienda).
+  const verifyRegistration = async (email, code, forStore = false, forAgent = false) => {
+    const { data } = await api.post("/auth/verify-registration", { email, code, browserId: getBrowserId(), forStore, forAgent });
     localStorage.setItem(ACCESS_TOKEN_KEY, data.accessToken);
     localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
     localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));

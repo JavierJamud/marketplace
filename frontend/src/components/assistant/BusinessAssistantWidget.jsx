@@ -22,7 +22,7 @@ import { lockPageScroll } from "../../lib/scrollLock.js";
 //
 // Pedido explícito: el ícono pasa a ser la cara de Nova (NovaFace.jsx), el
 // mismo del chat de la web pública, así el bot se reconoce igual en todas partes.
-export function BusinessAssistantWidget({ endpoint, quickPrompts, quickPromptsFree, intro = "Conectado a tu negocio, solo lectura", isAdmin = false }) {
+export function BusinessAssistantWidget({ endpoint, quickPrompts, quickPromptsFree, intro = "Conectado a tu negocio, solo lectura", isAdmin = false, keepHistory = false }) {
   // Bloque 280 (pedido explícito): si todas las IA están en su límite gratis, el
   // asistente se oculta también en los paneles (mismo dato que usa la tienda).
   const { data: siteSettings } = useQuery({
@@ -117,6 +117,7 @@ export function BusinessAssistantWidget({ endpoint, quickPrompts, quickPromptsFr
             quickPrompts={quickPrompts}
             quickPromptsFree={quickPromptsFree}
             intro={intro}
+            keepHistory={keepHistory}
             embedded
             isOpen={open}
             wide={wide}

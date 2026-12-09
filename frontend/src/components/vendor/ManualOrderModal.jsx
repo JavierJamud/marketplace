@@ -18,12 +18,14 @@ import { SerialScanSheet } from "./SerialScanSheet.jsx";
 // Registrar un pedido que no llegó por el carrito (llamada, WhatsApp, venta en persona).
 // mode "owner": la tienda lo registra y se crea de una vez (puede decir qué agente atendió la venta).
 // mode "agent": un agente con permiso lo propone y la tienda lo aprueba antes de que sea un pedido.
-export function ManualOrderModal({ mode, onClose, onDone }) {
+// mode "salesAgent": un agente de ventas con cuenta propia (la tienda le dio permiso) lo crea de una vez, atado a su código.
+export function ManualOrderModal({ mode, membershipId, onClose, onDone }) {
   const queryClient = useQueryClient();
-  const isAgent = mode === "agent";
+  const sales = mode === "salesAgent";
+  const isAgent = mode === "agent" || sales;
   const { data: catalog, isLoading, isError } = useQuery({
-    queryKey: ["manual-order-catalog", mode],
-    queryFn: async () => (await api.get(isAgent ? "/vendor-staff/me/agent/catalog" : "/orders/manual/catalog")).data,
+    queryKey: ["manual-order-catalog", mode, membershipId],
+    queryFn: async () => (await api.get(sales ? `/sales-agents/memberships/${membershipId}/order-catalog` : isAgent ? "/vendor-staff/me/agent/catalog" : "/orders/manual/catalog")).data,
     staleTime: 60 * 1000,
   });
   const { data: provinces } = useQuery({ queryKey: ["provinces"], queryFn: async () => (await api.get("/locations/provinces")).data.provinces });
@@ -106,10 +108,10 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
         ...(!isAgent && form.agentId ? { agentId: form.agentId } : {}),
         ...(serialPicks ? { serialPicks } : {}),
       };
-      return (await api.post(isAgent ? "/vendor-staff/me/agent/orders" : "/orders/manual", body)).data;
+      return (await api.post(sales ? `/sales-agents/memberships/${membershipId}/orders` : isAgent ? "/vendor-staff/me/agent/orders" : "/orders/manual", body)).data;
     },
     onSuccess: (data) => {
-      toast.success(isAgent ? "Enviamos tu pedido a la tienda para que lo apruebe." : `Pedido ${data.order.code} registrado.`);
+      toast.success(sales ? `Pedido ${data.order.code} creado. La tienda lo recibe.` : isAgent ? "Enviamos tu pedido a la tienda para que lo apruebe." : `Pedido ${data.order.code} registrado.`);
       if (data.serialWarning) toast.warning(data.serialWarning);
       queryClient.invalidateQueries({ queryKey: ["my-orders"] });
       queryClient.invalidateQueries({ queryKey: ["my-agent-panel"] });
@@ -132,9 +134,11 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
       <div className="modal-panel-6 max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-lg bg-surface-container-lowest p-6" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-title-lg font-bold text-on-surface">{isAgent ? "Proponer un pedido" : "Registrar un pedido manual"}</h3>
+            <h3 className="text-title-lg font-bold text-on-surface">{sales ? "Crear un pedido" : isAgent ? "Proponer un pedido" : "Registrar un pedido manual"}</h3>
             <p className="mt-0.5 text-[12.5px] text-on-surface-variant">
-              {isAgent
+              {sales
+                ? "Entra a la tienda como un pedido tuyo, con tu código. Tu comisión se calcula sola cuando se entregue."
+                : isAgent
                 ? "Para ventas por llamada, WhatsApp o en persona. No es un pedido hasta que la tienda lo aprueba."
                 : "Para ventas por llamada, WhatsApp o en persona. Se crea como un pedido normal, con su stock y su factura."}
             </p>
@@ -298,7 +302,7 @@ export function ManualOrderModal({ mode, onClose, onDone }) {
             )}
 
             <Button className="mt-1 w-full" disabled={!ready || submit.isPending} onClick={() => submit.mutate()}>
-              {submit.isPending ? "Enviando..." : isAgent ? "Enviar a la tienda" : "Registrar pedido"}
+              {submit.isPending ? "Enviando..." : sales ? "Crear pedido" : isAgent ? "Enviar a la tienda" : "Registrar pedido"}
             </Button>
           </div>
         )}

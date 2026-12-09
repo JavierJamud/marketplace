@@ -935,6 +935,24 @@ export default function Store() {
         </div>
       )}
 
+      {/* Programa de agentes de ventas: la solicitud llega a esta tienda (la página del programa lee ?tienda=). */}
+      {v.acceptsAgents !== false && (
+        <div className="container-app pt-9">
+          <div className="flex flex-col items-start justify-between gap-2.5 rounded-xl border border-surface-container-high bg-surface-container-lowest px-4 py-3 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <p className="text-[14px] font-bold text-on-surface">¿Quieres vender para {v.companyName}?</p>
+              <p className="mt-0.5 text-[12.5px] text-on-surface-variant">Únete a su programa de agentes de ventas y cobra una comisión por cada venta.</p>
+            </div>
+            <Link
+              to={`/agentes-de-ventas?tienda=${v.slug}`}
+              className="inline-flex min-h-9 flex-shrink-0 items-center justify-center rounded-lg bg-primary px-3.5 text-[12.5px] font-bold text-white transition-colors hover:bg-primary-container"
+            >
+              Ser agente de {v.companyName}
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* COMENTARIOS */}
       <div ref={reviewsRef} id="resenas" className="container-app pb-16 pt-11">
         <h2 className="mb-1 font-display text-title-lg text-on-surface">Comentarios de compradores</h2>

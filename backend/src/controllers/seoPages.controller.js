@@ -8,6 +8,7 @@ import { prisma } from "../lib/prisma.js";
 import { resolveVendorSlug } from "../lib/vendorSlug.js";
 import { env } from "../config/env.js";
 import { getBrandSettings } from "./settings.controller.js";
+import { sharedAgent } from "./og.controller.js";
 import { getAllPlanConfigs, buildPlanIncludes } from "../lib/planConfig.js";
 
 // SEO del servidor. Dos piezas:
@@ -203,7 +204,10 @@ export async function renderStorePage(req, res) {
   const pointProducts = point
     ? await prisma.product.findMany({ where: storeProductsWhere(vendor, { id: point.pointId, isMain: point.isMain }), take: 24, orderBy: { createdAt: "desc" }, select: { id: true, vendorId: true, soldAtMain: true, name: true, slug: true, price: true, currency: true } })
     : null;
-  const shareUrl = selection ? `${canonical}?punto=${encodeURIComponent(selection.key)}` : canonical;
+  // Compartida por un agente de ventas (?agente=AG-XXXXXX): la vista previa lleva su código y su nombre (og.controller.js).
+  const agent = typeof req.query.agente === "string" ? await sharedAgent(vendor.id, req.query.agente.slice(0, 20)) : null;
+  const shareBase = selection ? `${canonical}?punto=${encodeURIComponent(selection.key)}` : canonical;
+  const shareUrl = agent ? `${shareBase}${shareBase.includes("?") ? "&" : "?"}agente=${agent.code}` : shareBase;
   const selectionLine = texts
     ? [texts.label, texts.where, point?.address, point ? `${point.productCount} ${point.productCount === 1 ? "producto" : "productos"} con sus precios` : "Mira sus productos y precios"]
         .filter(Boolean)
@@ -211,7 +215,8 @@ export async function renderStorePage(req, res) {
         .join(". ") + "."
     : null;
 
-  const title = texts ? `${vendor.companyName}. ${texts.label} | ${siteName}` : `${vendor.companyName}${place ? ` en ${place}` : ""} | ${siteName}`;
+  const baseTitle = texts ? `${vendor.companyName}. ${texts.label} | ${siteName}` : `${vendor.companyName}${place ? ` en ${place}` : ""} | ${siteName}`;
+  const title = agent ? `${vendor.companyName}. Agente ${agent.name} · código ${agent.code} | ${siteName}` : baseTitle;
   const description =
     (selectionLine && clip(selectionLine, 200)) ||
     clip(vendor.description, 200) ||
@@ -220,9 +225,9 @@ export async function renderStorePage(req, res) {
   // mucho tiempo) pidan la nueva. Se calcula con esos mismos datos (la tienda no guarda una fecha de última edición).
   // "diseño-3": la imagen se rediseñó con todo en el cuadrado del centro (estados de WhatsApp); cambiarlo cuando cambie el
   // dibujo, para que la pidan de nuevo.
-  const visible = ["diseño-3", vendor.companyName, vendor.logoUrl, vendor.color, vendor.verificationStatus, vendor.businessCategory?.name, vendor.businessCategory?.icon, String(vendor.rating), vendor.reviewCount, vendor.products.length, place, province, ...(texts ? [texts.label, texts.where, point?.productCount] : [])];
+  const visible = ["diseño-4", agent?.code ?? "", agent?.name ?? "", vendor.companyName, vendor.logoUrl, vendor.color, vendor.verificationStatus, vendor.businessCategory?.name, vendor.businessCategory?.icon, String(vendor.rating), vendor.reviewCount, vendor.products.length, place, province, ...(texts ? [texts.label, texts.where, point?.productCount] : [])];
   const version = crypto.createHash("sha1").update(visible.join("|")).digest("hex").slice(0, 10);
-  const image = `${env.backendUrl}/og/tienda/${encodeURIComponent(slug)}/imagen.jpg?v=${version}${selection ? `&punto=${encodeURIComponent(selection.key)}` : ""}`;
+  const image = `${env.backendUrl}/og/tienda/${encodeURIComponent(slug)}/imagen.jpg?v=${version}${selection ? `&punto=${encodeURIComponent(selection.key)}` : ""}${agent ? `&agente=${agent.code}` : ""}`;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -307,7 +312,9 @@ export async function renderProductPage(req, res) {
   // (canónica) siguen siendo los generales.
   const point = await sharedProductPoint(product, requested);
   Object.assign(product, { price: shop.price, oldPrice: shop.oldPrice, currency: shop.currency });
-  const shareUrl = point ? `${canonical}?punto=${encodeURIComponent(point.pointId)}` : canonical;
+  const agent = typeof req.query.agente === "string" ? await sharedAgent(product.vendor.id, req.query.agente.slice(0, 20)) : null;
+  const shareBase = point ? `${canonical}?punto=${encodeURIComponent(point.pointId)}` : canonical;
+  const shareUrl = agent ? `${shareBase}${shareBase.includes("?") ? "&" : "?"}agente=${agent.code}` : shareBase;
   const place = shop.places.length ? shop.places.join(" y ") : loc?.municipality?.name ?? loc?.province?.name ?? loc?.stateOther ?? null;
   const agg = await prisma.review.aggregate({ where: { productId: product.id, rating: { not: null }, isHidden: false }, _avg: { rating: true }, _count: { rating: true } });
   const images = (product.images ?? []).map(abs).filter(Boolean);
@@ -326,14 +333,16 @@ export async function renderProductPage(req, res) {
   // Facebook pidan la nueva en vez de la que guardaron.
   // "diseño-2": la foto pasó al cuadrado del centro (estados de WhatsApp); cambiarlo cuando cambie el dibujo.
   const p = product;
-  const visible = ["diseño-2", p.name, String(p.price), String(p.oldPrice), p.currency, p.images?.[0], inStock, String(p.rating), p.reviewCount, p.shippingMode, String(p.shippingLocal), String(p.shippingOther), p.shippingCurrency, p.vendor.companyName, p.vendor.color, p.vendor.logoUrl, p.vendor.verificationStatus, p.vendor.storeShippingMode, String(p.vendor.storeShippingLocal), String(p.vendor.storeShippingOther), p.vendor.storeShippingCurrency, place,
+  const visible = ["diseño-3", agent?.code ?? "", agent?.name ?? "", p.name, String(p.price), String(p.oldPrice), p.currency, p.images?.[0], inStock, String(p.rating), p.reviewCount, p.shippingMode, String(p.shippingLocal), String(p.shippingOther), p.shippingCurrency, p.vendor.companyName, p.vendor.color, p.vendor.logoUrl, p.vendor.verificationStatus, p.vendor.storeShippingMode, String(p.vendor.storeShippingLocal), String(p.vendor.storeShippingOther), p.vendor.storeShippingCurrency, place,
     ...(point ? [point.label, point.where, String(point.price), String(point.oldPrice), point.currency, point.inStock, point.delivery, point.shipping?.mode, String(point.shipping?.local), String(point.shipping?.other), point.shipping?.currency] : [])];
   const version = crypto.createHash("sha1").update(visible.join("|")).digest("hex").slice(0, 10);
-  const image = `${env.backendUrl}/og/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}/imagen.jpg?v=${version}${point ? `&punto=${encodeURIComponent(point.pointId)}` : ""}`;
-  const sharedTitle = point ? `${product.name} | ${product.vendor.companyName}. ${point.label}` : title;
-  const sharedDescription = point
+  const image = `${env.backendUrl}/og/producto/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}/imagen.jpg?v=${version}${point ? `&punto=${encodeURIComponent(point.pointId)}` : ""}${agent ? `&agente=${agent.code}` : ""}`;
+  const sharedTitleBase = point ? `${product.name} | ${product.vendor.companyName}. ${point.label}` : title;
+  const sharedDescriptionBase = point
     ? `${sharedPrice}. ${[point.label, point.where].filter(Boolean).join(". ").replace(/\.+$/, "")}. ${clip(product.description, 120) || `${product.name} en ${product.vendor.companyName}.`}`
     : description;
+  const sharedTitle = agent ? `${product.name} | ${product.vendor.companyName}. Agente ${agent.name} · código ${agent.code}` : sharedTitleBase;
+  const sharedDescription = agent ? `Agente de ventas ${agent.name} (código ${agent.code}). ${sharedDescriptionBase}` : sharedDescriptionBase;
 
   const jsonLd = {
     "@context": "https://schema.org",

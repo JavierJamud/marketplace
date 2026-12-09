@@ -29,10 +29,11 @@ import { recordLocationSuggestions } from "../services/locationSuggestions.servi
 import { TRUSTED_DEVICE_TTL_MS, isSessionIdle, revokeSession, IDLE_MESSAGE } from "../lib/sessionPolicy.js";
 import { emailTakenInRealm, findAccountByEmail, realmForContext, realmForRole } from "../lib/accountRealm.js";
 import { adminLevelOf, effectiveRole, isStaffRole } from "../lib/roles.js";
+import { newSalesAgentCode } from "../lib/agentCode.js";
 
 // Formulario de ingreso que se usó. Cliente y vendedor son cuentas separadas (lib/accountRealm.js): cada formulario busca
 // solo en su lado, aunque la misma persona tenga las dos cuentas con el mismo correo. Sin valor = /cuenta (cliente).
-const contextField = z.enum(["customer", "admin", "vendor", "partner"]).nullish();
+const contextField = z.enum(["customer", "admin", "vendor", "partner", "agent"]).nullish();
 
 // Códigos de un solo uso que van por correo (registro, restablecer la contraseña, segundo paso del login, cambio de correo).
 // Con crypto.randomInt y no Math.random: Math.random no es un generador criptográfico y su secuencia se puede deducir a
@@ -189,11 +190,18 @@ const registerSchema = z.object({
   // Registro de una cuenta de vendedor (formulario de tienda, /vendedor/ingresar). Es una cuenta aparte de la de cliente
   // aunque use el mismo correo y teléfono: nunca se unen.
   forStore: z.boolean().optional(),
+  // Registro de una cuenta de agente de ventas (tercer lado, aparte de cliente y tienda).
+  forAgent: z.boolean().optional(),
 });
 
-function duplicateMessage(forStore) {
+function duplicateMessage(forStore, forAgent = false) {
+  if (forAgent) return "Ya existe una cuenta de agente de ventas con ese correo. Inicia sesión como agente.";
   return forStore ? "Ya existe una cuenta de vendedor con ese correo. Inicia sesión como vendedor." : "Ya existe una cuenta de cliente con ese correo. Inicia sesión.";
 }
+
+// El lado de cuentas (lib/accountRealm.js) y el alcance del teléfono (lib/phoneUniqueness.js) de cada tipo de registro.
+const registrationRealm = (forStore, forAgent) => (forAgent ? "agent" : forStore ? "business" : "customer");
+const registrationPhoneScope = (forStore, forAgent) => (forAgent ? "agent" : forStore ? "vendor" : "customer");
 
 // Bloque 59 (pedido explícito): antes de crear la cuenta de verdad (cliente
 // o vendedor — el registro de vendedor es este mismo endpoint + un POST
@@ -208,19 +216,20 @@ const REGISTER_CODE_TTL_MINUTES = CODE_TTL_MINUTES;
 export async function register(req, res) {
   const data = registerSchema.parse(req.body);
 
+  const forAgent = data.forAgent === true && data.forStore !== true;
   const forStore = data.forStore === true;
   // El correo no se repite dentro del mismo lado: dos clientes, o dos cuentas de negocio (vendedor, personal, socio, admin),
   // nunca. Un cliente y un vendedor sí pueden usar el mismo (lib/accountRealm.js). En vez de un error seco, `duplicate: true`
   // le avisa al frontend que lleve a iniciar sesión (ver Account.jsx).
-  if (await emailTakenInRealm(data.email, forStore ? "business" : "customer")) {
-    throw new AppError(duplicateMessage(forStore), 409, { duplicate: true });
+  if (await emailTakenInRealm(data.email, registrationRealm(forStore, forAgent))) {
+    throw new AppError(duplicateMessage(forStore, forAgent), 409, { duplicate: true });
   }
   // Lista negra (personas eliminadas por reportes de fraude confirmados): no pueden volver a registrarse.
   await assertNotBlacklisted({ email: data.email, phone: data.phone });
   // El teléfono no se repite dentro del mismo rol: quien se registra como cliente no puede usar el de otro cliente, y quien
   // abre una tienda no puede usar el de otro vendedor ni el WhatsApp de la tienda de otro. Entre cliente y vendedor sí se
   // puede (lib/phoneUniqueness.js).
-  await assertPhoneFree(data.phone, { scope: forStore ? "vendor" : "customer" });
+  await assertPhoneFree(data.phone, { scope: registrationPhoneScope(forStore, forAgent) });
 
   // El país del teléfono tiene que estar habilitado en el panel del admin (la pantalla solo ofrece esos; esto cubre llamadas directas).
   const phoneCountry = await prisma.country.findFirst({ where: { code: data.country.toUpperCase(), isActive: true }, select: { id: true } });
@@ -263,9 +272,9 @@ export async function register(req, res) {
     address: location.address,
   };
   await prisma.pendingRegistration.upsert({
-    where: { email_forStore: { email: data.email, forStore } },
+    where: { email_forStore_forAgent: { email: data.email, forStore, forAgent } },
     update: { passwordHash, fullName: data.fullName, phone: data.phone, country: data.country, ...pendingLocation, codeHash, codeExpiresAt, codeAttempts: 0 },
-    create: { email: data.email, passwordHash, fullName: data.fullName, phone: data.phone, country: data.country, ...pendingLocation, codeHash, codeExpiresAt, forStore },
+    create: { email: data.email, passwordHash, fullName: data.fullName, phone: data.phone, country: data.country, ...pendingLocation, codeHash, codeExpiresAt, forStore, forAgent },
   });
 
   await sendRegistrationCodeEmail({ fullName: data.fullName, email: data.email }, code);
@@ -278,15 +287,17 @@ const verifyRegistrationSchema = z.object({
   browserId: z.string().nullish(),
   // true = el registro de una cuenta de vendedor (el mismo correo puede tener uno de cliente pendiente a la vez).
   forStore: z.boolean().optional(),
+  forAgent: z.boolean().optional(),
 });
 
 // Segundo paso del registro: recién ACÁ se crea el User real, a partir de lo
 // guardado en PendingRegistration.
 export async function verifyRegistration(req, res) {
-  const { email, code, browserId, forStore: forStoreInput } = verifyRegistrationSchema.parse(req.body);
+  const { email, code, browserId, forStore: forStoreInput, forAgent: forAgentInput } = verifyRegistrationSchema.parse(req.body);
   const forStore = forStoreInput === true;
+  const forAgent = forAgentInput === true && !forStore;
 
-  const pending = await prisma.pendingRegistration.findUnique({ where: { email_forStore: { email, forStore } } });
+  const pending = await prisma.pendingRegistration.findUnique({ where: { email_forStore_forAgent: { email, forStore, forAgent } } });
   const live = !!pending && pending.codeExpiresAt.getTime() > Date.now();
   if (live) await takeCodeAttempt("pendingRegistration", pending.id, "codeAttempts");
   const valid = live ? await bcrypt.compare(code, pending.codeHash) : false;
@@ -294,10 +305,10 @@ export async function verifyRegistration(req, res) {
 
   // Carrera improbable pero barata de chequear: la cuenta del mismo lado se creó por otro medio mientras este código estaba
   // pendiente.
-  if (await emailTakenInRealm(email, forStore ? "business" : "customer")) throw new AppError(duplicateMessage(forStore), 409, { duplicate: true });
+  if (await emailTakenInRealm(email, registrationRealm(forStore, forAgent))) throw new AppError(duplicateMessage(forStore, forAgent), 409, { duplicate: true });
   // Por si entró en la lista negra mientras el código estaba pendiente.
   await assertNotBlacklisted({ email, phone: pending.phone });
-  await assertPhoneFree(pending.phone, { scope: forStore ? "vendor" : "customer" });
+  await assertPhoneFree(pending.phone, { scope: registrationPhoneScope(forStore, forAgent) });
 
   const { user, linkedOrdersCount } = await prisma.$transaction(async (tx) => {
     // Bloque 62: completar el registro ya es un "login" real (se emite
@@ -309,7 +320,7 @@ export async function verifyRegistration(req, res) {
       data: {
         email: pending.email,
         passwordHash: pending.passwordHash,
-        role: forStore ? "VENDOR" : "CUSTOMER",
+        role: forAgent ? "SALES_AGENT" : forStore ? "VENDOR" : "CUSTOMER",
         fullName: pending.fullName,
         phone: pending.phone,
         country: pending.country,
@@ -335,7 +346,9 @@ export async function verifyRegistration(req, res) {
     // potenciales", "ya compró", etc. filtran por customerId, no por email).
     // Sin distinguir mayúsculas: el pedido de invitado guarda el correo tal como lo escribieron en el checkout.
     // Solo en cuentas de cliente: las compras nunca pasan a una cuenta de vendedor.
-    const linked = forStore
+    // La cuenta de agente nace con su perfil y su código único (los documentos los envía después, ver salesAgent.controller.js).
+    if (forAgent) await tx.salesAgent.create({ data: { userId: created.id, code: await newSalesAgentCode(tx) } });
+    const linked = forStore || forAgent
       ? { count: 0 }
       : await tx.order.updateMany({ where: { customerEmail: { equals: email, mode: "insensitive" }, customerId: null }, data: { customerId: created.id } });
 
@@ -409,6 +422,7 @@ function assertRoleMatchesContext(user, context) {
   if (context === "admin" && !isStaffRole(user.role)) throw new AppError("Esta cuenta no tiene permisos de administrador.", 401);
   if (context === "partner" && user.role !== "PARTNER") throw new AppError("Esta cuenta no es de un socio de la API.", 401);
   if (context === "vendor" && user.role !== "VENDOR" && user.role !== "VENDOR_STAFF") throw new AppError("Esta cuenta no es de vendedor.", 401);
+  if (context === "agent" && user.role !== "SALES_AGENT") throw new AppError("Esta cuenta no es de agente de ventas.", 401);
   if (realmForContext(context) === "customer" && user.role !== "CUSTOMER") throw new AppError("Esta cuenta no es de cliente.", 401);
 }
 
@@ -417,6 +431,7 @@ function noAccountMessage(context) {
   if (context === "admin") return "No existe ninguna cuenta de administrador con ese correo.";
   if (context === "partner") return "No existe ninguna cuenta de socio con ese correo.";
   if (context === "vendor") return "No existe ninguna cuenta de vendedor con ese correo.";
+  if (context === "agent") return "No existe ninguna cuenta de agente de ventas con ese correo.";
   return "No existe ninguna cuenta de cliente con ese correo.";
 }
 

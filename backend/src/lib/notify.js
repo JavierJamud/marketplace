@@ -161,6 +161,7 @@ const VENDOR_NOTIF_URL = {
   VENDOR_STAFF_OUT_OF_STOCK: "/vendedor/usuarios", SUPPORT_CASE: "/vendedor/pedidos",
   ORDER_REMINDER: "/vendedor/pedidos", ORDER_CANCEL_WARNING: "/vendedor/pedidos", ORDER_AUTO_CANCELLED: "/vendedor/pedidos", ORDER_DELAYED: "/vendedor/pedidos",
   SUPPORT_ACCESS: "/vendedor", STAFF_REVIEW_REQUEST: "/vendedor/usuarios", STAFF_JOINED: "/vendedor/usuarios", AGENT_ORDER_PENDING: "/vendedor/pedidos", STAFF_PAYOUT_REQUEST: "/vendedor/usuarios",
+  AGENT_REQUEST: "/vendedor/agentes", AGENT_PAYOUT_REQUEST: "/vendedor/agentes?tab=pagos",
   AGENT_ORDER_RECEIVED: "/vendedor/mis-ventas?tab=pedidos", INVOICE_CLIENT_SIGNED: "/vendedor/facturas", INVOICE_ORDER_CANCELLED: "/vendedor/facturas", ORDER_AUTO_DELIVERED: "/vendedor/pedidos",
 };
 // refCode de los avisos de cobro de un plan sin insignia (planBilling.service.js): son ADMIN_NOTICE, pero llevan a

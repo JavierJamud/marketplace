@@ -10,16 +10,21 @@ import { prisma } from "./prisma.js";
 export const BUSINESS_ROLES = ["VENDOR", "VENDOR_STAFF", "ADMIN", "SUPPORT", "PARTNER"];
 
 export function realmForRole(role) {
-  return role === "CUSTOMER" ? "customer" : "business";
+  return role === "CUSTOMER" ? "customer" : role === "SALES_AGENT" ? "agent" : "business";
 }
 
-// `context` es el formulario de ingreso que se usó ("admin" | "vendor" | "partner"; sin valor o "customer" = /cuenta).
+// `context` es el formulario de ingreso que se usó ("admin" | "vendor" | "partner" | "agent"; sin valor o "customer" = /cuenta).
+// "agent": el agente de ventas con cuenta propia (SALES_AGENT) es un tercer lado: su correo y su teléfono no chocan con los de
+// una cuenta de cliente ni de negocio.
 export function realmForContext(context) {
+  if (context === "agent") return "agent";
   return context === "admin" || context === "vendor" || context === "partner" ? "business" : "customer";
 }
 
 export function realmRoleFilter(realm) {
-  return realm === "customer" ? { role: "CUSTOMER" } : { role: { in: BUSINESS_ROLES } };
+  if (realm === "customer") return { role: "CUSTOMER" };
+  if (realm === "agent") return { role: "SALES_AGENT" };
+  return { role: { in: BUSINESS_ROLES } };
 }
 
 // El correo ya llega en minúsculas (emailField). Se busca sin distinguir mayúsculas por las cuentas viejas que la migración

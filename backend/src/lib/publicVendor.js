@@ -112,6 +112,8 @@ export const PUBLIC_VENDOR_FIELDS = [
   "isRestaurant",
   "tableCount",
   "menuPublic",
+  // Programa de agentes de ventas: la página de la tienda muestra "Ser agente de..." solo si recibe solicitudes.
+  "acceptsAgents",
   "planType",
   "orderDestination",
   "checkoutPaymentOptions",

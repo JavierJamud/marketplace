@@ -32,6 +32,10 @@ enum Role {
   // de tiendas, pagos, verificaciones, pedidos, clientes, reseñas y tickets (middleware/supportScope.js). Nada de ajustes,
   // integraciones, seguridad, planes ni eliminaciones definitivas.
   SUPPORT
+  // Agente de ventas con cuenta propia (programa de agentes, 2026-12-08): se registra solo, con su verificación de identidad, y
+  // pide trabajar con las tiendas que quiera. Es un tercer lado, aparte de cliente y negocio (lib/accountRealm.js): su correo
+  // y su teléfono no chocan con los de una cuenta de cliente o de tienda. Su perfil vive en SalesAgent.
+  SALES_AGENT
 }
 
 // Planes de las tiendas: ya no hay enum. La clave de un plan es PlanConfig.planType (texto único, A-Z0-9_, hasta 30) y
@@ -244,6 +248,8 @@ enum EmailType {
   STORE_SETUP_REMINDER
   // Cómo entrar a la tienda: al crearla y a quien no ha vuelto (jobs/vendorAccessGuide.job.js).
   VENDOR_ACCESS_GUIDE
+  // Programa de agentes de ventas: solicitud a una tienda, respuesta de la tienda y avisos de pago (templates/agentProgram.js).
+  AGENT_PROGRAM
 }
 
 enum EmailStatus {
@@ -1016,6 +1022,7 @@ model User {
   // Bloque 183: este User ES un usuario de sistema de un negocio (rol
   // VENDOR_STAFF) — null para clientes/vendedores/admin normales.
   vendorStaffProfile VendorStaff?
+  salesAgentProfile  SalesAgent?
   // Bloque 183: usuarios de sistema que ESTE usuario (vendedor/admin) dio
   // de alta — puramente informativo/auditoría, nunca decide permisos.
   vendorStaffCreated VendorStaff[] @relation("VendorStaffCreatedBy")
@@ -1143,9 +1150,11 @@ model PendingRegistration {
   // Registro de una cuenta de vendedor (para abrir una tienda). Cliente y vendedor son cuentas separadas: el mismo correo
   // puede tener un registro pendiente de cada tipo. También decide con qué rol se compara el teléfono (lib/phoneUniqueness.js).
   forStore      Boolean  @default(false)
+  // Registro de una cuenta de agente de ventas (tercer lado, aparte de cliente y tienda).
+  forAgent      Boolean  @default(false)
   createdAt     DateTime @default(now())
 
-  @@unique([email, forStore])
+  @@unique([email, forStore, forAgent])
 }
 
 // Bloque 52 (pedido explícito — "que todo esté bien agrupado en la sección
@@ -1708,6 +1717,10 @@ model Vendor {
   // Avisos al dueño de lo que hace su equipo con dinero o inventario (pedidos entregados o anulados, productos, facturas, ventas
   // manuales). Todo se registra siempre; esto solo decide si además llega como aviso. Ver lib/staffSupervision.js.
   superviseStaffAlerts Boolean @default(true)
+  // Programa de agentes de ventas: si la tienda recibe solicitudes de agentes (el botón "Ser agente de..." de su página) y quiénes
+  // trabajan con ella.
+  acceptsAgents        Boolean @default(true)
+  agentMemberships     AgentMembership[]
   // Días que una comisión de un usuario del equipo espera, desde la entrega, antes de poder pedirse. null = los días de garantía de
   // la tienda (o 7 si no tiene). Ver lib/agentWallet.js holdDaysFor.
   commissionHoldDays Int?
@@ -2240,6 +2253,11 @@ model Order {
   source    String  @default("WEB")
   createdByUserId String?
   agent     VendorStaff? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  // Pedido hecho con el código de un agente de ventas con cuenta propia (el mismo código en todas las tiendas que lo aprobaron).
+  // La regla de comisión de ese acuerdo se congela al hacer el pedido: { type, value, currency }. agentCode y agentName se guardan igual.
+  salesAgentMembershipId String?
+  agentCommissionRule    Json?
+  salesAgentMembership   AgentMembership? @relation(fields: [salesAgentMembershipId], references: [id], onDelete: SetNull)
 
   // Seguimiento de un pedido que la tienda no responde (jobs/orderOverdue.job.js). Cada marca es la fecha del aviso enviado.
   // autoCancelledAt: lo cerró el sistema (la tienda puede reactivarlo). reactivatedAt: la tienda lo retomó; el plazo vuelve a
@@ -2267,6 +2285,7 @@ model Order {
   @@index([vendorId, createdAt])
   @@index([status, createdAt])
   @@index([agentId, createdAt])
+  @@index([salesAgentMembershipId, createdAt])
   @@unique([partnerId, idempotencyKey])
 }
 
@@ -2501,6 +2520,8 @@ enum ActivityActorRole {
   // Acciones del admin sobre una tienda (activar Premium, registrar un pago, restablecer el método...). Sin este valor esos
   // registros fallaban en silencio y no quedaba constancia.
   ADMIN
+  // Acciones de un agente de ventas con cuenta propia (verificación, solicitudes a tiendas, pagos).
+  SALES_AGENT
 }
 
 // Bloque 70 (pedido explícito): registro general de acciones de vendedores y
@@ -3158,6 +3179,8 @@ model SiteSettings {
   orderReminderHours      Int     @default(24)
   orderCancelWarningHours Int     @default(48)
   orderAutoCancelHours    Int     @default(72)
+  // Programa de agentes de ventas: comisión mínima (en %) que una tienda debe pagar a un agente cuando la fija como porcentaje.
+  agentMinCommissionPercent Decimal @default(1) @db.Decimal(5, 2)
   // Pedido detenido (services/orderDelay.service.js): si pasa estas horas sin cambiar de estado ("Vendido" o "En camino"), se
   // avisa a la tienda y al cliente del retraso. Con esto encendido, el cliente también recibe aviso cuando su pedido "Nuevo"
   // llega al recordatorio a la tienda.
@@ -3398,6 +3421,8 @@ model AiModelConfig {
 enum AssistantScope {
   ADMIN
   VENDOR
+  // Agentes de ventas con cuenta propia: sus conversaciones las pueden ver las tiendas con las que trabajan y la administración.
+  AGENT
 }
 
 model AssistantMessage {
@@ -3578,6 +3603,9 @@ enum VendorNotificationType {
   STAFF_ACTIVITY
   // Soporte pide entrar al panel con permiso de la tienda (lib/supportAccess.js).
   SUPPORT_ACCESS
+  // Programa de agentes de ventas: un agente pidió trabajar con la tienda y, más adelante, pidió su pago.
+  AGENT_REQUEST
+  AGENT_PAYOUT_REQUEST
   VERIFICATION_DOCS_APPROVED
   VERIFICATION_DOCS_REJECTED
   VERIFICATION_PAYMENT_LINK_SENT
@@ -4572,6 +4600,132 @@ model AiUsage {
   updatedAt DateTime @updatedAt
 
   @@id([provider, model])
+}
+
+// Agente de ventas con cuenta propia (programa de agentes). Un solo código (AG-XXXXXX) para todas las tiendas que lo aprueben.
+// Los documentos de identidad son privados: solo los ve el propio agente, la administración y, más adelante, la tienda a la que
+// el agente le pide trabajar (nunca por URL pública; se sirven por un endpoint con sesión). `kycSubmittedAt` nulo = todavía no
+// terminó de enviar su verificación y no puede pedir trabajar con ninguna tienda.
+model SalesAgent {
+  id              String           @id @default(cuid())
+  userId          String           @unique
+  code            String           @unique
+  idDocumentType  IdDocumentType?
+  idNumber        String?
+  idPhotoFrontUrl String?
+  idPhotoBackUrl  String?
+  selfieUrl       String?
+  selfieVideoUrl  String?
+  kycSubmittedAt  DateTime?
+  termsAcceptedAt DateTime?
+  termsVersion    String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberships AgentMembership[]
+}
+
+enum AgentMembershipStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAUSED
+}
+
+enum AgentCommissionType {
+  PERCENT
+  FIXED
+}
+
+// Solicitud de un agente de ventas para trabajar con una tienda, y su acuerdo una vez aprobada. Cada tienda decide: aprueba,
+// rechaza o pausa, y fija su comisión (porcentaje de la venta o monto fijo por venta, nunca menos del mínimo de la plataforma),
+// la moneda y el método con que paga. Un agente tiene una membresía por tienda; lo que gana con cada una se lleva aparte.
+model AgentMembership {
+  id                 String                @id @default(cuid())
+  agentId            String
+  vendorId           String
+  status             AgentMembershipStatus @default(PENDING)
+  // Lo que el agente le escribe a la tienda al pedir trabajar con ella.
+  message            String?
+  commissionType     AgentCommissionType?
+  commissionValue    Decimal?              @db.Decimal(10, 2)
+  // Moneda de la comisión fija y con la que la tienda le paga (CUP, USD...).
+  commissionCurrency String?
+  // Cómo le paga esta tienda (Zelle, efectivo, transferencia...) y cualquier indicación para cobrar.
+  payoutMethod       String?
+  payoutNote         String?
+  // Respuesta de la tienda (motivo del rechazo, de la pausa o un mensaje al aprobar).
+  reviewNote         String?
+  // Lo que la tienda le permite a este agente además de compartir sus productos: crear pedidos directamente y recibir/aprobar los que
+  // llegan con su código. Los cambia el dueño cuando quiera.
+  canCreateOrders    Boolean               @default(false)
+  canManageOrders    Boolean               @default(false)
+  reviewedAt         DateTime?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  agent    SalesAgent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  vendor   Vendor               @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  entries  AgentLedgerEntry[]
+  payouts  AgentPayoutRequest[]
+  orders   Order[]
+
+  @@unique([agentId, vendorId])
+  @@index([vendorId, status])
+  @@index([agentId, status])
+}
+
+// Libro de lo que un agente gana con UNA tienda (no hay saldo único: cada membresía lleva el suyo, en las monedas que esa tienda
+// paga). El saldo no se guarda, se suma por moneda. Los movimientos van firmados y la base no deja modificarlos ni borrarlos.
+//   COMMISSION  gana por un pedido entregado (+)     REVERSAL  el pedido se anuló (-)
+//   PAYOUT      la tienda le pagó lo que pidió (-)   ADJUSTMENT corrección de la tienda, con nota (+ o -)
+// El agente nunca ve el total del pedido ni datos del cliente: solo el código del pedido y lo que ganó.
+model AgentLedgerEntry {
+  id              String   @id @default(cuid())
+  membershipId    String
+  agentId         String
+  vendorId        String
+  kind            String
+  currency        String
+  amount          Decimal  @db.Decimal(12, 2)
+  orderId         String?
+  orderCode       String?
+  payoutRequestId String?
+  note            String?
+  createdById     String?
+  // Solo en comisiones: desde cuándo se puede pedir ese dinero (plazo de reclamo de la tienda). null = disponible al acreditarse.
+  availableAt     DateTime?
+  signature       String?
+  createdAt       DateTime @default(now())
+
+  membership AgentMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  // Una comisión (y su reversa) por pedido y moneda: acreditar dos veces es imposible.
+  @@unique([membershipId, orderId, kind, currency])
+  @@index([membershipId, createdAt])
+  @@index([vendorId, createdAt])
+}
+
+// Pedido de pago de un agente a UNA tienda (solo los sábados). La tienda lo paga o lo rechaza; el monto lo calcula el servidor.
+// status: PENDING | PAID | REJECTED | CANCELLED.
+model AgentPayoutRequest {
+  id           String    @id @default(cuid())
+  membershipId String
+  agentId      String
+  vendorId     String
+  currency     String
+  amount       Decimal   @db.Decimal(12, 2)
+  status       String    @default("PENDING")
+  note         String?
+  resolvedById String?
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  membership AgentMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId, status])
+  @@index([membershipId, createdAt])
 }
 
 // Socios de la API (Partner API, /partner/v1). Un socio es una empresa externa que muestra

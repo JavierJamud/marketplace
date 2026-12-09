@@ -5,6 +5,7 @@ import { PageLoader } from "./components/ui/PageLoader.jsx";
 import { Routes, Route, Navigate, Link, useLocation } from "react-router-dom";
 import { applySeo } from "./lib/seo.js";
 import { isNoindexPath, isDynamicSeoPath, staticSeoFor } from "./lib/seoRoutes.js";
+import { captureAgentRef } from "./lib/agentRef.js";
 
 import { PublicLayout } from "./components/layout/PublicLayout.jsx";
 import { RouteLoader } from "./components/layout/RouteLoader.jsx";
@@ -72,6 +73,7 @@ const VendorProfile = lazyRetry(() => import("./pages/vendor/VendorProfile.jsx")
 const VendorFraudReports = lazyRetry(() => import("./pages/vendor/VendorFraudReports.jsx"));
 const VendorManualSales = lazyRetry(() => import("./pages/vendor/VendorManualSales.jsx"));
 const VendorUsers = lazyRetry(() => import("./pages/vendor/VendorUsers.jsx"));
+const VendorAgents = lazyRetry(() => import("./pages/vendor/VendorAgents.jsx"));
 const AgentPanel = lazyRetry(() => import("./pages/vendor/AgentPanel.jsx"));
 const StaffProfile = lazyRetry(() => import("./pages/vendor/StaffProfile.jsx"));
 
@@ -117,6 +119,14 @@ const PartnerMovements = lazyRetry(() => import("./pages/partner/PartnerMovement
 const PartnerPlans = lazyRetry(() => import("./pages/partner/PartnerPlans.jsx"));
 const PartnerAccount = lazyRetry(() => import("./pages/partner/PartnerAccount.jsx"));
 const ApiSocios = lazyRetry(() => import("./pages/public/ApiSocios.jsx"));
+const AgentesDeVentas = lazyRetry(() => import("./pages/public/AgentesDeVentas.jsx"));
+const AgentRegister = lazyRetry(() => import("./pages/agent/AgentRegister.jsx"));
+const AgentLayout = lazyRetry(() => import("./pages/agent/AgentLayout.jsx"));
+const AgentHome = lazyRetry(() => import("./pages/agent/AgentHome.jsx"));
+const AgentStores = lazyRetry(() => import("./pages/agent/AgentStores.jsx"));
+const AgentEarnings = lazyRetry(() => import("./pages/agent/AgentEarnings.jsx"));
+const AgentInventory = lazyRetry(() => import("./pages/agent/AgentInventory.jsx"));
+const AgentOrders = lazyRetry(() => import("./pages/agent/AgentOrders.jsx"));
 const Plans = lazyRetry(() => import("./pages/public/Plans.jsx"));
 const SolicitudSocio = lazyRetry(() => import("./pages/public/SolicitudSocio.jsx"));
 import { capturePartnerRef } from "./lib/partnerRef.js";
@@ -154,7 +164,9 @@ function VendorProfileRoute() {
 // estático para el primer instante antes de que React monte.
 function useRouteSeo() {
   const { siteName } = usePlatformSettings();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  // Enlace compartido por un agente de ventas (?agente=AG-XXXXXX): se recuerda para el carrito de esa tienda.
+  useEffect(() => captureAgentRef(search), [search]);
   useEffect(() => {
     // Tienda, producto y preguntas frecuentes arman su propio SEO con sus datos (ver Store.jsx, Product.jsx y Faq.jsx).
     if (isDynamicSeoPath(pathname) || pathname === "/faq") return;
@@ -269,6 +281,8 @@ export default function App() {
         <Route path="/rastrear-pedido" element={<OrderTracking />} />
         <Route path="/correos/baja" element={<EmailUnsubscribe />} />
         <Route path="/api-socios" element={<ApiSocios />} />
+        <Route path="/agentes-de-ventas" element={<AgentesDeVentas />} />
+        <Route path="/agentes/registro" element={<AgentRegister />} />
         <Route path="/planes" element={<Plans />} />
         <Route path="/socios/solicitar" element={<SolicitudSocio />} />
       </Route>
@@ -291,6 +305,22 @@ export default function App() {
       {adminAvailable && <Route path="/admin/ingresar" element={<Account mode="admin" />} />}
       {/* Bloque 299: panel del socio de la API (rol PARTNER), con la misma estructura que los demás paneles. */}
       <Route path="/socio/ingresar" element={<Account mode="partner" />} />
+      {/* Agente de ventas con cuenta propia (rol SALES_AGENT): ingreso y panel aparte de cliente, tienda y socio. */}
+      <Route path="/agentes/ingresar" element={<Account mode="agent" />} />
+      <Route
+        path="/agente"
+        element={
+          <ProtectedRoute roles={["SALES_AGENT"]} redirectTo="/agentes/ingresar">
+            <AgentLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<AgentHome />} />
+        <Route path="tiendas" element={<AgentStores />} />
+        <Route path="ganancias" element={<AgentEarnings />} />
+        <Route path="productos" element={<AgentInventory />} />
+        <Route path="pedidos" element={<AgentOrders />} />
+      </Route>
       <Route
         path="/socio"
         element={
@@ -355,6 +385,8 @@ export default function App() {
             (VendorLayout.jsx la saca del NAV para un VENDOR_STAFF, y el
             propio componente vuelve a chequear el rol por las dudas). */}
         <Route path="usuarios" element={<VendorUsers />} />
+        {/* Agentes de ventas con cuenta propia: solo el dueño decide quién trabaja con la tienda. */}
+        <Route path="agentes" element={<VendorAgents />} />
         <Route path="mis-ventas" element={<AgentPanel />} />
         {/* Unificado en "verificacion" (verificación y plan eran dos páginas
             mostrando casi lo mismo) — se deja el redirect por si alguien

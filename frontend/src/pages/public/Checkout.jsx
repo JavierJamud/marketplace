@@ -25,6 +25,7 @@ import { ComboSelect } from "../../components/ui/ComboSelect.jsx";
 import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { LoyaltyBox, useCheckoutLoyalty } from "../../components/checkout/LoyaltyBox.jsx";
 import { AgentCodeField } from "../../components/checkout/AgentCodeField.jsx";
+import { getAgentRef } from "../../lib/agentRef.js";
 import { clientInfo } from "../../lib/clientInfo.js";
 import { shareOrigin } from "../../lib/seo.js";
 
@@ -119,6 +120,18 @@ export default function Checkout() {
   const loyalty = useCheckoutLoyalty({ vendorId, items, discountAmount: discount?.amount ?? 0, user });
   // Agente de ventas que atendió al cliente (código ya comprobado); no cambia el precio.
   const [agent, setAgent] = useState(null);
+  // Enlace compartido por un agente de ventas: si esta tienda lo tiene aprobado, el código ya queda puesto (el servidor lo comprueba).
+  useEffect(() => {
+    const ref = getAgentRef();
+    if (!ref || !vendorId) return undefined;
+    let cancelled = false;
+    api.post("/orders/agent-code/check", { vendorId, code: ref }).then((res) => {
+      if (!cancelled && res.data?.valid) setAgent((current) => current ?? { code: ref, agentName: res.data.agentName });
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [vendorId]);
   const [form, setForm] = useState({
     customerName: user?.fullName ?? "",
     customerPhone: user?.phone ?? "",

@@ -7,6 +7,7 @@ const PANEL_MODULES = {
   VENDOR: () => [import("../pages/vendor/VendorLayout.jsx"), import("../pages/vendor/VendorDashboard.jsx")],
   VENDOR_STAFF: () => [import("../pages/vendor/VendorLayout.jsx"), import("../pages/vendor/VendorDashboard.jsx")],
   PARTNER: () => [import("../pages/partner/PartnerLayout.jsx"), import("../pages/partner/PartnerDashboard.jsx")],
+  SALES_AGENT: () => [import("../pages/agent/AgentLayout.jsx"), import("../pages/agent/AgentHome.jsx")],
   CUSTOMER: () => [import("../pages/customer/CustomerPanel.jsx")],
 };
 

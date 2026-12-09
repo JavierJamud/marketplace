@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, Link, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock, ReceiptText, UserCheck } from "lucide-react";
+import { Briefcase, LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock, ReceiptText, UserCheck } from "lucide-react";
 import { useMediaQuery } from "../../lib/useMediaQuery.js";
 import { api } from "../../lib/api.js";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
@@ -151,6 +151,8 @@ const NAV = [
       text: "Dale a cada persona de tu equipo su propia cuenta para el panel, con acceso solo a las secciones que elijas. Si ya tenías usuarios, se guardan y vuelven a entrar cuando cambies de plan.",
     },
   },
+  // Agentes de ventas con cuenta propia (programa global): solo el dueño. Sin planFlag: abrirse a agentes no depende del plan.
+  { to: "/vendedor/agentes", label: "Agentes de ventas", icon: Briefcase, ownerOnly: true, group: "negocio" },
   // Sin `section` ni `ownerOnly` a propósito: "Mi perfil" siempre se ve
   // para los 2 roles — el contenido cambia solo (ver VendorProfileRoute,
   // App.jsx), nunca el acceso al link.

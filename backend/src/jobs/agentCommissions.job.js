@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { scanWalletIntegrity, sweepCommissions } from "../lib/agentWallet.js";
 import { sendFundNotices } from "../lib/agentFundNotices.js";
+import { scanLedgerIntegrity } from "../lib/agentLedger.js";
 
 // Red de seguridad de las comisiones de los agentes: acredita los pedidos entregados por caminos que no pasan por el cambio de
 // estado normal (la caja, por ejemplo) y devuelve lo acreditado de pedidos que se anularon. No repite nada ya hecho.
@@ -18,6 +19,8 @@ export function startAgentCommissionsJob() {
     try {
       const n = await scanWalletIntegrity();
       if (n) console.warn(`[comisiones] ${n} billetera(s) con movimientos alterados`);
+      const agents = await scanLedgerIntegrity();
+      if (agents) console.warn(`[comisiones] ${agents} saldo(s) de agentes de ventas con movimientos alterados`);
     } catch (err) {
       console.error("[comisiones] revisión de integridad:", err?.message ?? err);
     }

@@ -366,10 +366,15 @@ const FOOT_H = 24;
 export async function renderStoreOgImage(vendor) {
   const bold = font(800);
   const semi = font(600);
+  // Enlace compartido por un agente de ventas: la tarjeta lleva su nombre y su código (lo más visible), junto al logo y el nombre de
+  // la tienda. Para que todo quepa en el cuadrado del centro se omiten el rubro, la ubicación y el punto de venta.
+  const agent = vendor.agent ?? null;
+  const pointLabel = agent ? null : vendor.pointLabel;
+  const agentH = 92;
   const color = /^#[0-9a-f]{6}$/i.test(vendor.color ?? "") ? vendor.color : "#232F3E";
   const inner = CARD_W - PAD * 2;
   // Con la franja del punto, el banner se acorta para que la tarjeta siga dentro del cuadrado.
-  const banner = vendor.pointLabel ? 108 : 132;
+  const banner = pointLabel ? 108 : agent ? 100 : 132;
   const avatar = 128;
   const ring = 6;
   const sealR = 17;
@@ -383,20 +388,20 @@ export async function renderStoreOgImage(vendor) {
   stats.push({ icon: "Package", text: `${vendor.productCount} ${vendor.productCount === 1 ? "producto" : "productos"}` });
   const statsRow = rowThatFits(semi, stats, rowSize, inner);
   // Con la franja del punto, el ícono de ubicación ya va en ella.
-  const placeRow = vendor.place ? rowThatFits(semi, [{ icon: vendor.pointLabel ? null : "MapPin", text: vendor.place }], rowSize, inner) : null;
+  const placeRow = !agent && vendor.place ? rowThatFits(semi, [{ icon: pointLabel ? null : "MapPin", text: vendor.place }], rowSize, inner) : null;
   const pillSize = 21;
   const pillH = 44;
-  const pillLabel = vendor.category ? fit(semi, vendor.category, pillSize, inner - 80) : null;
+  const pillLabel = !agent && vendor.category ? fit(semi, vendor.category, pillSize, inner - 80) : null;
   // "Punto de venta: X": baja de tamaño antes de cortar un nombre largo.
   const pointH = 52;
   let pointSize = 23;
-  while (vendor.pointLabel && pointSize > 19 && advance(bold, vendor.pointLabel, pointSize) > inner - 76) pointSize -= 1;
-  const pointText = vendor.pointLabel ? fit(bold, vendor.pointLabel, pointSize, inner - 76) : null;
+  while (pointLabel && pointSize > 19 && advance(bold, pointLabel, pointSize) > inner - 76) pointSize -= 1;
+  const pointText = pointLabel ? fit(bold, pointLabel, pointSize, inner - 76) : null;
 
   // Alto de la tarjeta según lo que lleva; la tarjeta y el pie se centran juntos en el cuadrado.
   const nameH = nameLH * (nameLines.length - 1) + nameSize * 0.74;
   const cardH =
-    banner + avatar / 2 + ring + 20 + nameH + 20 + (pillLabel ? pillH + 20 : 0) + rowSize * 0.74 + (pointText ? 18 + pointH : 0) + (placeRow ? 16 + rowSize * 0.74 : 0) + (pointText ? 24 : 34);
+    banner + avatar / 2 + ring + 20 + nameH + 20 + (pillLabel ? pillH + 20 : 0) + rowSize * 0.74 + (pointText ? 18 + pointH : 0) + (agent ? 20 + agentH : 0) + (placeRow ? 16 + rowSize * 0.74 : 0) + (pointText || agent ? 24 : 34);
   const top = Math.max(18, (SQ - (cardH + FOOT_GAP + FOOT_H)) / 2);
 
   const parts = [cardSvg(top, cardH)];
@@ -445,6 +450,18 @@ export async function renderStoreOgImage(vendor) {
     parts.push(iconSvg("MapPin", px + 22, y + (pointH - 26) / 2, 26, { stroke: ORANGE, strokeWidth: 2.4 }));
     parts.push(textPath(bold, pointText, px + 54, y + pointH / 2 + pointSize * 0.36, pointSize, "#fff"));
     y += pointH;
+  }
+  if (agent) {
+    // Pastilla azul marino con el nombre del agente y, grande en naranja, su código.
+    y += 20;
+    const codeSize = 40;
+    const who = fit(semi, `Agente de ventas: ${agent.name}`, 21, inner - 36);
+    const aw = Math.min(inner, Math.max(advance(bold, agent.code, codeSize) + 90, advance(semi, who, 21) + 56));
+    const ax = CX - aw / 2;
+    parts.push(`<rect x="${ax.toFixed(1)}" y="${y.toFixed(1)}" width="${aw.toFixed(1)}" height="${agentH}" rx="26" fill="${NAVY}"/>`);
+    parts.push(centerText(semi, who, y + 33, 21, "#fff", 0.92));
+    parts.push(centerText(bold, agent.code, y + 76, codeSize, ORANGE));
+    y += agentH;
   }
   if (placeRow) {
     y += 16 + rowSize * 0.74;
@@ -560,6 +577,19 @@ export async function renderProductOgImage(p) {
     parts.push(`<rect x="${px}" y="${py.toFixed(1)}" width="${w.toFixed(1)}" height="46" rx="23" fill="${NAVY}" stroke="#fff" stroke-width="2"/>`);
     parts.push(iconSvg("MapPin", px + 20, py + 11, 24, { stroke: ORANGE, strokeWidth: 2.4 }));
     parts.push(textPath(bold, text, px + 50, py + 23 + size * 0.36, size, "#fff"));
+  }
+
+  // Enlace compartido por un agente de ventas: su nombre y su código sobre la foto, abajo a la izquierda (encima del punto de venta si lo hay).
+  if (p.agent) {
+    const size = 21;
+    const codeSize = 25;
+    const label = fit(semi, `Agente ${p.agent.name}`, size, CARD_W - 36 - 40 - advance(bold, p.agent.code, codeSize) - 24);
+    const w = advance(semi, label, size) + 14 + advance(bold, p.agent.code, codeSize) + 40;
+    const px = CARD_X + 18;
+    const py = top + photoH - 18 - 46 - (p.pointLabel ? 54 : 0);
+    parts.push(`<rect x="${px}" y="${py.toFixed(1)}" width="${w.toFixed(1)}" height="46" rx="23" fill="${NAVY}" stroke="#fff" stroke-width="2"/>`);
+    parts.push(textPath(semi, label, px + 20, py + 23 + size * 0.36, size, "#fff"));
+    parts.push(textPath(bold, p.agent.code, px + 20 + advance(semi, label, size) + 14, py + 23 + codeSize * 0.36, codeSize, ORANGE));
   }
 
   // Quién lo vende: logo (o la inicial), nombre y sello.

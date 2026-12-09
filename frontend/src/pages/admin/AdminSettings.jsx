@@ -13,6 +13,7 @@ import { MaintenanceCard } from "../../components/admin/MaintenanceCard.jsx";
 import { PwaSettingsCard } from "../../components/admin/PwaSettingsCard.jsx";
 import { CustomerRemindersCard } from "../../components/admin/CustomerRemindersCard.jsx";
 import { StoreSetupReminderCard } from "../../components/admin/StoreSetupReminderCard.jsx";
+import { AgentProgramCard } from "../../components/admin/AgentProgramCard.jsx";
 import { OrderFollowUpCard } from "../../components/admin/OrderFollowUpCard.jsx";
 
 // Pedido explícito: una sola sección "Configuración" con TODOS los ajustes del
@@ -48,6 +49,7 @@ export default function AdminSettings() {
           <PwaSettingsCard />
           <CustomerRemindersCard />
           <StoreSetupReminderCard />
+          <AgentProgramCard />
           <AdminBranding mode="general" />
         </div>
       )}

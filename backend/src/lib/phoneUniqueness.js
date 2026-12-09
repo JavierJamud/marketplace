@@ -17,14 +17,14 @@ export async function findPhoneOwner(phone, self = {}) {
   if (d.length < 7) return null;
   const variants = [`+${d}`, d];
   const scope = self.scope ?? null;
-  const roleFilter = scope === "customer" ? { role: "CUSTOMER" } : scope === "vendor" ? { role: "VENDOR" } : {};
+  const roleFilter = scope === "customer" ? { role: "CUSTOMER" } : scope === "vendor" ? { role: "VENDOR" } : scope === "agent" ? { role: "SALES_AGENT" } : {};
   const [user, vendor] = await Promise.all([
     prisma.user.findFirst({
       where: { phone: { in: variants }, deletedAt: null, ...roleFilter, ...(self.userId ? { id: { not: self.userId } } : {}) },
       select: { id: true },
     }),
     // El WhatsApp de una tienda solo choca con otro vendedor (o con cualquiera si no hay scope): a un cliente no le afecta.
-    scope === "customer"
+    scope === "customer" || scope === "agent"
       ? null
       : prisma.vendor.findFirst({
           where: {
@@ -48,6 +48,7 @@ export async function findPhoneOwner(phone, self = {}) {
 const DEFAULT_MESSAGE = {
   customer: "Ese teléfono ya lo usa otro cliente. Usa uno tuyo distinto.",
   vendor: "Ese teléfono ya lo usa otro vendedor o tienda. Usa uno tuyo distinto.",
+  agent: "Ese teléfono ya lo usa otro agente de ventas. Usa uno tuyo distinto.",
 };
 
 export async function assertPhoneFree(phone, self = {}, message = DEFAULT_MESSAGE[self.scope] ?? "Ese teléfono ya lo usa otra cuenta. Usa uno tuyo distinto.") {

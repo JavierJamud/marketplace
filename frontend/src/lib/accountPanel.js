@@ -5,6 +5,7 @@ export function panelForRole(role) {
   if (role === "ADMIN") return { href: "/admin", label: "Panel de administración" };
   if (role === "VENDOR" || role === "VENDOR_STAFF") return { href: "/vendedor", label: "Panel de vendedor" };
   if (role === "PARTNER") return { href: "/socio", label: "Panel de socio" };
+  if (role === "SALES_AGENT") return { href: "/agente", label: "Panel de agente" };
   return { href: "/cuenta/panel", label: "Mi cuenta" };
 }
 
@@ -14,5 +15,6 @@ export function accountKindLabel(role) {
   if (role === "VENDOR") return "vendedor";
   if (role === "VENDOR_STAFF") return "personal de tienda";
   if (role === "PARTNER") return "socio";
+  if (role === "SALES_AGENT") return "agente de ventas";
   return "cliente";
 }

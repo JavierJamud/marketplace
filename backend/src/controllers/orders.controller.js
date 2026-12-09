@@ -29,7 +29,8 @@ import { assertPlanAllowsWithUpsell, plansOffering, plansSentence } from "../lib
 import { getOrderFollowUpPolicy } from "./settings.controller.js";
 import { projectedAutoCancelAt, reactivateBlocker, reactivateAutoCancelledOrder, resolveOrderNotices } from "../services/orderFollowUp.service.js";
 import { assertVendorAcceptsOrders } from "../services/planBilling.service.js";
-import { findAgentByCode } from "../lib/agentCode.js";
+import { findAgentByCode, findSalesAgentByCode } from "../lib/agentCode.js";
+import { notifySalesAgentOfOrder } from "../lib/agentLedger.js";
 import { ruleForAgent, syncOrderCommissions } from "../lib/agentWallet.js";
 
 // Transiciones válidas de estado de pedido — no se puede saltar pasos
@@ -166,7 +167,7 @@ export async function createOrder(req, res) {
 
   const order = await placeOrder(data, { customerId, requestInfo: captureOrderRequest(req, data.clientInfo, "WEB") });
   // Al cliente no se le manda quién registró el pedido ni el id interno del agente.
-  const { createdByUserId: _by, agentId: _agent, ...publicOrder } = order;
+  const { createdByUserId: _by, agentId: _agent, salesAgentMembershipId: _membership, agentCommissionRule: _rule, ...publicOrder } = order;
   // Hasta cuándo espera la tienda antes de que el sistema cierre solo el pedido (se le dice al cliente).
   const autoCancelAt = projectedAutoCancelAt(order, await getOrderFollowUpPolicy());
   res.status(201).json({ order: { ...publicOrder, autoCancelAt } });
@@ -250,12 +251,20 @@ export async function quoteShipping(req, res) {
 // `source`: WEB (compra del cliente), MANUAL (la tienda lo registró) o AGENT (lo propuso un agente y la tienda lo aprobó). Los dos
 // últimos no avisan a la tienda de un pedido nuevo: quien los crea o aprueba ya lo sabe. `agentOverride`: el agente que atendió
 // la venta cuando lo decide la tienda; si no, se usa el código que escribió el cliente (`data.agentCode`).
-export async function placeOrder(data, { customerId, partnerId = null, idempotencyKey = null, requestInfo = null, source = "WEB", createdByUserId = null, agentOverride = null } = {}) {
+export async function placeOrder(data, { customerId, partnerId = null, idempotencyKey = null, requestInfo = null, source = "WEB", createdByUserId = null, agentOverride = null, salesAgentOverride = null } = {}) {
   const vendor = await prisma.vendor.findUnique({ where: { id: data.vendorId } });
   if (!vendor || vendor.isBlocked || vendor.status !== "ACTIVE") throw new AppError("Tienda no encontrada.", 404);
   let agent = agentOverride;
+  // Pedido creado por un agente de ventas con cuenta propia (con permiso de la tienda): ya viene con su acuerdo.
+  let salesAgent = salesAgentOverride;
+  if (salesAgent) agent = { id: null, code: salesAgent.code, name: salesAgent.name };
+  // Agente de ventas con cuenta propia: su código vale en cualquier tienda que lo aprobó. No toca al equipo de la tienda (agentId).
   if (!agent && data.agentCode?.trim()) {
     agent = await findAgentByCode(data.vendorId, data.agentCode);
+    if (!agent) {
+      salesAgent = await findSalesAgentByCode(data.vendorId, data.agentCode);
+      if (salesAgent) agent = { id: null, code: salesAgent.code, name: salesAgent.name };
+    }
     if (!agent) throw new AppError("Ese código de agente no existe en esta tienda. Revísalo o déjalo en blanco.", 400, { agentCode: "invalid" });
   }
   // Cobro del plan atrasado: la tienda se ve, pero no recibe pedidos nuevos hasta pagar (planBilling.service.js).
@@ -406,8 +415,9 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   // pedida — nunca el precio de 1 unidad a secas ni uno que mande el cliente.
   // Comisión del agente: el porcentaje que la tienda le definió a esa persona (de lo que vende con su código). Sin porcentaje
   // definido (usuarios anteriores) sigue valiendo la comisión de cada producto.
-  const agentPercent = agent ? (await prisma.vendorStaff.findUnique({ where: { id: agent.id }, select: { commissionPercent: true } }))?.commissionPercent : null;
-  const ruleFor = (product) => (agent ? ruleForAgent(agentPercent, product) : null);
+  // Un agente de ventas con cuenta propia (agent.id nulo) no usa las reglas del equipo: su comisión es la del acuerdo, congelada en el pedido.
+  const agentPercent = agent?.id ? (await prisma.vendorStaff.findUnique({ where: { id: agent.id }, select: { commissionPercent: true } }))?.commissionPercent : null;
+  const ruleFor = (product) => (agent?.id ? ruleForAgent(agentPercent, product) : null);
   const orderItems = data.items.map((i) => {
     const product = productById[i.productId];
     return {
@@ -506,6 +516,7 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         agentId: agent?.id ?? null,
         agentCode: agent?.code ?? null,
         agentName: agent?.name ?? null,
+        ...(salesAgent ? { salesAgentMembershipId: salesAgent.membershipId, agentCommissionRule: salesAgent.rule } : {}),
         ...(requestInfo ? { requestInfo: { create: requestInfo } } : {}),
         total,
         discountCodeId,
@@ -565,6 +576,7 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
   });
   // Pedido con el código de un agente que solo ve lo suyo: se le avisa a él (panel, WhatsApp y, si no llega, correo).
   if (order.agentId && source !== "AGENT") void notifyAgentOfOrder(order.id);
+  if (salesAgent) void notifySalesAgentOfOrder(order.id, salesAgent).catch((err) => console.error("[agentes] aviso de pedido:", err?.message ?? err));
   if (customerId) {
     void notifyUsers([customerId], {
       category: "order_status",

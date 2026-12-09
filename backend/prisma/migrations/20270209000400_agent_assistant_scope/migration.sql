@@ -1,0 +1,1 @@
+ALTER TYPE "AssistantScope" ADD VALUE IF NOT EXISTS 'AGENT';

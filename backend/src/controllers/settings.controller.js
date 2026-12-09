@@ -158,7 +158,7 @@ export const SITE_UPLOAD_DIR = join(__dirname, "..", "..", "uploads", "site");
 
 // Fila única de configuración global — se crea al primer uso, nunca hay una
 // segunda fila (a diferencia del KYC, esto es público y no tiene owner).
-async function getOrCreateSettings() {
+export async function getOrCreateSettings() {
   const existing = await prisma.siteSettings.findFirst();
   if (existing) return existing;
   return prisma.siteSettings.create({ data: {} });
@@ -454,6 +454,25 @@ export async function updateStoreSetupReminder(req, res) {
   const settings = await getOrCreateSettings();
   await prisma.siteSettings.update({ where: { id: settings.id }, data: { storeSetupReminderEnabled: enabled } });
   res.json({ enabled });
+}
+
+// --- Programa de agentes de ventas ---------------------------------------------------------------------------------------------
+// Admin > Configuración: comisión mínima (en %) que toda tienda debe pagar a un agente, y cuántos agentes y solicitudes hay.
+export async function getAgentProgramSettings(_req, res) {
+  const s = await getOrCreateSettings();
+  const [agents, verified, byStatus] = await Promise.all([
+    prisma.salesAgent.count(),
+    prisma.salesAgent.count({ where: { kycSubmittedAt: { not: null } } }),
+    prisma.agentMembership.groupBy({ by: ["status"], _count: true }),
+  ]);
+  res.json({ agents, verified, memberships: Object.fromEntries(byStatus.map((r) => [r.status, r._count])) });
+}
+
+export async function updateAgentProgramSettings(req, res) {
+  const { minCommissionPercent } = z.object({ minCommissionPercent: z.number().min(0).max(50) }).parse(req.body);
+  const settings = await getOrCreateSettings();
+  await prisma.siteSettings.update({ where: { id: settings.id }, data: { agentMinCommissionPercent: minCommissionPercent } });
+  res.json({ minCommissionPercent });
 }
 
 // --- Pedidos que la tienda no responde ------------------------------------------------------------------------------------------

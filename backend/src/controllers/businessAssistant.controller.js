@@ -54,7 +54,16 @@ async function recommendedPlanConfig() {
 // admin puede configurar; al agotarlo se les avisa que se suscriban o esperen al día siguiente"):
 // cuota diaria del asistente para tiendas SIN plan de pago activo. Cuenta los mensajes de la
 // persona desde la medianoche en la zona horaria de la plataforma. Con plan activo no hay tope.
+// Agentes de ventas: tope diario fijo para cuidar la cuota de IA de la plataforma.
+const AGENT_DAILY_LIMIT = 30;
+
 async function freeQuota(owner) {
+  if (owner.scope === "AGENT") {
+    const settings = await prisma.siteSettings.findFirst({ select: { timezone: true } });
+    const dayStart = startOfDayInTimezone(new Date(), settings?.timezone || "America/Havana");
+    const used = await prisma.assistantMessage.count({ where: { scope: "AGENT", userId: owner.userId, role: "user", createdAt: { gte: dayStart } } });
+    return { limit: AGENT_DAILY_LIMIT, used, remaining: Math.max(0, AGENT_DAILY_LIMIT - used), resetsAt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000).toISOString() };
+  }
   if (owner.scope !== "VENDOR" || owner.planContext?.premium) return null;
   const settings = await prisma.siteSettings.findFirst({ select: { freeAssistantDailyLimit: true, timezone: true } });
   const limit = settings?.freeAssistantDailyLimit ?? 5;
@@ -89,7 +98,7 @@ function makeHandlers({ scope, resolveOwner }) {
       const quota = await freeQuota(owner);
       if (quota && quota.remaining <= 0) {
         res.status(429).json({
-          error: `Usaste tus ${quota.limit} mensajes de hoy. Para seguir administrando tu negocio con el asistente, suscríbete al plan de pago; si no, vuelve mañana y tu cuota se restablece.`,
+          error: owner.scope === "AGENT" ? `Usaste tus ${quota.limit} mensajes de hoy. Vuelve mañana y tu cuota se restablece.` : `Usaste tus ${quota.limit} mensajes de hoy. Para seguir administrando tu negocio con el asistente, suscríbete al plan de pago; si no, vuelve mañana y tu cuota se restablece.`,
           code: "ASSISTANT_QUOTA",
           quota,
         });
@@ -149,6 +158,17 @@ const vendorHandlers = makeHandlers({
   },
 });
 
+// Agente de ventas con cuenta propia: mismo chat, con sus propias herramientas (solo lo suyo). Sus conversaciones quedan guardadas
+// y las pueden ver las tiendas con las que trabaja y la administración (agentAssistantLogs.controller.js).
+const agentHandlers = makeHandlers({
+  scope: "AGENT",
+  async resolveOwner(req) {
+    const agent = await prisma.salesAgent.findUnique({ where: { userId: req.user.id }, select: { id: true, user: { select: { fullName: true } } } });
+    if (!agent) throw new AppError("No tienes un perfil de agente de ventas.", 404);
+    return { scope: "AGENT", userId: req.user.id, vendorId: null, who: `el agente de ventas ${agent.user.fullName}`, planContext: null, access: { allowed: true } };
+  },
+});
+
 const adminHandlers = makeHandlers({
   scope: "ADMIN",
   async resolveOwner(req) {
@@ -161,6 +181,10 @@ export const openVendorConversation = vendorHandlers.open;
 export const askVendorAssistant = vendorHandlers.ask;
 export const deleteVendorConversation = vendorHandlers.remove;
 export const clearVendorAssistant = vendorHandlers.clear;
+
+export const getAgentAssistant = agentHandlers.get;
+export const openAgentConversation = agentHandlers.open;
+export const askAgentAssistant = agentHandlers.ask;
 
 export const getAdminAssistant = adminHandlers.get;
 export const openAdminConversation = adminHandlers.open;

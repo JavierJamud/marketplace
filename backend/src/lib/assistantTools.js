@@ -17,6 +17,7 @@ import {
 import { makeQueryTool } from "./assistantQuery.js";
 import { storesByState, findPerson, salesAgents, quickSales, customerDetail, representativeSummary } from "./assistantPeople.js";
 import { getPaidPlanKeys } from "./planConfig.js";
+import { AGENT_TOOLS, AGENT_LINKS } from "./assistantAgentTools.js";
 import { ensureFreshKnowledge, listKnowledge, KNOWLEDGE_AREAS } from "../services/platformKnowledge.service.js";
 
 // Bloque 246 (pedido explícito — asistente de negocio con IA que "lee toda la
@@ -810,12 +811,13 @@ const pastConversationsTool = {
 VENDOR_TOOLS.conversaciones_anteriores = pastConversationsTool;
 ADMIN_TOOLS.conversaciones_anteriores = pastConversationsTool;
 
-export const TOOLS_BY_SCOPE = { VENDOR: VENDOR_TOOLS, ADMIN: ADMIN_TOOLS };
+export const TOOLS_BY_SCOPE = { VENDOR: VENDOR_TOOLS, ADMIN: ADMIN_TOOLS, AGENT: AGENT_TOOLS };
 
 // Rutas REALES del panel a las que el asistente puede enviar a la persona
 // ("dónde hacer el cambio"). El modelo solo puede elegir de esta lista: una
 // ruta inventada se descarta. Mismos paths que App.jsx.
 export const LINKS_BY_SCOPE = {
+  AGENT: AGENT_LINKS,
   ADMIN: {
     "/admin": "Dashboard",
     "/admin/tiendas": "Tiendas",

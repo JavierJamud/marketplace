@@ -17,6 +17,7 @@ import * as aiModelsController from "../controllers/aiModels.controller.js";
 import * as businessAssistantController from "../controllers/businessAssistant.controller.js";
 import * as platformKnowledge from "../controllers/platformKnowledge.controller.js";
 import { assistantRateLimit } from "../middleware/rateLimit.js";
+import * as agentAssistantLogs from "../controllers/agentAssistantLogs.controller.js";
 import * as settingsController from "../controllers/settings.controller.js";
 import * as adminPlans from "../controllers/adminPlans.controller.js";
 import * as catalogController from "../controllers/adminCatalog.controller.js";
@@ -405,6 +406,9 @@ router.get("/settings/customer-reminders", settingsController.getCustomerReminde
 router.patch("/settings/customer-reminders", settingsController.updateCustomerRemindersSettings);
 router.get("/settings/store-setup-reminder", settingsController.getStoreSetupReminder);
 router.patch("/settings/store-setup-reminder", settingsController.updateStoreSetupReminder);
+router.get("/agent-assistant/conversations", agentAssistantLogs.listForAdmin);
+router.get("/agent-assistant/conversations/:id", agentAssistantLogs.openForAdmin);
+router.get("/settings/agent-program", settingsController.getAgentProgramSettings);
 router.get("/settings/order-follow-up", settingsController.getOrderFollowUpSettings);
 router.patch("/settings/order-follow-up", requireActionCode("PLATFORM_SETTINGS"), settingsController.updateOrderFollowUpSettings);
 router.patch("/settings/maintenance", requireActionCode("PLATFORM_SETTINGS"), settingsController.updateMaintenance);

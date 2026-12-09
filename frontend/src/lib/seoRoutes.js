@@ -2,7 +2,7 @@
 // (tiendas, productos, comida a domicilio y pago contra entrega en Cuba). Las pantallas de tienda y de producto arman los
 // suyos con sus datos reales (ver Store.jsx y Product.jsx).
 
-export const NOINDEX_PREFIXES = ["/carrito", "/carrito-compartido", "/checkout", "/cuenta", "/vendedor", "/admin", "/socio", "/mesa", "/vender", "/firmar"];
+export const NOINDEX_PREFIXES = ["/carrito", "/carrito-compartido", "/checkout", "/cuenta", "/vendedor", "/admin", "/socio", "/mesa", "/vender", "/firmar", "/agente", "/agentes"];
 
 export function isNoindexPath(path) {
   return NOINDEX_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
@@ -82,6 +82,11 @@ export function staticSeoFor(path, siteName) {
       title: `API para socios y sitios web | ${n}`,
       description: `Conecta tu sitio o aplicación con el catálogo de ${n}: API REST con clave personal para mostrar productos y recibir pedidos de tiendas locales de Cuba.`,
       keywords: ["API marketplace", "API de productos", "integración de tienda", "API REST", "socios"],
+    },
+    "/agentes-de-ventas": {
+      title: `Agentes de ventas: vende para varias tiendas | ${n}`,
+      description: `Crea tu cuenta de agente de ventas en ${n}, pide trabajar con las tiendas que quieras y cobra tu comisión en USD o CUP. Retiros los sábados.`,
+      keywords: ["agente de ventas Cuba", "ganar comisiones", "vender por comisión", "trabajo desde casa Cuba", "programa de agentes"],
     },
     "/socios/solicitar": {
       title: `Solicitar acceso como socio | ${n}`,

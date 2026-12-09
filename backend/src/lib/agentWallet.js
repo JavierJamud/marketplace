@@ -222,7 +222,10 @@ export async function reverseOrderCommissions(orderId) {
 // Según cómo quedó el pedido: entregado acredita, anulado devuelve. No falla nunca (la venta no depende de la comisión).
 export async function syncOrderCommissions(orderId) {
   try {
-    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true, agentId: true } });
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true, agentId: true, salesAgentMembershipId: true } });
+    // Pedido con el código de un agente de ventas con cuenta propia: su acreditación vive en lib/agentLedger.js (import tardío: ese
+    // archivo usa éste).
+    if (order?.salesAgentMembershipId) await (await import("./agentLedger.js")).syncSalesAgentOrder(orderId);
     if (!order?.agentId) return;
     if (order.status === "DELIVERED") await creditOrderCommissions(orderId);
     else if (order.status === "CANCELLED") await reverseOrderCommissions(orderId);
@@ -246,7 +249,8 @@ export async function sweepCommissions() {
     take: 200,
   });
   for (const o of toReverse) await syncOrderCommissions(o.id);
-  return missing.length + toReverse.length;
+  const own = await (await import("./agentLedger.js")).sweepSalesAgentOrders();
+  return missing.length + toReverse.length + own;
 }
 
 // --- Saldos ------------------------------------------------------------------------------------------------------------

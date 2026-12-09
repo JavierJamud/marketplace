@@ -7,6 +7,8 @@ import { prisma } from "../lib/prisma.js";
 const CONVERSATION_TTL_MS = 24 * 60 * 60 * 1000;
 const LOG_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const ASSISTANT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Las de los agentes de ventas se guardan más tiempo: las tiendas y la administración las revisan para mejorar el servicio.
+const AGENT_ASSISTANT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 export async function purgeChatHistory() {
   const cutoff = new Date(Date.now() - CONVERSATION_TTL_MS);
@@ -17,7 +19,7 @@ export async function purgeChatHistory() {
     prisma.$executeRaw`DELETE FROM "ChatMessage" WHERE ("vendorId", "sessionId") IN (SELECT "vendorId", "sessionId" FROM "ChatMessage" GROUP BY "vendorId", "sessionId" HAVING MAX("createdAt") < ${cutoff})`,
     prisma.chatQuestionLog.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - LOG_TTL_MS) } } }),
     // Los mensajes se borran con su conversación (onDelete: Cascade).
-    prisma.assistantConversation.deleteMany({ where: { updatedAt: { lt: assistantCutoff } } }),
+    prisma.assistantConversation.deleteMany({ where: { OR: [{ scope: { not: "AGENT" }, updatedAt: { lt: assistantCutoff } }, { scope: "AGENT", updatedAt: { lt: new Date(Date.now() - AGENT_ASSISTANT_TTL_MS) } }] } }),
   ]);
   // Mensajes muy antiguos sin conversación (de antes de que existieran las conversaciones).
   const orphans = await prisma.assistantMessage.deleteMany({ where: { conversationId: null, createdAt: { lt: assistantCutoff } } });

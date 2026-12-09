@@ -7,6 +7,17 @@ import { renderStoreOgImage, renderProductOgImage } from "../lib/ogImage.js";
 import { effectiveShipping } from "../lib/shipping.js";
 import { brandingLogoDiskPath, productImageDiskPath } from "../lib/uploadFiles.js";
 import { sharedSelection, sharedProductPoint, selectionTexts, storeProductsWhere } from "../lib/storeSections.js";
+import { findSalesAgentByCode, normalizeAgentCode } from "../lib/agentCode.js";
+
+// Enlace compartido por un agente de ventas (?agente=AG-XXXXXX): la imagen lleva su código y su nombre. Solo vale si ese código
+// pertenece a un agente que la tienda aprobó; si no, la imagen sale normal. El nombre sale de la base, nunca del enlace.
+export async function sharedAgent(vendorId, requested) {
+  if (typeof requested !== "string" || !normalizeAgentCode(requested)) return null;
+  const found = await findSalesAgentByCode(vendorId, requested);
+  if (!found) return null;
+  const words = found.name.trim().split(/\s+/);
+  return { code: found.code, name: words.slice(0, 2).join(" ") };
+}
 
 // Imagen de vista previa (1200x630) de cada tienda y de cada producto al compartir su enlace, con lo importante en el cuadrado
 // del centro para los estados de WhatsApp (lib/ogImage.js). Las páginas para rastreadores (título, descripción, datos
@@ -29,7 +40,8 @@ export async function renderStoreOgImageJpg(req, res) {
   const slug = await resolveVendorSlug(req.params.slug);
   // ?punto=: la tarjeta del enlace compartido desde un punto de venta (o desde "Todos").
   const requested = typeof req.query.punto === "string" ? req.query.punto.slice(0, 40) : "";
-  const cacheKey = requested ? `${slug}?${requested}` : slug;
+  const agentParam = typeof req.query.agente === "string" ? req.query.agente.slice(0, 20) : "";
+  const cacheKey = `${requested ? `${slug}?${requested}` : slug}${agentParam ? `#${agentParam}` : ""}`;
   const cached = imageCache.get(cacheKey);
   let png = cached && cached.expires > Date.now() ? cached.png : null;
 
@@ -54,7 +66,9 @@ export async function renderStoreOgImageJpg(req, res) {
     // Solo el logo subido a /uploads/vendor-branding, leído del disco. La ruta es pública y logoUrl lo escribe la tienda:
     // el servidor nunca descarga una dirección elegida por ella (auditoría run-2). Un logo externo deja la imagen sin logo.
     const logoUrl = brandingLogoDiskPath(vendor.logoUrl);
+    const agent = agentParam ? await sharedAgent(vendor.id, agentParam) : null;
     png = await renderStoreOgImage({
+      agent,
       id: vendor.id,
       companyName: vendor.companyName,
       color: vendor.color,
@@ -72,7 +86,7 @@ export async function renderStoreOgImageJpg(req, res) {
     });
     if (imageCache.size >= IMAGE_CACHE_MAX) imageCache.delete(imageCache.keys().next().value);
     // Un ?punto= que no corresponde a nada da la imagen general y no ocupa sitio en la memoria.
-    if (!requested || selection) imageCache.set(cacheKey, { png, expires: Date.now() + IMAGE_TTL_MS });
+    if ((!requested || selection) && (!agentParam || agent)) imageCache.set(cacheKey, { png, expires: Date.now() + IMAGE_TTL_MS });
   }
 
   // JPEG como la del producto: sin canal transparente y más liviana, que es lo que WhatsApp lee mejor para la vista
@@ -106,7 +120,8 @@ export async function renderProductOgImageJpg(req, res) {
   const vendorSlug = await resolveVendorSlug(req.params.vendorSlug);
   // ?punto=: la tarjeta del enlace compartido desde un punto de venta, con su precio y sus existencias.
   const requested = typeof req.query.punto === "string" ? req.query.punto.slice(0, 40) : "";
-  const key = `${vendorSlug}/${req.params.productSlug}${requested ? `?${requested}` : ""}`;
+  const agentParam = typeof req.query.agente === "string" ? req.query.agente.slice(0, 20) : "";
+  const key = `${vendorSlug}/${req.params.productSlug}${requested ? `?${requested}` : ""}${agentParam ? `#${agentParam}` : ""}`;
   const cached = productImageCache.get(key);
   let jpg = cached && cached.expires > Date.now() ? cached.jpg : null;
 
@@ -146,7 +161,9 @@ export async function renderProductOgImageJpg(req, res) {
     const price = Number(shown.price);
     const old = shown.oldPrice ? Number(shown.oldPrice) : null;
     const hasDiscount = old && old > price;
+    const agent = agentParam ? await sharedAgent(v.id, agentParam) : null;
     jpg = await renderProductOgImage({
+      agent,
       name: product.name,
       priceText: money(price, shown.currency),
       oldPriceText: hasDiscount ? money(old, shown.currency) : null,
@@ -173,7 +190,7 @@ export async function renderProductOgImageJpg(req, res) {
     });
     if (productImageCache.size >= IMAGE_CACHE_MAX) productImageCache.delete(productImageCache.keys().next().value);
     // Un ?punto= que no corresponde a nada da la imagen general y no ocupa sitio en la memoria.
-    if (!requested || point) productImageCache.set(key, { jpg, expires: Date.now() + IMAGE_TTL_MS });
+    if ((!requested || point) && (!agentParam || agent)) productImageCache.set(key, { jpg, expires: Date.now() + IMAGE_TTL_MS });
   }
 
   res.set({ "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=600" });

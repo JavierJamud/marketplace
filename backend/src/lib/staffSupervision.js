@@ -6,6 +6,7 @@ import { prisma } from "./prisma.js";
 // Avisos que son solo del dueño: ni el equipo los ve en su campana ni le llegan al teléfono.
 export const OWNER_ONLY_NOTIFICATION_TYPES = [
   "STAFF_REVIEW_REQUEST", "STAFF_JOINED", "AGENT_ORDER_PENDING", "STAFF_PAYOUT_REQUEST", "WALLET_TAMPERED", "STAFF_ACTIVITY",
+  "AGENT_REQUEST", "AGENT_PAYOUT_REQUEST",
 ];
 
 // Acciones que avisan al dueño: título corto y, si hace falta, una condición sobre lo que se hizo.

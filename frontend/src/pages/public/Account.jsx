@@ -138,6 +138,11 @@ const SHELL_COPY = {
     subtitle: "Mira cómo usa tu sitio la API de Baznova: solicitudes, errores, credencial, cuotas y planes.",
     showStats: false,
   },
+  agent: {
+    headline: "Panel del agente de ventas",
+    subtitle: "Mira tus tiendas, tus comisiones y los productos que puedes compartir.",
+    showStats: false,
+  },
   admin: {
     headline: "Panel de administración",
     subtitle: "Acceso exclusivo para el equipo. Inicia sesión con tu cuenta de administrador.",
@@ -249,7 +254,7 @@ function RegisterAppStep({ onDone }) {
 // Nunca se muestra el formulario de ingreso con una sesión abierta (una sola sesión por navegador): se dice qué cuenta está
 // abierta y se ofrece ir a su panel o cerrarla para entrar con la otra. Cliente y vendedor son cuentas separadas.
 function ActiveSessionNotice({ user, mode, onLogout }) {
-  const wanted = mode === "vendor" ? "vendedor" : mode === "admin" ? "administrador" : mode === "partner" ? "socio" : "cliente";
+  const wanted = mode === "vendor" ? "vendedor" : mode === "admin" ? "administrador" : mode === "partner" ? "socio" : mode === "agent" ? "agente de ventas" : "cliente";
   return (
     <div className="animate-step-in">
       <h1 className="mb-2 text-headline-md text-on-surface">Ya tienes una sesión abierta</h1>
@@ -515,12 +520,12 @@ export default function Account({ mode = "customer" }) {
     const key = searchParams.get("plan");
     return key && PLAN_KEY_PATTERN.test(key) ? key : null;
   });
-  const canRegister = mode !== "admin" && mode !== "partner";
+  const canRegister = mode !== "admin" && mode !== "partner" && mode !== "agent";
 
   // "login" | "register" | "register-verify" | "forgot-email" | "forgot-code" | "forgot-newpass" | "two-factor"
   // Si la pestaña se recargó mientras la persona buscaba el código en su correo, se vuelve directo a ese paso.
   const [pending2fa] = useState(() => readPending2fa(mode));
-  const [view, setView] = useState(pending2fa ? "two-factor" : mode === "admin" || mode === "partner" ? "login" : searchParams.get("tab") === "registro" ? "register" : "login");
+  const [view, setView] = useState(pending2fa ? "two-factor" : mode === "admin" || mode === "partner" || mode === "agent" ? "login" : searchParams.get("tab") === "registro" ? "register" : "login");
   // Ya eligió cómo crear su cuenta (AccountTypePicker): por los botones "Crear mi tienda" / "Abrir tienda" del sitio (llegan
   // a /vendedor/ingresar?tab=registro, la intención ya es clara) o por ?como= al pasar de una pantalla a la otra.
   const [typeChosen, setTypeChosen] = useState(() => !!searchParams.get("como") || (mode === "vendor" && searchParams.get("tab") === "registro"));
@@ -699,6 +704,7 @@ export default function Account({ mode = "customer" }) {
   function roleAllowedForMode(role) {
     if (mode === "admin") return role === "ADMIN";
     if (mode === "partner") return role === "PARTNER";
+    if (mode === "agent") return role === "SALES_AGENT";
     if (mode === "vendor") return role === "VENDOR" || role === "VENDOR_STAFF";
     return role === "CUSTOMER";
   }
@@ -727,7 +733,7 @@ export default function Account({ mode = "customer" }) {
   }
 
   function panelRoleForMode() {
-    return mode === "admin" ? "ADMIN" : mode === "vendor" ? "VENDOR" : mode === "partner" ? "PARTNER" : "CUSTOMER";
+    return mode === "admin" ? "ADMIN" : mode === "vendor" ? "VENDOR" : mode === "partner" ? "PARTNER" : mode === "agent" ? "SALES_AGENT" : "CUSTOMER";
   }
 
   async function handleLogin(e) {
@@ -1555,11 +1561,13 @@ export default function Account({ mode = "customer" }) {
         {isLogin ? (
           <>
             <h1 className="mb-1 text-headline-md text-on-surface">
-              {mode === "admin" ? "Acceso de administrador" : mode === "partner" ? "Acceso de socios" : mode === "vendor" ? "Entrar a mi tienda" : "Entrar como cliente"}
+              {mode === "admin" ? "Acceso de administrador" : mode === "partner" ? "Acceso de socios" : mode === "agent" ? "Entrar como agente de ventas" : mode === "vendor" ? "Entrar a mi tienda" : "Entrar como cliente"}
             </h1>
             <p className="mb-6 text-body-md text-on-surface-variant">
               {mode === "admin"
                 ? "Solo cuentas de administrador pueden entrar aquí."
+                : mode === "agent"
+                ? "Usa el correo y la contraseña de tu cuenta de agente de ventas."
                 : mode === "partner"
                 ? "Ingresa con tu cuenta de socio para ver el uso de tu API."
                 : mode === "vendor"
@@ -1596,6 +1604,11 @@ export default function Account({ mode = "customer" }) {
               </Button>
               {(mode === "customer" || mode === "vendor") && (
                 <p className="text-center text-label-sm text-on-surface-variant">Tu cuenta de cliente y tu cuenta de vendedor son distintas, aunque uses el mismo correo.</p>
+              )}
+              {mode === "agent" && (
+                <p className="text-center text-label-sm text-outline">
+                  ¿Aún no tienes cuenta de agente? <Link to="/agentes/registro" className="font-semibold text-tertiary-accent hover:underline">Crea tu cuenta</Link>
+                </p>
               )}
               {mode === "partner" && (
                 <p className="text-center text-label-sm text-outline">

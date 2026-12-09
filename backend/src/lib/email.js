@@ -41,6 +41,7 @@ import { fraudReportEvidenceRequestedEmail } from "../templates/fraudReportEvide
 import { fraudReportDismissedEmail } from "../templates/fraudReportDismissed.js";
 import { fraudReportSuspendedEmail } from "../templates/fraudReportSuspended.js";
 import { invoiceSignatureRequestEmail } from "../templates/invoiceSignatureRequest.js";
+import { agentRequestEmail, agentMembershipEmail, agentPayoutRequestEmail, agentPayoutResolvedEmail } from "../templates/agentProgram.js";
 import { agentOrderEmail, vendorStaffInviteEmail, vendorStaffReviewResolvedEmail, staffPayoutRequestEmail, staffPayoutResolvedEmail } from "../templates/vendorStaffInvite.js";
 import { lowStockAlertEmail } from "../templates/lowStockAlert.js";
 import { cashCloseReminderEmail } from "../templates/cashCloseReminder.js";
@@ -338,6 +339,41 @@ export async function sendInvoiceSignatureRequestEmail({ to, vendorId, ...data }
   const { subject, html } = await invoiceSignatureRequestEmail(data);
   const result = await sendViaResend({ to, subject, html, fromName: data.vendorName });
   await logEmail({ vendorId, orderId: null, type: "INVOICE_SIGNATURE_REQUEST", to, subject, result });
+  return result;
+}
+
+// Programa de agentes de ventas: un agente pidió trabajar con la tienda (al correo de la tienda) y la tienda respondió (al agente).
+export async function sendAgentRequestEmail({ vendorId, agentName, agentCode, message }) {
+  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { companyName: true, email: true, user: { select: { email: true } } } });
+  const to = vendor?.email || vendor?.user?.email;
+  if (!to) return { ok: false, error: "La tienda no tiene correo" };
+  const { subject, html } = await agentRequestEmail({ vendorName: vendor.companyName, agentName, agentCode, message });
+  const result = await sendViaResend({ to, subject, html });
+  await logEmail({ vendorId, orderId: null, type: "AGENT_PROGRAM", to, subject, result });
+  return result;
+}
+
+export async function sendAgentPayoutRequestEmail({ vendorId, ...data }) {
+  const vendor = await prisma.vendor.findUnique({ where: { id: vendorId }, select: { companyName: true, email: true, user: { select: { email: true } } } });
+  const to = vendor?.email || vendor?.user?.email;
+  if (!to) return { ok: false, error: "La tienda no tiene correo" };
+  const { subject, html } = await agentPayoutRequestEmail({ vendorName: vendor.companyName, ...data });
+  const result = await sendViaResend({ to, subject, html });
+  await logEmail({ vendorId, orderId: null, type: "AGENT_PROGRAM", to, subject, result });
+  return result;
+}
+
+export async function sendAgentPayoutResolvedEmail(user, data) {
+  const { subject, html } = await agentPayoutResolvedEmail(user, data);
+  const result = await sendViaResend({ to: user.email, subject, html });
+  await logEmail({ vendorId: null, orderId: null, type: "AGENT_PROGRAM", to: user.email, subject, result });
+  return result;
+}
+
+export async function sendAgentMembershipEmail(user, data) {
+  const { subject, html } = await agentMembershipEmail(user, data);
+  const result = await sendViaResend({ to: user.email, subject, html });
+  await logEmail({ vendorId: null, orderId: null, type: "AGENT_PROGRAM", to: user.email, subject, result });
   return result;
 }
 
