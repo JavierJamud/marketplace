@@ -1061,32 +1061,21 @@ export default function Checkout() {
               />
             </div>
 
+            {/* El botón siempre se puede tocar: si falta algo, avisa qué es y lleva al primer campo pendiente. */}
             <button
-              onClick={() => placeOrder.mutate()}
-              disabled={!allFieldsFilled || placeOrder.isPending}
-              aria-describedby={allFieldsFilled ? undefined : "co-faltan"}
+              onClick={() => {
+                if (!allFieldsFilled) {
+                  toast.error(`Falta: ${missing[0][1]}${missing.length > 1 ? ` (y ${missing.length - 1} más)` : ""}.`);
+                  goToField(missing[0][0]);
+                  return;
+                }
+                placeOrder.mutate();
+              }}
+              disabled={placeOrder.isPending}
               className="w-full h-12 rounded-xl bg-secondary-container text-label-lg font-bold text-on-secondary-container shadow-md hover:bg-secondary-container/90 disabled:opacity-40 transition-all"
             >
               {placeOrder.isPending ? "Confirmando pedido..." : "Confirmar pedido"}
             </button>
-            {!allFieldsFilled && (
-              <div id="co-faltan" className="mt-3">
-                <p className="text-center text-[13px] text-on-surface-variant">Para confirmar te falta:</p>
-                <ul className="mt-1.5 flex flex-wrap justify-center gap-2">
-                  {missing.map(([id, text]) => (
-                    <li key={id}>
-                      <button
-                        type="button"
-                        onClick={() => goToField(id)}
-                        className="min-h-11 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 text-[13px] font-semibold text-on-surface hover:border-tertiary-accent"
-                      >
-                        {text}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
           </div>
         </div>
       </div>
