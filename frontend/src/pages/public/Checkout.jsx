@@ -22,6 +22,7 @@ import { PhoneInput } from "../../components/ui/PhoneInput.jsx";
 import { ID_TYPE_LABEL, isValidId } from "../../lib/idDocument.js";
 import { IdentityFields, InvoiceDataNotice } from "../../components/checkout/IdentityFields.jsx";
 import { ComboSelect } from "../../components/ui/ComboSelect.jsx";
+import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { LoyaltyBox, useCheckoutLoyalty } from "../../components/checkout/LoyaltyBox.jsx";
 import { AgentCodeField } from "../../components/checkout/AgentCodeField.jsx";
 import { clientInfo } from "../../lib/clientInfo.js";
@@ -102,6 +103,8 @@ export default function Checkout() {
   const [done, setDone] = useState(false);
   const [confirmedInfo, setConfirmedInfo] = useState(null);
   const [pay, setPay] = useState("cod");
+  const [payOpen, setPayOpen] = useState(false);
+  const [codesOpen, setCodesOpen] = useState(false);
   const [selectedCountryId, setSelectedCountryId] = useState("");
   // Bloque 232 (pedido explícito — "si la tienda tiene códigos de ofertas
   // generados debe aparecer al cliente completar el pedido un input para
@@ -268,6 +271,7 @@ export default function Checkout() {
   }, [covered, vendorProvincesForCountry]);
 
   const discountSubtotal = singleCurrencySubtotal(items);
+  const showCodes = codesOpen || !!discount || !!agent;
   const applyDiscount = useMutation({
     mutationFn: () => validateDiscount({ vendorId, code: codeInput.trim(), items, pointId: point?.pointId }),
     onSuccess: (applied) => {
@@ -732,26 +736,9 @@ export default function Checkout() {
             </div>
 
             {/* Quién recibe: por defecto la misma persona; si es otra, su nombre y teléfono para que la tienda coordine la entrega. */}
-            <fieldset className="mb-4 rounded-xl border border-surface-container-high p-3">
-              <legend className="px-1 text-[13px] font-bold text-on-surface">¿Quién recibe el pedido?</legend>
+            <div className="mb-4">
+              <p className="mb-1.5 text-[13px] font-bold text-on-surface">{form.forSomeoneElse ? "Datos de quien recibe" : "Tu documento"}</p>
               <InvoiceDataNotice forOther={form.forSomeoneElse} />
-              <div role="radiogroup" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {[
-                  [false, "Lo recibo yo"],
-                  [true, "Otra persona"],
-                ].map(([value, text]) => (
-                  <button
-                    key={text}
-                    type="button"
-                    role="radio"
-                    aria-checked={form.forSomeoneElse === value}
-                    onClick={() => setForm((f) => ({ ...f, forSomeoneElse: value }))}
-                    className={`min-h-11 rounded-lg border-2 px-3 text-left text-[13.5px] font-semibold ${form.forSomeoneElse === value ? "border-primary bg-primary/[0.04] text-on-surface" : "border-outline-variant text-on-surface-variant"}`}
-                  >
-                    {text}
-                  </button>
-                ))}
-              </div>
               {form.forSomeoneElse && (
                 <div className="mt-3 flex flex-col gap-3">
                   <input
@@ -775,7 +762,12 @@ export default function Checkout() {
                   <IdentityFields id="co-documento" who="tu" type={form.idType} number={form.idNumber} onChange={({ type, number }) => setForm((f) => ({ ...f, idType: type, idNumber: number }))} />
                 </div>
               )}
-            </fieldset>
+              {/* Casi todos reciben ellos mismos: la otra persona se activa solo si hace falta. */}
+              <div className="mt-2 flex items-center justify-between gap-3 border-t border-surface-container-high pt-1">
+                <span id="co-otra-persona" className="text-[13.5px] text-on-surface">Lo recibe otra persona</span>
+                <ToggleSwitch isActive={form.forSomeoneElse} label="Lo recibe otra persona" onToggle={() => setForm((f) => ({ ...f, forSomeoneElse: !f.forSomeoneElse }))} />
+              </div>
+            </div>
 
             {vendor?.deliveryPausedAt && !pickup && (
               <div id="co-pausa" role="alert" tabIndex={-1} className="mb-4 rounded-xl border border-error/30 bg-error/[0.06] p-3.5 text-[13.5px] text-on-surface">
@@ -813,8 +805,12 @@ export default function Checkout() {
             )}
 
             {/* Dónde se entrega: solo los lugares donde reparte la tienda (tu contacto puede ser de cualquier país). */}
-            {!pickup && <p className="mb-2 text-[13px] font-bold text-on-surface">Dónde se entrega</p>}
-            {!pickup && <p className="mb-2 text-[12px] text-outline">Solo aparecen los lugares donde {point ? point.name : vendorName || "la tienda"} hace entregas.</p>}
+            {!pickup && (
+              <p className="mb-2 text-[13px] font-bold text-on-surface">
+                Dónde se entrega
+                {vendorCountries.length === 1 && <span className="font-normal text-on-surface-variant"> · {vendorCountries[0].name}</span>}
+              </p>
+            )}
             <div className={pickup ? "hidden" : "mb-3 flex flex-col gap-3"}>
               {/* Country Selector */}
               {vendorCountries.length > 1 ? (
@@ -836,13 +832,7 @@ export default function Checkout() {
                     ))}
                   </select>
                 </div>
-              ) : vendorCountries.length === 1 ? (
-                <div className="flex h-11 items-center gap-2 rounded border border-outline-variant bg-surface-container px-3.5 text-body-md text-on-surface-variant">
-                  <Globe2 className="h-4 w-4 text-tertiary-accent" />
-                  {vendorCountries[0].name}
-                  <span className="ml-auto text-[11.5px] text-outline">País de entrega</span>
-                </div>
-              ) : null /* Sin país resuelto no se inventa uno: la lista de abajo ya trae provincias y estados con su tipo. */}
+              ) : null /* Con un solo país va en el título; sin país resuelto no se inventa uno: la lista de abajo ya trae provincias y estados con su tipo. */}
 
               {/* State / Province & Municipality inputs */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -933,11 +923,28 @@ export default function Checkout() {
             <p className="mb-4 text-[12.5px] text-outline">
               No se cobra nada aquí: se arregla directo con la tienda. {siteName} nunca procesa ni recibe pagos.
             </p>
-            <div className="flex flex-col gap-3">
+            {/* Con la forma ya elegida se ve una sola línea; la lista completa se abre con "Cambiar" (y no sale si la tienda ofrece una sola). */}
+            {!payOpen && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-surface-container-high px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-body-md font-bold text-on-surface">{payOptions.find((p) => p.id === pay)?.title}</div>
+                  <div className="text-body-sm text-outline">{payOptions.find((p) => p.id === pay)?.sub}</div>
+                </div>
+                {payOptions.length > 1 && (
+                  <button type="button" onClick={() => setPayOpen(true)} className="min-h-11 flex-shrink-0 rounded-full px-3 text-[13px] font-bold text-tertiary-accent hover:underline">
+                    Cambiar
+                  </button>
+                )}
+              </div>
+            )}
+            <div className={payOpen ? "flex flex-col gap-3" : "hidden"}>
               {payOptions.map((pm) => (
                 <label
                   key={pm.id}
-                  onClick={() => setPay(pm.id)}
+                  onClick={() => {
+                    setPay(pm.id);
+                    setPayOpen(false);
+                  }}
                   className={`flex cursor-pointer items-center gap-3 rounded-lg p-4 transition-all ${
                     pay === pm.id
                       ? "border-2 border-secondary-container bg-secondary-container/5"
@@ -956,8 +963,9 @@ export default function Checkout() {
         </div>
 
         {/* Order Summary Right Pane */}
-        <div className="md:col-span-5">
-          <div className="rounded-xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
+        {/* En pantallas grandes el resumen se queda a la vista mientras se baja por el formulario; si es más alto que la pantalla, se desliza solo. */}
+        <div className="md:sticky md:top-24 md:col-span-5 md:self-start">
+          <div className="rounded-xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm md:max-h-[calc(100vh-7rem)] md:overflow-y-auto">
             <h2 className="mb-4 text-title-lg font-bold text-on-surface">Resumen del pedido</h2>
             <div className="mb-4 flex flex-col gap-3 max-h-[300px] overflow-y-auto pr-1">
               {items.map((item) => {
@@ -987,8 +995,14 @@ export default function Checkout() {
                 cliente que llega directo a /checkout también pueda aplicar
                 un código sin tener que volver a la página del carrito. */}
             <CartOfferList className="mb-3" />
-            <AgentCodeField vendorId={vendorId} value={agent} onChange={setAgent} className="mb-3" />
-            {(discount || discountSubtotal != null) &&
+            {/* Los códigos (oferta y agente) no le sirven a todos: quedan tras un enlace y se abren solos si ya hay uno aplicado. */}
+            {!showCodes && (
+              <button type="button" onClick={() => setCodesOpen(true)} className="mb-3 min-h-11 text-[13px] font-bold text-tertiary-accent hover:underline">
+                ¿Tienes un código?
+              </button>
+            )}
+            {showCodes && <AgentCodeField vendorId={vendorId} value={agent} onChange={setAgent} className="mb-3" />}
+            {showCodes && (discount || discountSubtotal != null) &&
               (discount ? (
                 <div className="mb-3 flex items-center justify-between rounded-md bg-verified/10 px-3 py-2 text-[12.5px] font-semibold text-verified-dark">
                   <span className="flex items-center gap-1.5">

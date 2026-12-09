@@ -8,17 +8,19 @@ export function IdentityFields({ id, who, type, number, onChange }) {
   const mine = who === "tu";
   return (
     <div className="grid gap-2">
-      <div role="radiogroup" aria-label={`Tipo de documento ${mine ? "tuyo" : "de quien recibe"}`} className="grid gap-1.5">
+      {/* El tipo se elige en una lista: son tres opciones y casi todos usan la primera. */}
+      <select
+        aria-label={`Tipo de documento ${mine ? "tuyo" : "de quien recibe"}`}
+        value={type}
+        onChange={(e) => onChange({ type: e.target.value, number: "" })}
+        className="h-11 w-full rounded border border-outline-variant bg-surface-container-lowest px-2.5 text-body-md outline-none focus:border-tertiary-accent"
+      >
         {ID_TYPES.map((t) => (
-          <label
-            key={t.id}
-            className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded border px-3 text-body-md ${type === t.id ? "border-tertiary-accent bg-tertiary-accent/5 font-semibold" : "border-outline-variant bg-surface-container-lowest"}`}
-          >
-            <input type="radio" name={`${id}-tipo`} value={t.id} checked={type === t.id} onChange={() => onChange({ type: t.id, number: "" })} className="h-4 w-4 accent-tertiary-accent" />
+          <option key={t.id} value={t.id}>
             {t.label}
-          </label>
+          </option>
         ))}
-      </div>
+      </select>
       <input
         id={id}
         aria-label={`Número de documento ${mine ? "tuyo" : "de quien recibe"}`}
@@ -44,25 +46,31 @@ export function InvoiceDataNotice({ forOther, staff = false }) {
     : staff
       ? ["Nombre y apellidos completos del cliente", "Su teléfono", "Su carné de identidad o pasaporte"]
       : ["Tu nombre y apellidos completos", "Tu teléfono", "Tu carné de identidad o pasaporte"];
+  // Una línea a la vista; el detalle legal queda dentro de un desplegable para el que lo quiera leer.
+  const short = forOther
+    ? "La factura sale a nombre de quien recibe: sus datos deben coincidir con su documento."
+    : staff
+      ? "La factura sale con los datos del cliente: deben coincidir con su documento."
+      : "La factura sale con estos datos: deben coincidir con tu documento de identidad.";
   return (
-    <aside className="mb-3 rounded-xl border border-tertiary-accent/30 bg-tertiary-accent/[0.06] p-3" aria-label="Datos de la factura">
-      <p className="flex items-center gap-1.5 text-[13px] font-bold text-on-surface">
-        <ShieldCheck className="h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" /> {staff ? "Datos de la factura" : "Datos de tu factura"}
+    <aside className="mb-3 rounded-xl border border-tertiary-accent/30 bg-tertiary-accent/[0.06] px-3 py-2.5" aria-label="Datos de la factura">
+      <p className="flex items-start gap-1.5 text-[12.5px] leading-[18px] text-on-surface">
+        <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-tertiary-accent" aria-hidden="true" /> <span>{short}</span>
       </p>
-      <p className="mt-1 text-[12.5px] leading-[18px] text-on-surface-variant">
-        {forOther ? "Como recibe otra persona, la factura sale a su nombre. Hacen falta:" : staff ? "La factura sale con estos datos del cliente. Hacen falta:" : "La tienda te hace la factura con estos datos. Hacen falta:"}
-      </p>
-      <ul className="mt-1 list-disc pl-5 text-[12.5px] leading-[18px] text-on-surface">
-        {items.map((t) => (
-          <li key={t}>{t}</li>
-        ))}
-      </ul>
-      <p className="mt-1.5 text-[12.5px] font-semibold leading-[18px] text-on-surface">
-        {forOther ? "Tienen que coincidir con el documento de identidad de esa persona. " : staff ? "Tienen que coincidir con el documento de identidad del cliente. " : "Tienen que coincidir con tu documento de identidad. "}
-        <span className="font-normal text-on-surface-variant">
+      <details className="group mt-1 pl-[22px]">
+        <summary className="inline-flex min-h-8 cursor-pointer list-none items-center text-[12.5px] font-semibold text-tertiary-accent hover:underline [&::-webkit-details-marker]:hidden">
+          <span className="group-open:hidden">Ver qué se pide y por qué</span>
+          <span className="hidden group-open:inline">Ocultar</span>
+        </summary>
+        <ul className="list-disc pl-5 text-[12.5px] leading-[18px] text-on-surface">
+          {items.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+        <p className="mt-1.5 text-[12.5px] leading-[18px] text-on-surface-variant">
           Se usan en la factura y como constancia legal de que esos productos son de quien los recibe, en el punto de venta, la zona o el país donde se entreguen. Pueden ser verificados al entregar.
-        </span>
-      </p>
+        </p>
+      </details>
     </aside>
   );
 }
