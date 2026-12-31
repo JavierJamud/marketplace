@@ -10,7 +10,7 @@ import {
 import { digitsOf, normalizePhone, samePhone } from "../whatsapp/phone.js";
 import { BROADCAST_MAX, broadcastText, testText } from "../whatsapp/templates.js";
 
-// Admin → WhatsApp: vincular el número de la plataforma con un QR, ver el estado, ajustar qué se envía y a qué ritmo,
+// Admin → WhatsApp: vincular el número de la plataforma (con un código o un QR), ver el estado, ajustar qué se envía y a qué ritmo,
 // y revisar el historial. Este controlador solo lee y escribe la base de datos: la conexión la lleva el proceso aparte
 // (src/whatsapp/worker.js), que mira la fila de WhatsappSession cada 2 segundos.
 
@@ -42,6 +42,8 @@ export async function getWhatsappStatus(req, res) {
     status: session.status,
     desired: session.desired,
     qr: session.status === "QR" ? session.qr : null,
+    pairCode: session.status === "CODE" ? session.pairCode : null,
+    pairPhone: session.status === "CODE" ? session.pairPhone : null,
     qrAt: session.qrAt,
     phone: session.phone,
     pushName: session.pushName,
@@ -61,17 +63,26 @@ export async function getWhatsappStatus(req, res) {
   });
 }
 
-// Pide el QR. El proceso de WhatsApp lo genera en unos segundos y la página lo muestra.
+const linkSchema = z.object({ phone: z.string().trim().max(20).optional() });
+
+// Pide vincular: con `phone`, WhatsApp da un código para escribir en ese teléfono; sin él, un QR. El proceso de WhatsApp lo
+// consigue en unos segundos y la página lo muestra.
 export async function linkWhatsapp(req, res) {
+  const { phone } = linkSchema.parse(req.body ?? {});
+  const pairPhone = phone?.startsWith("+") ? normalizePhone(phone) : null;
+  if (phone && !pairPhone) throw new AppError("Escribe el número completo, con el código del país.", 400);
   const session = await getSession();
+  if (session.status === "CONNECTED" && session.desired === "ON") {
+    throw new AppError("Ya hay un número vinculado. Desvincúlalo antes de vincular otro.", 409);
+  }
   if (!workerAlive(session)) {
     throw new AppError("El proceso de WhatsApp no está en marcha en el servidor. Arráncalo (npm run whatsapp) y prueba de nuevo.", 409);
   }
-  await setSession({ desired: "ON", lastError: null, downAlertAt: null });
+  await setSession({ desired: "ON", lastError: null, downAlertAt: null, pairPhone, linkRequestedAt: new Date() });
   res.json({ ok: true });
 }
 
-// Cancela un enlace a medias (QR sin escanear o conexión que no termina de abrir).
+// Cancela un enlace a medias (QR o código sin usar, o conexión que no termina de abrir).
 export async function cancelWhatsappLink(req, res) {
   const session = await getSession();
   if (session.status === "CONNECTED") throw new AppError("El número ya está vinculado. Para quitarlo usa Desvincular.", 409);
@@ -87,7 +98,7 @@ export async function unlinkWhatsapp(req, res) {
     // Sin el proceso no se le puede avisar a WhatsApp: se borra la sesión guardada y el dispositivo queda en la lista
     // del teléfono hasta que se quite desde ahí.
     await prisma.whatsappAuthKey.deleteMany({});
-    await setSession({ status: "DISCONNECTED", desired: "OFF", qr: null, qrAt: null, phone: null, pushName: null, connectedAt: null, lastError: null });
+    await setSession({ status: "DISCONNECTED", desired: "OFF", qr: null, pairCode: null, qrAt: null, phone: null, pushName: null, connectedAt: null, lastError: null });
   }
   res.json({ ok: true });
 }

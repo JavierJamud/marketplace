@@ -1,5 +1,6 @@
 import { conditionSchemaUrl } from "./productCondition.js";
 import { api } from "./api.js";
+import { offerPolicySchema } from "./storePolicy.js";
 import { SITE_ORIGIN, DEFAULT_OG_IMAGE, seoClip } from "./seo.js";
 
 // Arma el SEO de una tienda y de un producto con sus datos reales: título con el nombre y el lugar, descripción, palabras
@@ -69,6 +70,9 @@ export function productSeo(product, siteName) {
     seoClip(product.description, 200) ||
     `${product.name} en ${vendor?.companyName ?? n}${place ? `, ${place}` : ""}. Precio, fotos y disponibilidad. Pídelo con pago contra entrega o por WhatsApp en ${n}.`;
 
+  // Reseñas con nota que se leen en la ficha. Igual que en el servidor (seoPages.controller.js).
+  const reviews = (product.reviews ?? []).filter((r) => r.rating && r.authorName).slice(0, 5);
+
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -78,7 +82,7 @@ export function productSeo(product, siteName) {
     ...(product.category?.name ? { category: product.category.name } : {}),
     brand: vendor?.companyName ? { "@type": "Brand", name: vendor.companyName } : undefined,
     offers: {
-      ...(range ? { "@type": "AggregateOffer", lowPrice: range.low, highPrice: range.high, offerCount: range.count } : { "@type": "Offer", price: Number(product.price) }),
+      ...(range ? { "@type": "AggregateOffer", lowPrice: range.low, highPrice: range.high, offerCount: range.count } : { "@type": "Offer", price: Number(product.price), ...offerPolicySchema({ product, vendor: vendor ?? {}, currency: product.currency || "CUP", points }) }),
       url: `${SITE_ORIGIN}${path}`,
       priceCurrency: product.currency || "CUP",
       availability: inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
@@ -86,6 +90,18 @@ export function productSeo(product, siteName) {
       seller: vendor?.companyName ? { "@type": "Organization", name: vendor.companyName } : undefined,
     },
     ...(product.reviewCount > 0 && product.rating ? { aggregateRating: { "@type": "AggregateRating", ratingValue: Number(product.rating), reviewCount: product.reviewCount } } : {}),
+    ...(reviews.length
+      ? {
+          review: reviews.map((r) => ({
+            "@type": "Review",
+            author: { "@type": "Person", name: r.authorName },
+            datePublished: String(r.createdAt).slice(0, 10),
+            reviewRating: { "@type": "Rating", ratingValue: r.rating, bestRating: 5, worstRating: 1 },
+            ...(r.title ? { name: r.title } : {}),
+            ...(r.comment ? { reviewBody: r.comment } : {}),
+          })),
+        }
+      : {}),
   };
 
   return {

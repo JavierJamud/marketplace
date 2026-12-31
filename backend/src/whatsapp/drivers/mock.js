@@ -4,6 +4,7 @@ import { digitsOf } from "../phone.js";
 
 // WhatsApp de mentira para probar en local sin vincular un teléfono (WHATSAPP_DRIVER=mock, nunca en producción).
 // - Muestra un QR falso y se "conecta" solo a los WHATSAPP_MOCK_SCAN_MS (6 s si no se indica).
+// - Con un número para vincular, da un código falso en vez del QR.
 // - Los números que terminan en 0000 no tienen WhatsApp. Los que terminan en 9999 fallan al enviar.
 // - Cada mensaje "enviado" se imprime completo en la consola del proceso.
 // - WHATSAPP_MOCK_INBOX: archivo de texto con líneas "+5355512345|BAJA" que simulan mensajes que llegan. Con
@@ -12,7 +13,7 @@ import { digitsOf } from "../phone.js";
 const LINKED_KEY = "mock-linked";
 const MOCK_PHONE = "+5350000001";
 
-export function createMockDriver({ onQr, onOpen, onText }) {
+export function createMockDriver({ onQr, onCode, onOpen, onText }) {
   const scanMs = Number(process.env.WHATSAPP_MOCK_SCAN_MS) || 6000;
   const inbox = process.env.WHATSAPP_MOCK_INBOX || "";
   let timers = [];
@@ -38,13 +39,14 @@ export function createMockDriver({ onQr, onOpen, onText }) {
     }, 1000));
   }
 
-  async function start() {
+  async function start({ pairPhone = null } = {}) {
     const linked = await prisma.whatsappAuthKey.findUnique({ where: { id: LINKED_KEY } });
     if (linked) {
       timers.push(setTimeout(open, 300));
       return;
     }
-    onQr(`MOCK-QR-${Date.now()}`);
+    if (pairPhone) onCode(`MOCK${String(Date.now()).slice(-4)}`);
+    else onQr(`MOCK-QR-${Date.now()}`);
     timers.push(setTimeout(async () => {
       await prisma.whatsappAuthKey.upsert({ where: { id: LINKED_KEY }, create: { id: LINKED_KEY, value: "1" }, update: {} });
       open();

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StorePolicyList } from "../../components/StorePolicies.jsx";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, MessageCircle, Store, MapPin, CreditCard, Package, XCircle, Check, RefreshCw } from "lucide-react";
@@ -293,6 +294,14 @@ function OrderResult({ order, updatedAt, refreshing }) {
             </div>
           </dl>
         </section>
+
+        {order.storePolicy && (
+          <section className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-5 sm:p-6">
+            <h2 className="mb-1 text-title-md font-bold text-on-surface">Condiciones de tu pedido</h2>
+            <p className="mb-3 text-[13px] text-on-surface-variant">Las que tenía la tienda el día que pediste.</p>
+            <StorePolicyList policy={order.storePolicy} storeName={order.store.name} />
+          </section>
+        )}
       </div>
     </div>
   );

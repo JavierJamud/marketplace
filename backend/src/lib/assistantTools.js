@@ -864,6 +864,7 @@ export const LINKS_BY_SCOPE = {
     "/vendedor/verificacion": "Verificación y plan",
     "/vendedor/configuracion": "Configuración › General",
     "/vendedor/configuracion?tab=cobertura": "Configuración › Cobertura y visibilidad",
+    "/vendedor/configuracion?tab=politicas": "Configuración › Entregas y políticas (plazos, devoluciones, reembolsos y garantía)",
     "/vendedor/configuracion?tab=facturacion": "Configuración › Facturación",
     "/vendedor/configuracion?tab=seguridad": "Configuración › Seguridad",
     "/vendedor/configuracion?tab=equipo": "Configuración › Equipo y caja",

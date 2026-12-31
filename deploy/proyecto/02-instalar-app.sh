@@ -203,6 +203,19 @@ cat > /etc/nginx/conf.d/10-baznova-tiempos.conf <<'TIEMPOS'
 log_format baznova_tiempos '$remote_addr - [$time_local] "$request" $status $body_bytes_sent rt=$request_time urt=$upstream_response_time cf=$http_cf_ray "$http_user_agent"';
 TIEMPOS
 
+# Qué recibe un buscador en cada dirección fija: el nombre de la página que arma la API (/og/pagina/...), "no-existe" para una
+# dirección que no es del sitio (404 de verdad) o vacío para que reciba la aplicación. Las personas siempre reciben la aplicación.
+# Al crear una ruta pública nueva en frontend/src/App.jsx hay que sumarla aquí.
+cat > /etc/nginx/conf.d/11-baznova-paginas-bots.conf <<'PAGINAS'
+map "$zeudin_es_bot:$request_uri" $baznova_pagina_bot {
+    default "";
+    "~^1:/(?<bz_pagina>tiendas|catalogo|mapa|ventas-rapidas|planes|faq|ayuda|contacto|terminos|privacidad|reembolsos)/?(\?.*)?$" $bz_pagina;
+    "~^1:/(agentes-de-ventas|api-socios|rastrear-pedido|carrito|checkout|cuenta|vender|vendedor|admin|socio|agente|index\.html)/?(\?.*)?$" "";
+    "~^1:/(ventas-rapidas|carrito-compartido|cuenta|mesa|correos|agentes|socios|vendedor|socio|admin|firmar|resena|caja|tienda|producto|api|assets)/[^?]" "";
+    "~^1:/[^?.]+(\?.*)?$" no-existe;
+}
+PAGINAS
+
 if [[ "$DOMINIO" =~ ^[0-9.]+$ ]]; then REDIR_WWW=""; else REDIR_WWW="if (\$host = www.$DOMINIO) { return 301 $URL_PUBLICA\$request_uri; }"; fi
 
 cat > $RAIZ/nginx.conf <<EOF
@@ -328,12 +341,13 @@ server {
     }
     location /producto/ {
         if (\$zeudin_es_bot) { rewrite ^/producto/([^/]+)/([^/]+)/?\$ /api/og/producto/\$1/\$2 last; }
+        if (\$zeudin_es_bot) { rewrite ^ /api/og/pagina/no-existe last; }
         try_files \$uri /index.html;
     }
 
     # Zonas privadas: se sirve la aplicación pero se pide a los buscadores que no las indexen. "caja" son las pantallas de la caja
     # (enlace secreto) y "correos" la baja de correos (enlace firmado): nunca deben aparecer en un buscador.
-    location ~ ^/(admin|vendedor|socio|cuenta|carrito|carrito-compartido|checkout|mesa|vender|caja|correos)(/|\$) {
+    location ~ ^/(admin|vendedor|socio|cuenta|carrito|carrito-compartido|checkout|mesa|vender|caja|correos|firmar|resena|agente|agentes)(/|\$) {
         add_header X-Robots-Tag "noindex, nofollow" always;
         add_header Cache-Control "no-cache";
         include $RAIZ/cabeceras-seguridad.conf;
@@ -367,6 +381,8 @@ server {
 
     # SPA de React: cualquier ruta cae en index.html (sin caché, para ver siempre la última versión)
     location / {
+        # Páginas fijas para los buscadores, con su título y su contenido (ver 11-baznova-paginas-bots.conf).
+        if (\$baznova_pagina_bot) { rewrite ^ /api/og/pagina/\$baznova_pagina_bot last; }
         # SSI: la portada recibe la precarga de su primera imagen (ver /api/hero-preload e index.html).
         ssi on;
         ssi_silent_errors on;           # si falla una inclusión, no se escribe ningún aviso dentro de la página

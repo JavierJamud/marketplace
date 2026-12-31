@@ -2,6 +2,7 @@ import { countsAsShopper, trackFunnel } from "../../lib/siteTraffic.js";
 import { useState, useMemo, useEffect } from "react";
 import { useShippingQuote } from "../../lib/useShippingQuote.js";
 import { itemsTotalsByCurrency, combineTotalsLabel, shippingRowText, lineShippingText } from "../../lib/shipping.js";
+import { StorePolicyDetails } from "../../components/StorePolicies.jsx";
 import { ShippingSummary } from "../../components/checkout/ShippingSummary.jsx";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1073,6 +1074,16 @@ export default function Checkout() {
                 totalLabel="Total estimado"
               />
             </div>
+
+            {vendor && (
+              <>
+                <StorePolicyDetails policy={vendor} storeName={vendor.companyName} label={`Entrega, devoluciones y garantía de ${vendor.companyName}`} className="mb-2" />
+                <p className="mb-3 text-[12px] leading-[18px] text-on-surface-variant">
+                  Compras a {vendor.companyName}. Al confirmar aceptas sus condiciones y los{" "}
+                  <Link to="/terminos" target="_blank" className="font-semibold text-tertiary-accent underline">Términos de {siteName}</Link>.
+                </p>
+              </>
+            )}
 
             {/* El botón siempre se puede tocar: si falta algo, avisa qué es y lleva al primer campo pendiente. */}
             <button

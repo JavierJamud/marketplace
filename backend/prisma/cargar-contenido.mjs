@@ -26,6 +26,7 @@ datos.WHATSAPP_NUMERO = String(datos.WHATSAPP ?? "").replace(/\D/g, "");
 const PAGINAS = [
   { slug: "terminos", file: "terminos.html", parte: "legal" },
   { slug: "privacidad", file: "privacidad.html", parte: "legal" },
+  { slug: "reembolsos", file: "reembolsos.html", parte: "legal" },
   { slug: "ayuda", file: "ayuda.html", parte: "ayuda" },
   { slug: "contacto", file: "contacto.html", parte: "contacto" },
 ];

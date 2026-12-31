@@ -1,7 +1,28 @@
 # Baznova: se permite indexar todo lo público (tiendas, productos, ayuda) y se excluyen las zonas privadas.
+# De /api/ se abre solo lo que una página pública necesita para verse completa (datos e imágenes). Los datos llevan
+# X-Robots-Tag: noindex, así que se leen pero no salen como resultados.
 User-agent: *
 Allow: /api/og/
 Allow: /api/sitemap.xml
+Allow: /api/business-categories
+Allow: /api/categories
+Allow: /api/customer-listings
+Allow: /api/faq
+Allow: /api/locations/
+Allow: /api/loyalty/vendors
+Allow: /api/offers/active
+Allow: /api/products
+Allow: /api/search
+Allow: /api/settings
+Allow: /api/static-pages/
+Allow: /api/vendors
+Allow: /api/uploads/customer-listings/
+Allow: /api/uploads/offers/
+Allow: /api/uploads/product-docs/
+Allow: /api/uploads/products/
+Allow: /api/uploads/reviews/
+Allow: /api/uploads/site/
+Allow: /api/uploads/vendor-branding/
 Disallow: /api/
 Disallow: /admin
 Disallow: /vendedor

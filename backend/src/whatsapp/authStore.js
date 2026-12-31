@@ -27,7 +27,10 @@ export async function dbAuthState(logger) {
   };
 
   const saved = await prisma.whatsappAuthKey.findUnique({ where: { id: "creds" } });
-  const creds = saved ? unpack(saved.value) : initAuthCreds();
+  const stored = saved ? unpack(saved.value) : null;
+  // Pedir un código guarda el número antes de que el teléfono lo acepte. Con esas credenciales a medias WhatsApp rechaza la
+  // conexión, así que un enlace sin terminar empieza de cero (`account` solo existe cuando el teléfono ya aceptó).
+  const creds = stored && !(stored.me && !stored.account) ? stored : initAuthCreds();
 
   const store = {
     async get(type, ids) {
@@ -71,7 +74,7 @@ export async function dbAuthState(logger) {
   };
 }
 
-// Borra la sesión guardada: la próxima conexión pide QR.
+// Borra la sesión guardada: la próxima conexión pide vincular de nuevo.
 export async function clearAuthState() {
   await prisma.whatsappAuthKey.deleteMany({});
 }

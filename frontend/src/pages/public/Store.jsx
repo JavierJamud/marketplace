@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ALL_POINTS } from "../../lib/storeLink.js";
+import { StorePolicyList } from "../../components/StorePolicies.jsx";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
 import { ShieldAlert, Star, Tag, Clock, Camera, Zap, X as XIcon, Globe } from "lucide-react";
@@ -934,6 +935,13 @@ export default function Store() {
           </div>
         </div>
       )}
+
+      <section id="condiciones" aria-labelledby="condiciones-tienda" className="container-app pt-11">
+        <h2 id="condiciones-tienda" className="mb-4 font-display text-title-lg text-on-surface">Entregas, devoluciones y garantía</h2>
+        <div className="max-w-[720px]">
+          <StorePolicyList policy={v} storeName={v.companyName} />
+        </div>
+      </section>
 
       {/* Programa de agentes de ventas: la solicitud llega a esta tienda (la página del programa lee ?tienda=). */}
       {v.acceptsAgents !== false && (

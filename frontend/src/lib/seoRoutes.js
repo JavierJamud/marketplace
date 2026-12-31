@@ -1,8 +1,9 @@
 // Título, descripción y palabras clave de las pantallas públicas fijas, escritos para lo que la gente busca en Google
 // (tiendas, productos, comida a domicilio y pago contra entrega en Cuba). Las pantallas de tienda y de producto arman los
 // suyos con sus datos reales (ver Store.jsx y Product.jsx).
+// Copia exacta en backend/src/lib/seoRoutes.js (páginas para los rastreadores): si cambias una, cambia la otra.
 
-export const NOINDEX_PREFIXES = ["/carrito", "/carrito-compartido", "/checkout", "/cuenta", "/vendedor", "/admin", "/socio", "/mesa", "/vender", "/firmar", "/agente", "/agentes"];
+export const NOINDEX_PREFIXES = ["/carrito", "/carrito-compartido", "/checkout", "/cuenta", "/vendedor", "/admin", "/socio", "/mesa", "/vender", "/firmar", "/resena", "/caja", "/correos", "/agente", "/agentes"];
 
 export function isNoindexPath(path) {
   return NOINDEX_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
@@ -75,7 +76,7 @@ export function staticSeoFor(path, siteName) {
     },
     "/reembolsos": {
       title: `Política de reembolso | ${n}`,
-      description: `Cuándo y cómo se devuelve lo que una tienda pagó por su plan en ${n}: pagos sin empezar, primeras 48 horas y meses prepagados.`,
+      description: `Cuándo y cómo se devuelve lo que una tienda pagó por su plan en ${n}: pagos sin empezar, primeras 48 horas y meses prepagados. Las compras las reembolsa cada tienda.`,
       keywords: ["política de reembolso", "reembolso de planes", "devolución"],
     },
     "/api-socios": {

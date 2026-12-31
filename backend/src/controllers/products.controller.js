@@ -3,7 +3,7 @@ import { staffSectionLevel } from "../middleware/requireVendorAccess.js";
 import { productSalesHistory } from "../lib/productSales.js";
 import { notifyRestock, nudgeShareProduct } from "../lib/growthNotices.js";
 import { z } from "zod";
-import { VENDOR_SHIPPING_SELECT } from "../lib/shippingSelect.js";
+import { VENDOR_POLICY_SELECT, VENDOR_SHIPPING_SELECT } from "../lib/shippingSelect.js";
 import { fixedShippingError } from "../lib/shipping.js";
 import { resolveVendorSlug } from "../lib/vendorSlug.js";
 import { resolveSessionUser } from "../middleware/auth.js";
@@ -544,6 +544,7 @@ export async function getProductBySlug(req, res) {
           // El chat de la tienda en la ficha muestra su logo, igual que en la página de la tienda (sin esto, solo el color).
           logoUrl: true,
           ...VENDOR_SHIPPING_SELECT,
+          ...VENDOR_POLICY_SELECT,
           orderDestination: true,
           locations: { include: { province: true, municipality: true }, take: 1 },
         },

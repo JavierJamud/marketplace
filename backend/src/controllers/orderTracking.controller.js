@@ -113,6 +113,8 @@ export async function trackOrder(req, res) {
         recipient: order.recipientName ?? null,
       },
       customerName: order.customerName ?? null,
+      // Condiciones de la tienda guardadas con el pedido (null en los anteriores o si la tienda no las indicó).
+      storePolicy: order.storePolicy ?? null,
       store: deleted
         ? { name: order.vendor.companyName, slug: null, logoUrl: null, color: null, whatsapp: null, email: null }
         : { name: order.vendor.companyName, slug: order.vendor.slug, logoUrl: order.vendor.logoUrl, color: order.vendor.color, whatsapp: order.vendor.whatsapp ?? null, email: order.vendor.email ?? null },

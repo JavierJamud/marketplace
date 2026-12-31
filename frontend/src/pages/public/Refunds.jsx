@@ -12,7 +12,7 @@ const DEFAULT_UPDATED = "diciembre de 2026";
 const buildSections = (siteName) => [
   {
     title: "1. Qué cubre esta política",
-    body: `Solo lo que una tienda paga a ${siteName} por su plan (uno o varios meses por adelantado). No cubre los pagos entre clientes y tiendas por sus pedidos: esos se coordinan directamente entre ellos.`,
+    body: `Solo lo que una tienda paga a ${siteName} por su plan (uno o varios meses por adelantado). Si compraste un producto en una tienda, el reembolso lo decide y lo paga esa tienda: sus condiciones están en su página, en cada producto y en el detalle de tu pedido.`,
   },
   {
     title: "2. Pago que todavía no empezó",

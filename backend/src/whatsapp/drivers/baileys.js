@@ -3,6 +3,7 @@ import makeWASocket, {
   isLidUser, isPnUser, jidDecode,
 } from "baileys";
 import { dbAuthState } from "../authStore.js";
+import { digitsOf } from "../phone.js";
 import { codeInText } from "../../services/whatsappVerify.service.js";
 
 // Conexión real con WhatsApp como "dispositivo vinculado" (lo mismo que WhatsApp Web), sin navegador.
@@ -21,7 +22,7 @@ function textOf(message) {
   return message?.conversation ?? message?.extendedTextMessage?.text ?? "";
 }
 
-export function createBaileysDriver({ onQr, onOpen, onClose, onText }) {
+export function createBaileysDriver({ onQr, onCode, onOpen, onClose, onText }) {
   let sock = null;
   // Cada conexión tiene su número: los eventos de una conexión ya cerrada se ignoran.
   let generation = 0;
@@ -37,8 +38,10 @@ export function createBaileysDriver({ onQr, onOpen, onClose, onText }) {
     return pn ? `+${jidDecode(pn)?.user}` : null;
   }
 
-  async function start() {
+  // Con `pairPhone`, WhatsApp da un código para escribir en el teléfono en vez del QR. Solo cuenta si no hay sesión guardada.
+  async function start({ pairPhone = null } = {}) {
     const mine = ++generation;
+    let codeAsked = false;
     const { state, saveCreds } = await dbAuthState(silent);
     // La versión de WhatsApp Web cambia seguido; si no se puede consultar, Baileys usa la que trae.
     const latest = await fetchLatestWaWebVersion().catch(() => null);
@@ -61,7 +64,15 @@ export function createBaileysDriver({ onQr, onOpen, onClose, onText }) {
 
     current.ev.on("connection.update", (update) => {
       if (mine !== generation) return;
-      if (update.qr) onQr(update.qr);
+      if (update.qr && !pairPhone) onQr(update.qr);
+      // El primer QR indica que WhatsApp ya espera un enlace: ahí se pide el código, uno por conexión. Si falla se cierra y
+      // el proceso reintenta.
+      if (update.qr && pairPhone && !codeAsked) {
+        codeAsked = true;
+        current.requestPairingCode(digitsOf(pairPhone))
+          .then((code) => { if (mine === generation) onCode(code); })
+          .catch((err) => current.end(err));
+      }
       if (update.connection === "open") {
         onOpen({ phone: `+${jidDecode(current.user?.id)?.user ?? ""}`, pushName: current.user?.name ?? null });
       }

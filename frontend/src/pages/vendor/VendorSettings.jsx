@@ -14,7 +14,7 @@ import { SalePointsCard } from "../../components/vendor/SalePointsCard.jsx";
 import { SALE_POINTS_KEY } from "../../lib/salePoints.js";
 import { SecurityCard } from "./VendorProfile.jsx";
 import { CashCloseSettingsPanel } from "./VendorUsers.jsx";
-import { Mail, Users, X, Plus, Trash2, Globe2, MapPin, FileText, Settings2, CheckCircle2, Wallet, ShieldCheck, MessageCircle, LayoutDashboard, Layers, Lock, Globe, Copy, QrCode, Clock } from "lucide-react";
+import { Mail, Users, X, Plus, Trash2, Globe2, MapPin, FileText, Settings2, CheckCircle2, Wallet, ShieldCheck, MessageCircle, LayoutDashboard, Layers, Lock, Globe, Copy, QrCode, Clock, Undo2 } from "lucide-react";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { QRCodeSVG } from "qrcode.react";
 import { checkoutChoices, storePaymentMethods, currencyCodesFor, currencyOption } from "../../lib/catalog.js";
@@ -22,6 +22,7 @@ import { ConfirmModal } from "../../components/ConfirmModal.jsx";
 import { useUnsavedGuard } from "../../lib/unsavedGuard.jsx";
 import { AiGenerateButton } from "../../components/AiGenerateButton.jsx";
 import { copyToClipboard } from "../../lib/clipboard.js";
+import { DeliveryTimeCard, POLICY_FORM, ReturnsCard, policyFormOf, policyPayload } from "../../components/vendor/StorePolicyCards.jsx";
 import { StoreShippingCard } from "../../components/vendor/ShippingFields.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
 import { EmailPreferencesCard } from "../../components/customer/EmailPreferencesCard.jsx";
@@ -135,6 +136,7 @@ function VendorShareLink({ slug, isPrivate }) {
 const SETTINGS_TABS = [
   { id: "general", label: "General", icon: Wallet },
   { id: "cobertura", label: "Cobertura y visibilidad", icon: Globe2 },
+  { id: "politicas", label: "Entregas y políticas", icon: Undo2 },
   { id: "facturacion", label: "Facturación y otros", icon: FileText },
   { id: "seguridad", label: "Seguridad", icon: ShieldCheck },
   { id: "equipo", label: "Equipo y caja", icon: Users },
@@ -166,6 +168,7 @@ export default function VendorSettings() {
     currency: "CUP",
     warrantyTerms: "",
     warrantyDefaultDays: "",
+    ...POLICY_FORM,
     isRestaurant: false,
     tableCount: "",
     menuPublic: true,
@@ -250,6 +253,7 @@ export default function VendorSettings() {
       currency: vendor.currency ?? "CUP",
       warrantyTerms: vendor.warrantyTerms ?? "",
       warrantyDefaultDays: vendor.warrantyDefaultDays != null ? String(vendor.warrantyDefaultDays) : "",
+      ...policyFormOf(vendor),
       isRestaurant: vendor.isRestaurant ?? false,
       tableCount: vendor.tableCount != null ? String(vendor.tableCount) : "",
       menuPublic: vendor.menuPublic ?? true,
@@ -291,6 +295,7 @@ export default function VendorSettings() {
           companyAddress: form.companyAddress.trim() || null,
           warrantyTerms: form.warrantyTerms.trim() || null,
           warrantyDefaultDays: form.warrantyDefaultDays === "" ? null : Number(form.warrantyDefaultDays),
+          ...policyPayload(form),
           tableCount: form.tableCount === "" ? undefined : Number(form.tableCount),
           storeShippingMode: form.storeShippingMode || null,
           storeShippingLocal: form.storeShippingMode === "FIXED" && form.storeShippingLocal !== "" ? Number(form.storeShippingLocal) : null,
@@ -1274,6 +1279,52 @@ export default function VendorSettings() {
         </>
       )}
 
+      {activeTab === "politicas" && (
+      <>
+      <p className="mb-4 max-w-[70ch] text-[13.5px] leading-5 text-on-surface-variant">
+        Tus clientes ven estas condiciones en tu tienda, en cada producto y antes de confirmar el pedido. Google también las usa para mostrar tus productos.
+        Cada pedido guarda las que tenías ese día, así que un cambio solo vale para los pedidos nuevos.
+      </p>
+      <DeliveryTimeCard form={form} setForm={setForm} errors={errors} />
+      <ReturnsCard form={form} setForm={setForm} errors={errors} />
+      {/* Garantías */}
+      <div className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
+        <div className="mb-1 flex items-center gap-2 text-[17px] font-bold leading-snug text-on-surface sm:text-title-lg">
+          <ShieldCheck className="h-5 w-5 text-tertiary-accent" /> Garantías
+        </div>
+        <p className="mb-4 text-[12.5px] text-outline">
+          Tu cliente las lee antes de comprar y en cada certificado que generes desde Pedidos. Para generar certificados tienes
+          que completar los dos campos.
+        </p>
+        <div className="flex flex-col gap-3">
+          <Input
+            label="Días de garantía por defecto"
+            type="number"
+            min={1}
+            value={form.warrantyDefaultDays}
+            onChange={(e) => setForm({ ...form, warrantyDefaultDays: e.target.value })}
+            placeholder="90"
+            error={errors.warrantyDefaultDays?.[0]}
+          />
+          <div>
+            <span className="mb-1.5 block text-label-md text-on-surface-variant">Términos y condiciones de garantía</span>
+            <AiGenerateButton
+              kind="warranty"
+              currentText={form.warrantyTerms}
+              onGenerated={(text) => setForm((f) => ({ ...f, warrantyTerms: text }))}
+            />
+            <textarea
+              value={form.warrantyTerms}
+              onChange={(e) => setForm({ ...form, warrantyTerms: e.target.value })}
+              rows={5}
+              placeholder="Ej.: la garantía cubre defectos de fabricación bajo uso normal. No cubre daños por mal uso, modificaciones no autorizadas ni desgaste natural. Para hacerla válida, presentar este certificado junto con el producto..."
+              className="w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3.5 text-[13px] outline-none focus:border-tertiary-accent"
+            />
+          </div>
+        </div>
+      </div>
+      </>
+      )}
       {activeTab === "facturacion" && (
         <>
       {/* Baja de las campañas a tiendas: el enlace de baja de esos correos manda aquí (EmailUnsubscribe.jsx). */}
@@ -1333,42 +1384,6 @@ export default function VendorSettings() {
             placeholder="Ej.: Calle 23 #456, Vedado, La Habana"
             disabled={vendor?.verificationStatus === "VERIFIED" && !!vendor?.companyAddress}
           />
-        </div>
-      </div>
-
-      {/* Garantías */}
-      <div className="mb-5 rounded-2xl border border-surface-container-high bg-surface-container-lowest p-6 shadow-sm">
-        <div className="mb-1 flex items-center gap-2 text-[17px] font-bold leading-snug text-on-surface sm:text-title-lg">
-          <ShieldCheck className="h-5 w-5 text-tertiary-accent" /> Garantías
-        </div>
-        <p className="mb-4 text-[12.5px] text-outline">
-          Se muestran a tus clientes en cada certificado de garantía que generes desde Pedidos. Mientras esta sección no
-          esté completa, no vas a poder generar ni enviar garantías.
-        </p>
-        <div className="flex flex-col gap-3">
-          <Input
-            label="Días de garantía por defecto"
-            type="number"
-            min={1}
-            value={form.warrantyDefaultDays}
-            onChange={(e) => setForm({ ...form, warrantyDefaultDays: e.target.value })}
-            placeholder="90"
-          />
-          <div>
-            <span className="mb-1.5 block text-label-md text-on-surface-variant">Términos y condiciones de garantía</span>
-            <AiGenerateButton
-              kind="warranty"
-              currentText={form.warrantyTerms}
-              onGenerated={(text) => setForm((f) => ({ ...f, warrantyTerms: text }))}
-            />
-            <textarea
-              value={form.warrantyTerms}
-              onChange={(e) => setForm({ ...form, warrantyTerms: e.target.value })}
-              rows={5}
-              placeholder="Ej.: la garantía cubre defectos de fabricación bajo uso normal. No cubre daños por mal uso, modificaciones no autorizadas ni desgaste natural. Para hacerla válida, presentar este certificado junto con el producto..."
-              className="w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3.5 text-[13px] outline-none focus:border-tertiary-accent"
-            />
-          </div>
         </div>
       </div>
 

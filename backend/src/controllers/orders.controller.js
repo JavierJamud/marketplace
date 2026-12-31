@@ -10,6 +10,7 @@ import { resolveSessionUser } from "../middleware/auth.js";
 import { activeCodes } from "../lib/catalog.js";
 import { withItemCurrencies } from "../lib/tableAccount.js";
 import { prisma } from "../lib/prisma.js";
+import { policySnapshot } from "../lib/storePolicy.js";
 import { releaseOrderUnits, sellOrderUnits } from "../lib/productUnits.js";
 import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
@@ -524,6 +525,8 @@ export async function placeOrder(data, { customerId, partnerId = null, idempoten
         loyaltyPointsRedeemed: redemption?.points ?? null,
         loyaltyDiscount: redemption?.discount ?? null,
         ...shippingData,
+        // Lo que la tienda tenía publicado al pedir: un cambio posterior no afecta a este pedido.
+        storePolicy: policySnapshot(vendor) ?? undefined,
         items: { create: orderItems },
       },
       include: {

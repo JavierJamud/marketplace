@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeSVG } from "qrcode.react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Smartphone } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Copy, Smartphone } from "lucide-react";
 import { api, getErrorMessage } from "../../lib/api.js";
 import toast from "../../lib/toast.jsx";
+import { copyToClipboard } from "../../lib/clipboard.js";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Input } from "../../components/ui/Input.jsx";
@@ -17,7 +18,7 @@ import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { StorePicker } from "../../components/admin/StorePicker.jsx";
 
 // Admin > WhatsApp. La conexión la lleva un proceso aparte en el servidor (npm run whatsapp); esta página solo pide
-// vincular o desvincular, muestra el QR que ese proceso genera y lee el historial de mensajes.
+// vincular o desvincular, muestra el código o el QR que ese proceso consigue y lee el historial de mensajes.
 
 const STATUS_KEY = ["admin-whatsapp"];
 const CARD = "rounded-2xl border border-surface-container-high bg-surface-container-lowest p-5 shadow-sm sm:p-6";
@@ -26,6 +27,7 @@ const H2 = "mb-1 text-[17px] font-bold leading-snug text-on-surface";
 const LAST_ERROR = {
   LOGGED_OUT: "La sesión se cerró desde el teléfono (Dispositivos vinculados). Vuelve a vincular para seguir enviando.",
   BLOCKED: "WhatsApp rechazó la conexión. El número puede estar bloqueado o restringido: revísalo en el teléfono antes de vincular de nuevo.",
+  QR_TIMEOUT: "Pasaron 5 minutos sin completar la vinculación. Vuelve a intentarlo.",
 };
 
 const MESSAGE_STATUS = [
@@ -63,7 +65,7 @@ const dateTime = (value) =>
 function useSessionAction(path, done) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.post(`/admin/whatsapp/${path}`).then((r) => r.data),
+    mutationFn: (body) => api.post(`/admin/whatsapp/${path}`, body).then((r) => r.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: STATUS_KEY });
       if (done) toast.success(done);
@@ -72,7 +74,57 @@ function useSessionAction(path, done) {
   });
 }
 
+// Vincular escribiendo un código en el teléfono: sirve también cuando el panel está abierto en ese mismo teléfono, donde el QR
+// no se puede escanear.
+function PhoneLinkForm({ link, disabled }) {
+  const [phone, setPhone] = useState("");
+  return (
+    <form
+      className="max-w-[420px]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (phone) link.mutate({ phone });
+      }}
+    >
+      <PhoneInput label="Número de WhatsApp de la plataforma" value={phone} onChange={setPhone} anyCountry />
+      <Button type="submit" className="mt-3 w-full sm:w-auto" disabled={disabled || !phone || link.isPending}>
+        {link.isPending && link.variables?.phone ? "Pidiendo el código..." : "Vincular con código"}
+      </Button>
+    </form>
+  );
+}
+
+function PairCode({ code, phone }) {
+  const copy = () =>
+    copyToClipboard(code).then(
+      () => toast.success("Código copiado"),
+      () => toast.error("No se pudo copiar. Escríbelo a mano."),
+    );
+  return (
+    <>
+      <p className="text-[13.5px] text-on-surface-variant">
+        Código para el <span className="font-semibold text-on-surface">{phone}</span>
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <p className="rounded-xl bg-surface-container px-4 py-3 font-mono text-[26px] font-bold leading-none tracking-[0.12em] text-on-surface" aria-live="polite">
+          {code.slice(0, 4)}-{code.slice(4)}
+        </p>
+        <Button variant="outline" onClick={copy}>
+          <Copy className="h-4 w-4" aria-hidden="true" /> Copiar
+        </Button>
+      </div>
+      <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-[13.5px] text-on-surface">
+        <li>Abre WhatsApp en el teléfono de ese número.</li>
+        <li>Ve a Ajustes, Dispositivos vinculados, Vincular un dispositivo.</li>
+        <li>Toca Vincular con el número de teléfono y escribe este código.</li>
+      </ol>
+      <p className="mt-3 text-[12.5px] text-on-surface-variant">Dura unos dos minutos. Si cambia, usa el nuevo.</p>
+    </>
+  );
+}
+
 function ConnectionCard({ data }) {
+  const [byPhone, setByPhone] = useState(false);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [testPhone, setTestPhone] = useState("");
   const link = useSessionAction("link");
@@ -115,8 +167,23 @@ function ConnectionCard({ data }) {
         </div>
       </>
     );
-  } else if (status === "QR" && data.qr) {
+  } else if (status === "CODE" && data.pairCode) {
     content = (
+      <>
+        <PairCode code={data.pairCode} phone={data.pairPhone} />
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Button variant="outline" onClick={() => { setByPhone(false); link.mutate({}); }} disabled={link.isPending}>Usar el QR</Button>
+          <Button variant="ghost" onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancelar</Button>
+        </div>
+      </>
+    );
+  } else if (status === "QR" && data.qr) {
+    content = byPhone ? (
+      <>
+        <PhoneLinkForm link={link} disabled={!workerAlive} />
+        <Button variant="ghost" className="mt-3" onClick={() => setByPhone(false)}>Volver al QR</Button>
+      </>
+    ) : (
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
         <div className="self-center rounded-xl bg-white p-3 sm:self-start">
           <QRCodeSVG value={data.qr} size={220} level="M" title="Código QR para vincular WhatsApp" />
@@ -127,7 +194,10 @@ function ConnectionCard({ data }) {
             <li>Ve a Ajustes, Dispositivos vinculados, Vincular un dispositivo.</li>
             <li>Escanea este código. Cambia cada poco tiempo: si no funciona, espera al siguiente.</li>
           </ol>
-          <Button variant="ghost" className="mt-4" onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancelar</Button>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Button variant="outline" onClick={() => setByPhone(true)}>Usar el número de teléfono</Button>
+            <Button variant="ghost" onClick={() => cancel.mutate()} disabled={cancel.isPending}>Cancelar</Button>
+          </div>
         </div>
       </div>
     );
@@ -149,9 +219,13 @@ function ConnectionCard({ data }) {
         <p className="mb-4 text-[13.5px] text-on-surface-variant">
           Sin número vinculado no salen códigos ni avisos por WhatsApp. El resto de avisos (panel, notificaciones y correo) sigue igual.
         </p>
-        <Button onClick={() => link.mutate()} disabled={!workerAlive || link.isPending}>
-          {link.isPending ? "Pidiendo el QR..." : "Vincular con QR"}
-        </Button>
+        <PhoneLinkForm link={link} disabled={!workerAlive} />
+        <div className="mt-4 border-t border-surface-container-high pt-4">
+          <p className="mb-3 text-[13px] text-on-surface-variant">Si ves esta página en otra pantalla, también puedes escanear un QR.</p>
+          <Button variant="outline" onClick={() => link.mutate({})} disabled={!workerAlive || link.isPending}>
+            {link.isPending && !link.variables?.phone ? "Pidiendo el QR..." : "Vincular con QR"}
+          </Button>
+        </div>
       </>
     );
   }
@@ -169,7 +243,7 @@ function ConnectionCard({ data }) {
       <ConfirmModal
         open={confirmUnlink}
         title="¿Desvincular el número?"
-        message="Dejan de salir los avisos por WhatsApp y nadie podrá verificar su número hasta que vuelvas a escanear un QR. Los números ya verificados siguen igual."
+        message="Dejan de salir los avisos por WhatsApp y nadie podrá verificar su número hasta que vuelvas a vincular un número. Los números ya verificados siguen igual."
         confirmLabel="Desvincular"
         danger
         onCancel={() => setConfirmUnlink(false)}
@@ -724,10 +798,10 @@ export default function AdminWhatsapp() {
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: STATUS_KEY,
     queryFn: () => api.get("/admin/whatsapp").then((r) => r.data),
-    // Mientras se vincula, el QR cambia cada pocos segundos.
+    // Mientras se vincula, el código o el QR cambian solos.
     refetchInterval: (query) => {
       const d = query.state.data;
-      return d && (d.status === "QR" || d.status === "CONNECTING" || d.desired !== (d.status === "CONNECTED" ? "ON" : "OFF")) ? 2500 : 15_000;
+      return d && (["QR", "CODE"].includes(d.status) || d.status === "CONNECTING" || d.desired !== (d.status === "CONNECTED" ? "ON" : "OFF")) ? 2500 : 15_000;
     },
   });
   const location = useLocation();

@@ -1,6 +1,7 @@
 import { WelcomeHeading } from "../../components/WelcomeSummary.jsx";
 import { orderTotalLabel, orderShippingText, orderLineShippingText, orderPointText } from "../../lib/shipping.js";
 import { useEffect, useState } from "react";
+import { StorePolicyDetails } from "../../components/StorePolicies.jsx";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -599,6 +600,7 @@ export default function CustomerPanel() {
                       {o.loyaltyPointsEarned > 0 && <span>Ganaste {o.loyaltyPointsEarned} puntos</span>}
                     </div>
                   )}
+                  {o.storePolicy && <StorePolicyDetails policy={o.storePolicy} storeName={o.vendor.companyName} label="Entrega, devoluciones y garantía de este pedido" className="mt-3" />}
                   {/* Cancelar o cambiar el pedido: el servidor decide qué corresponde según el estado (canCancel / canEdit). */}
                   {(o.canEdit || o.canCancel || o.canAskToCancel) && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-surface-container pt-3">

@@ -138,6 +138,16 @@ export const PUBLIC_VENDOR_FIELDS = [
   "shippingOriginProvinceId",
   "warrantyTerms",
   "warrantyDefaultDays",
+  "deliveryPrepDays",
+  "deliveryMinDays",
+  "deliveryMaxDays",
+  "returnsAccepted",
+  "returnDays",
+  "returnCondition",
+  "returnRefundType",
+  "returnShippingBy",
+  "returnMethod",
+  "returnTerms",
   "createdAt",
 ];
 

@@ -6,7 +6,7 @@ import { Skeleton, SkeletonGroup } from "../../components/ui/Skeleton.jsx";
 
 // Fecha del texto predeterminado de abajo. Antes se mostraba new Date(), así que la "Última actualización" de un documento
 // legal cambiaba sola cada mes sin que nadie lo tocara. Esta fecha se cambia a mano cada vez que se edita buildSections.
-const DEFAULT_TERMS_UPDATED = "octubre de 2026";
+const DEFAULT_TERMS_UPDATED = "diciembre de 2026";
 
 // Frase sobre los planes gratis: sale de la configuración pública (/settings), nunca de una lista fija, porque el admin
 // puede volver de pago un plan gratis o crear otro. Solo cuenta los planes públicos (los ocultos no se ofrecen a nadie).
@@ -33,7 +33,7 @@ const buildSections = (siteName, freeSentence, paidOnly = false) => [
   },
   {
     title: "3. Responsabilidad de los vendedores",
-    body: `Cada tienda es responsable de la exactitud de sus publicaciones (precios, stock, descripciones, fotos), del cumplimiento de sus pedidos y de coordinar el pago y la entrega directamente con el comprador. ${siteName} no garantiza la calidad, legalidad ni disponibilidad de los productos publicados por terceros.`,
+    body: `Cada tienda es responsable de la exactitud de sus publicaciones (precios, stock, descripciones, fotos), del cumplimiento de sus pedidos y de coordinar el pago y la entrega directamente con el comprador. También define y cumple sus plazos de entrega, devoluciones, reembolsos y garantías, que deben ser ciertos y respetar la ley. Que una devolución proceda depende de esa política, del estado del producto y de lo que cubra la garantía de la tienda. Con cada pedido quedan guardadas las condiciones que la tienda tenía publicadas ese día. ${siteName} las muestra, pero no recibe devoluciones, no paga reembolsos de compras ni presta garantías, y no garantiza la calidad, legalidad ni disponibilidad de los productos publicados por terceros. Nada de esto limita los derechos que la ley le da al comprador.`,
   },
   {
     // Antes hablaba de un único "plan de pago" que solo servía para la verificación. Ahora hay varios planes, editables

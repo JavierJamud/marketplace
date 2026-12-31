@@ -1582,6 +1582,20 @@ model Vendor {
   // tiendas ya sembradas, igual criterio que companyAddress arriba.
   warrantyTerms       String? @db.Text
   warrantyDefaultDays Int?
+  // Condiciones que define la tienda y se muestran al cliente (lib/storePolicy.js). Nulo = no lo indicó.
+  // Entrega: días para preparar el pedido y, después, de cuántos a cuántos días tarda en llegar.
+  deliveryPrepDays Int?
+  deliveryMinDays  Int?
+  deliveryMaxDays  Int?
+  // Devoluciones: false = no acepta. returnCondition UNUSED | USED | DEFECT; returnRefundType MONEY | EXCHANGE | CREDIT; returnShippingBy STORE | CUSTOMER;
+  // returnMethod STORE | COURIER | BOTH.
+  returnsAccepted  Boolean?
+  returnDays       Int?
+  returnCondition  String?
+  returnRefundType String?
+  returnShippingBy String?
+  returnMethod     String?
+  returnTerms      String?  @db.Text
   // Bloque 66 (pedido explícito): cancelar la suscripción NO revoca el
   // acceso de inmediato — solo marca la intención; el vendedor sigue
   // VERIFIED hasta nextPaymentDueDate. El cron de verificationPayment.job.js
@@ -2252,6 +2266,8 @@ model Order {
   shippingCoordinate Boolean @default(false)
   shippingSource     String?
   shippingZone       String?
+  // Condiciones de la tienda (entrega, devoluciones, garantía) tal como estaban al hacer el pedido (policySnapshot).
+  storePolicy        Json?
 
   // Fase 2 de agentes: quién atendió la venta. `agentCode` y `agentName` se guardan tal como eran al hacer el pedido (sobreviven
   // aunque el usuario se desactive). source: WEB (el cliente compró), MANUAL (la tienda lo registró: llamada, WhatsApp...) o
@@ -5400,12 +5416,17 @@ model WhatsappMessage {
 // Una sola fila (id "main"): el estado de la sesión, la orden del admin al proceso y los ajustes de envío.
 model WhatsappSession {
   id          String   @id
-  // DISCONNECTED | QR | CONNECTING | CONNECTED | LOGGED_OUT
+  // DISCONNECTED | QR | CODE | CONNECTING | CONNECTED | LOGGED_OUT
   status      String   @default("DISCONNECTED")
   // Lo que el admin pidió: OFF | ON | LOGOUT. El proceso lo lee cada pocos segundos.
   desired     String   @default("OFF")
   qr          String?  @db.Text
   qrAt        DateTime?
+  // Vincular con un código en vez del QR: el número que escribió el admin (vacío = con QR) y el código que dio WhatsApp.
+  pairPhone   String?
+  pairCode    String?
+  // Cuándo se pidió vincular: si cambia, el proceso deja el intento anterior y empieza este.
+  linkRequestedAt DateTime?
   phone       String?
   pushName    String?
   connectedAt DateTime?

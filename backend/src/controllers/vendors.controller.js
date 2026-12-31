@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { KYC_UPLOAD_DIR } from "./verification.controller.js";
 import { activeCodes, allCodes, assertActiveCurrency, assertActiveCheckoutPayments } from "../lib/catalog.js";
 import { prisma } from "../lib/prisma.js";
+import { MAX_POLICY_DAYS } from "../lib/storePolicy.js";
 import { AppError } from "../utils/AppError.js";
 import { emailField } from "../utils/emailField.js";
 import { vendorZoneWhere } from "../lib/vendorZone.js";
@@ -867,6 +868,8 @@ export async function searchMyVendor(req, res) {
 // vendor ya se resuelve por userId, nunca por un id que mande el cliente),
 // pero sin validar, un whatsapp/email con formato inválido rompía el deep
 // link de WhatsApp en Store.jsx/Product.jsx más adelante sin ningún aviso.
+const policyDays = (min) => z.number().int("Escribe días enteros.").min(min, `El mínimo es ${min}.`).max(MAX_POLICY_DAYS, `El máximo es ${MAX_POLICY_DAYS} días.`);
+
 const updateVendorSchema = z.object({
   companyName: z.string().min(2).optional(),
   username: z.string().trim().max(40).optional(),
@@ -941,6 +944,17 @@ const updateVendorSchema = z.object({
   // importa es invoices.controller.js justo antes de generar el PDF.
   warrantyTerms: z.string().trim().min(1).optional().nullable(),
   warrantyDefaultDays: z.number().int().positive().optional().nullable(),
+  // Entregas y devoluciones de la tienda (lib/storePolicy.js). La coherencia entre campos la revisa storePolicyData.
+  deliveryPrepDays: policyDays(0).optional().nullable(),
+  deliveryMinDays: policyDays(0).optional().nullable(),
+  deliveryMaxDays: policyDays(0).optional().nullable(),
+  returnsAccepted: z.boolean().optional().nullable(),
+  returnDays: policyDays(1).optional().nullable(),
+  returnCondition: z.enum(["UNUSED", "USED", "DEFECT"]).optional().nullable(),
+  returnRefundType: z.enum(["MONEY", "EXCHANGE", "CREDIT"]).optional().nullable(),
+  returnShippingBy: z.enum(["STORE", "CUSTOMER"]).optional().nullable(),
+  returnMethod: z.enum(["STORE", "COURIER", "BOTH"]).optional().nullable(),
+  returnTerms: z.string().trim().max(2000, "Hasta 2000 caracteres.").optional().nullable(),
   // Bloque 77 (pedido explícito): el vendedor la prende/apaga desde
   // VendorSettings.jsx — nunca afecta si la tienda funciona (sigue
   // aceptando pedidos, reseñas, etc.), solo si aparece en el catálogo
@@ -959,6 +973,34 @@ const updateVendorSchema = z.object({
 
 // Envío de tienda al guardar la configuración: el fijo exige los dos precios y una moneda habilitada; "a coordinar" y "por
 // producto" no guardan precios. Activarlo suspende el envío de cada producto (sin borrarlo).
+// Plazos y devoluciones: se guardan completos o vacíos. A medias, el cliente leería una condición que no dice nada.
+function storePolicyData(data, vendor) {
+  const out = {};
+  const has = (v) => v !== null && v !== undefined;
+  const delivery = ["deliveryPrepDays", "deliveryMinDays", "deliveryMaxDays"];
+  if (delivery.some((f) => data[f] !== undefined)) {
+    const next = Object.fromEntries(delivery.map((f) => [f, data[f] === undefined ? vendor[f] : data[f]]));
+    const filled = delivery.filter((f) => has(next[f])).length;
+    if (filled > 0 && filled < 3) throw new AppError("Completa los tres datos del plazo de entrega o déjalos todos vacíos.", 400);
+    if (filled === 3 && next.deliveryMinDays > next.deliveryMaxDays) throw new AppError("En el plazo de entrega, el primer número no puede ser mayor que el segundo.", 400);
+    Object.assign(out, next);
+  }
+  if (data.returnsAccepted !== undefined) {
+    if (data.returnsAccepted) {
+      const next = Object.fromEntries(["returnDays", "returnCondition", "returnRefundType", "returnShippingBy", "returnMethod"].map((f) => [f, data[f] === undefined ? vendor[f] : data[f]]));
+      if (!has(next.returnDays)) throw new AppError("Indica cuántos días tiene el cliente para devolver un producto.", 400);
+      if (Object.values(next).some((v) => !has(v))) throw new AppError("Completa cómo son tus devoluciones: en qué estado aceptas el producto, qué recibe el cliente, cómo lo devuelve y quién paga.", 400);
+      const warranty = (f) => (data[f] === undefined ? vendor[f] : data[f]);
+      if (next.returnCondition === "DEFECT" && !warranty("warrantyDefaultDays") && !warranty("warrantyTerms")) throw new AppError("Si solo aceptas devoluciones por defectos que cubre la garantía, completa también la garantía.", 400);
+      Object.assign(out, { returnsAccepted: true, ...next });
+    } else {
+      Object.assign(out, { returnsAccepted: data.returnsAccepted, returnDays: null, returnCondition: null, returnRefundType: null, returnShippingBy: null, returnMethod: null });
+    }
+  }
+  if (data.returnTerms !== undefined) out.returnTerms = data.returnTerms || null;
+  return out;
+}
+
 async function storeShippingData(data, vendor = null) {
   const out = {};
   if (data.shippingOriginProvinceId !== undefined) {
@@ -1135,6 +1177,7 @@ export async function updateMyVendor(req, res) {
       warrantyDefaultDays: data.warrantyDefaultDays,
       isPrivate,
       ...(await storeShippingData(data, vendor)),
+      ...storePolicyData(data, vendor),
       // Usuario nuevo: pasa a ser el enlace y el anterior sigue llevando a la tienda.
       ...(newUsername ? { slug: newUsername, previousSlugs: [...new Set([...(vendor.previousSlugs ?? []), vendor.slug])].filter((x) => x !== newUsername) } : {}),
       socialLinks: data.socialLinks === undefined ? undefined : normalizeSocialLinks(data.socialLinks, vendor.socialLinks) ?? Prisma.DbNull,

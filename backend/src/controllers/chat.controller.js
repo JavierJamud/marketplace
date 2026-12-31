@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { storePaymentLabel } from "../lib/catalog.js";
 import { prisma } from "../lib/prisma.js";
+import { deliveryText, returnDetails, returnText, warrantyText } from "../lib/storePolicy.js";
 import { AppError } from "../utils/AppError.js";
 import { chatWithStoreAssistant } from "../lib/ai.js";
 import { compactHistory, MEMORY_FETCH_LIMIT } from "../lib/chatMemory.js";
@@ -534,6 +535,16 @@ function shippingPolicyText(vendor) {
   return "Envío: lo define cada producto (campo \"envío\" del catálogo). Los gratis no cobran; los de precio fijo se suman aparte del precio; los \"a coordinar\" se acuerdan con la tienda según el lugar de entrega.";
 }
 
+// Condiciones que la tienda configuró. Lo que no indicó se dice así, para que el bot no lo suponga.
+function storePolicyText(vendor) {
+  const returns = [returnText(vendor), ...returnDetails(vendor), vendor.returnTerms].filter(Boolean).join(" ");
+  const warranty = [warrantyText(vendor), vendor.warrantyTerms ? `Condiciones: ${vendor.warrantyTerms.slice(0, 600)}` : null].filter(Boolean).join(" ");
+  return `Plazo de entrega: ${deliveryText(vendor) ?? "la tienda no lo indicó, hay que preguntarle."}
+Devoluciones y reembolsos: ${returns || "la tienda no lo indicó, hay que preguntarle."}
+Garantía: ${warranty || "la tienda no lo indicó, hay que preguntarle."}
+(Estas condiciones las define y las cumple la tienda, no la plataforma.)`;
+}
+
 function productShippingText(p, vendor) {
   if (vendor.storeShippingMode) return "";
   if (p.shippingMode === "FIXED") return ` · envío: ${fixedFeeText(p.shippingLocal, p.shippingOther, p.shippingCurrency, vendor)}${p.shippingPerUnit ? " por unidad" : " por pedido"}`;
@@ -609,6 +620,7 @@ DATOS DEL NEGOCIO (única fuente — nunca inventes ni cambies nada):
 ${scheduleText(vendor.schedules)}
 ${deliveryCoverageText(vendor)}
 ${shippingPolicyText(vendor)}
+${storePolicyText(vendor)}
 ${paymentMethodsText(vendor.acceptedPaymentMethods)}
 WhatsApp: ${vendor.whatsapp}
 

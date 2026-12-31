@@ -263,6 +263,8 @@ export async function getStore(req, res) {
       schedules: (v.schedules ?? []).map((s) => ({ dayOfWeek: s.dayOfWeek, opensAt: s.opensAt, closesAt: s.closesAt, isClosed: s.isClosed })),
       deliveryCountries: deliveryCountries.map((d) => d.country),
       warranty: { terms: v.warrantyTerms ?? null, defaultDays: v.warrantyDefaultDays ?? null },
+      delivery: { prepDays: v.deliveryPrepDays ?? null, minDays: v.deliveryMinDays ?? null, maxDays: v.deliveryMaxDays ?? null },
+      returns: { accepted: v.returnsAccepted ?? null, days: v.returnDays ?? null, productCondition: v.returnCondition ?? null, refundType: v.returnRefundType ?? null, method: v.returnMethod ?? null, shippingPaidBy: v.returnShippingBy ?? null, terms: v.returnTerms ?? null },
       reviewStats: { total: Object.values(breakdown).reduce((a, b) => a + b, 0), breakdown },
     }),
   });

@@ -33,7 +33,7 @@ export async function runWhatsappWatchJob() {
   const now = new Date();
 
   if (session.status === "LOGGED_OUT") {
-    // La sesión se cerró desde fuera: no vuelve sola, hay que escanear el QR otra vez.
+    // La sesión se cerró desde fuera: no vuelve sola, hay que vincular el número otra vez.
     downSince = 0;
     if (alertDue(session, DAY)) {
       await setSession({ downAlertAt: now });
@@ -42,13 +42,13 @@ export async function runWhatsappWatchJob() {
         title: session.lastError === "BLOCKED" ? "WhatsApp rechazó el número de la plataforma" : "El WhatsApp de la plataforma se desvinculó",
         body: session.lastError === "BLOCKED"
           ? "No se están enviando avisos ni códigos. Revisa el número en el teléfono antes de vincularlo otra vez."
-          : "No se están enviando avisos ni códigos. Escanea el QR de nuevo para volver a conectarlo.",
+          : "No se están enviando avisos ni códigos. Vincula el número de nuevo para volver a conectarlo.",
         url: PANEL_URL, tag: "whatsapp-down",
         // Por WhatsApp no: el aviso es justamente que WhatsApp no envía, y llegaría tarde, cuando ya volvió.
         whatsapp: false,
       });
     }
-  } else if (session.desired === "ON" && session.status !== "QR") {
+  } else if (session.desired === "ON" && !["QR", "CODE"].includes(session.status)) {
     const healthy = session.status === "CONNECTED" && workerAlive(session);
     if (healthy) downSince = 0;
     else {
@@ -79,7 +79,7 @@ export async function runWhatsappWatchJob() {
       await notifyAdmins({
         category: "errors",
         title: "Abre WhatsApp en el teléfono de la plataforma",
-        body: "Si ese teléfono pasa unos 14 días sin abrir WhatsApp con conexión, la sesión vinculada se cierra y hay que escanear el QR otra vez.",
+        body: "Si ese teléfono pasa unos 14 días sin abrir WhatsApp con conexión, la sesión vinculada se cierra y hay que vincular el número otra vez.",
         url: PANEL_URL, tag: "whatsapp-phone",
       });
     }

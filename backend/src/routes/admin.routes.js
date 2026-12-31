@@ -527,7 +527,7 @@ router.post("/chat-review/examples", chatTrainingController.createTrainingExampl
 router.patch("/chat-review/examples/:id", chatTrainingController.toggleTrainingExample);
 router.delete("/chat-review/examples/:id", chatTrainingController.deleteTrainingExample);
 
-// WhatsApp de la plataforma: vincular con QR, ajustes e historial. Vincular, desvincular y la prueba piden el código
+// WhatsApp de la plataforma: vincular con código o QR, ajustes e historial. Vincular, desvincular y la prueba piden el código
 // de acción: son las que abren o cierran la sesión del número, o le escriben a un número cualquiera.
 router.get("/whatsapp", adminWhatsapp.getWhatsappStatus);
 router.get("/whatsapp/messages", adminWhatsapp.listWhatsappMessages);

@@ -1,6 +1,8 @@
 import { presentProducts } from "../lib/salePointPublic.js";
 import { seoProduct } from "../lib/salePointSeo.js";
 import { sharedSelection, sharedProductPoint, selectionTexts, storeProductsWhere } from "../lib/storeSections.js";
+import { deliveryText, offerPolicySchema, returnDetails, returnText, warrantyText } from "../lib/storePolicy.js";
+import { VENDOR_POLICY_SELECT } from "../lib/shippingSelect.js";
 import { conditionSchemaUrl } from "../constants/productCondition.js";
 import { currencyLabel } from "../lib/catalog.js";
 import crypto from "node:crypto";
@@ -19,10 +21,10 @@ import { getAllPlanConfigs, buildPlanIncludes } from "../lib/planConfig.js";
 //     Las personas nunca reciben esta página (Nginx solo se la manda a los bots); si alguien entra directo a /api/og/...,
 //     se le lleva a la página real.
 
-const ORIGIN = env.frontendUrl.replace(/\/$/, "");
-const SITE_IMAGE = `${ORIGIN}/og-baznova-4.jpg`;
+export const ORIGIN = env.frontendUrl.replace(/\/$/, "");
+export const SITE_IMAGE = `${ORIGIN}/og-baznova-4.jpg`;
 
-const esc = (s) =>
+export const esc = (s) =>
   String(s ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -37,13 +39,14 @@ const clip = (s, n) => {
 const abs = (path) => (!path ? null : /^https?:\/\//i.test(path) ? path : `${env.backendUrl}${path}`);
 
 // Un producto o tienda solo se publica si la tienda está activa, no bloqueada y no es privada.
-const publicVendorWhere = { isBlocked: false, status: "ACTIVE", isPrivate: false };
+export const publicVendorWhere = { isBlocked: false, status: "ACTIVE", isPrivate: false };
 // Un plato del menú de mesa con el menú oculto (menuPublic false) solo se ve con el QR: la ficha da 404 (getProductBySlug,
 // Bloque 208), así que tampoco va al sitemap, a la tienda SSR ni a la portada.
-const visibleProductWhere = { isActive: true, hiddenFromStore: false, overQuota: false, NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } };
+export const visibleProductWhere = { isActive: true, hiddenFromStore: false, overQuota: false, NOT: { availableForTableMenu: true, vendor: { menuPublic: false } } };
 
 // ---------------------------------------------------------------- sitemap
 
+// Sin los formularios (rastrear pedido, solicitud de socio): no tienen contenido propio que un buscador pueda mostrar.
 const STATIC_PAGES = [
   ["/", 1.0, "daily"],
   ["/tiendas", 0.9, "daily"],
@@ -54,9 +57,8 @@ const STATIC_PAGES = [
   ["/faq", 0.7, "weekly"],
   ["/ayuda", 0.6, "monthly"],
   ["/contacto", 0.5, "monthly"],
-  ["/rastrear-pedido", 0.4, "monthly"],
+  ["/agentes-de-ventas", 0.6, "monthly"],
   ["/api-socios", 0.5, "monthly"],
-  ["/socios/solicitar", 0.4, "monthly"],
   ["/terminos", 0.3, "yearly"],
   ["/privacidad", 0.3, "yearly"],
   ["/reembolsos", 0.3, "yearly"],
@@ -102,7 +104,7 @@ export async function sitemapXml(_req, res) {
 
 // `shareUrl`: dirección propia de este enlace cuando no es la canónica (tienda compartida con un punto de venta). Facebook
 // abre og:url, así que ahí va la compartida; Google sigue indexando la canónica.
-function shell({ title, description, canonical, shareUrl = canonical, image, imageAlt, ogType, keywords, jsonLd, body, siteName }) {
+export function shell({ title, description, canonical, shareUrl = canonical, image, imageAlt, ogType, keywords, jsonLd, body, siteName }) {
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -141,14 +143,24 @@ ${body}
 </html>`;
 }
 
-function notFound(res, siteName) {
+export function notFound(res, siteName) {
   res
     .status(404)
     .set({ "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex" })
     .send(`<!doctype html><html lang="es"><head><meta charset="UTF-8" /><title>No encontrado | ${esc(siteName)}</title><meta name="robots" content="noindex" /></head><body><h1>No encontrado</h1><p><a href="${esc(ORIGIN)}/">Ir a ${esc(siteName)}</a></p></body></html>`);
 }
 
-const money = (n, cur) => `${Number(n).toLocaleString("es-CU")} ${currencyLabel(cur)}`;
+export const money = (n, cur) => `${Number(n).toLocaleString("es-CU")} ${currencyLabel(cur)}`;
+
+// Las mismas condiciones que se leen en la página (StorePolicies.jsx): lo que se declara a Google tiene que estar a la vista.
+function policyHtml(vendor) {
+  const rows = [
+    ["Entrega", deliveryText(vendor)],
+    ["Devoluciones y reembolsos", [returnText(vendor), ...returnDetails(vendor), vendor.returnTerms].filter(Boolean).join(" ")],
+    ["Garantía", [warrantyText(vendor), vendor.warrantyTerms].filter(Boolean).join(" ")],
+  ].filter(([, text]) => text);
+  return rows.length ? `<h2>Condiciones de ${esc(vendor.companyName)}</h2>\n<ul>\n${rows.map(([title, text]) => `<li>${title}: ${esc(text)}</li>`).join("\n")}\n</ul>` : "";
+}
 
 export async function renderStorePage(req, res) {
   // Enlace anterior de la tienda: redirección permanente al actual (es otra dirección, no hay bucle).
@@ -177,6 +189,7 @@ export async function renderStorePage(req, res) {
       storeShippingLocal: true,
       storeShippingOther: true,
       storeShippingCurrency: true,
+      ...VENDOR_POLICY_SELECT,
       isRestaurant: true,
       isBlocked: true,
       status: true,
@@ -247,7 +260,8 @@ export async function renderStorePage(req, res) {
   const body = `<h1>${esc(vendor.companyName)}</h1>
 <p>${esc(category)}${place ? ` en ${esc(place)}, Cuba` : ""}</p>
 ${texts ? `<p>${esc(texts.label)}</p>\n` : ""}<p>${esc(description)}</p>
-${items ? `<h2>Productos de ${esc(vendor.companyName)}</h2>\n<ul>\n${items}\n</ul>` : ""}`;
+${items ? `<h2>Productos de ${esc(vendor.companyName)}</h2>\n<ul>\n${items}\n</ul>` : ""}
+${policyHtml(vendor)}`;
 
   res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" });
   res.send(
@@ -300,7 +314,7 @@ export async function renderProductPage(req, res) {
       shippingOther: true,
       shippingCurrency: true,
       category: { select: { name: true } },
-      vendor: { select: { companyName: true, color: true, logoUrl: true, verificationStatus: true, storeShippingMode: true, storeShippingLocal: true, storeShippingOther: true, storeShippingCurrency: true, locations: { take: 1, select: { stateOther: true, province: { select: { name: true } }, municipality: { select: { name: true } } } } } },
+      vendor: { select: { companyName: true, color: true, logoUrl: true, verificationStatus: true, storeShippingMode: true, storeShippingLocal: true, storeShippingOther: true, storeShippingCurrency: true, ...VENDOR_POLICY_SELECT, locations: { take: 1, select: { stateOther: true, province: { select: { name: true } }, municipality: { select: { name: true } } } } } },
     },
   });
   if (!product) return notFound(res, siteName);
@@ -312,11 +326,15 @@ export async function renderProductPage(req, res) {
   // (canónica) siguen siendo los generales.
   const point = await sharedProductPoint(product, requested);
   Object.assign(product, { price: shop.price, oldPrice: shop.oldPrice, currency: shop.currency });
-  const agent = typeof req.query.agente === "string" ? await sharedAgent(product.vendor.id, req.query.agente.slice(0, 20)) : null;
+  const agent = typeof req.query.agente === "string" ? await sharedAgent(product.vendorId, req.query.agente.slice(0, 20)) : null;
   const shareBase = point ? `${canonical}?punto=${encodeURIComponent(point.pointId)}` : canonical;
   const shareUrl = agent ? `${shareBase}${shareBase.includes("?") ? "&" : "?"}agente=${agent.code}` : shareBase;
   const place = shop.places.length ? shop.places.join(" y ") : loc?.municipality?.name ?? loc?.province?.name ?? loc?.stateOther ?? null;
   const agg = await prisma.review.aggregate({ where: { productId: product.id, rating: { not: null }, isHidden: false }, _avg: { rating: true }, _count: { rating: true } });
+  // Las reseñas visibles más recientes con nota: las mismas que se leen en la ficha. Google exige que lo declarado se vea en la página.
+  const reviews = agg._count.rating > 0
+    ? await prisma.review.findMany({ where: { productId: product.id, rating: { not: null }, isHidden: false }, orderBy: { createdAt: "desc" }, take: 5, select: { authorName: true, rating: true, title: true, comment: true, createdAt: true } })
+    : [];
   const images = (product.images ?? []).map(abs).filter(Boolean);
   const sizeStockTotal = product.sizeStock && typeof product.sizeStock === "object" ? Object.values(product.sizeStock).reduce((a, v) => a + Number(v || 0), 0) : 0;
   const inStock = shop.inStock ?? (product.unlimitedStock || product.stock > 0 || sizeStockTotal > 0);
@@ -354,7 +372,7 @@ export async function renderProductPage(req, res) {
     brand: { "@type": "Brand", name: product.vendor.companyName },
     offers: {
       // Precios distintos según el punto de venta (misma moneda): rango.
-      ...(shop.priceRange ? { "@type": "AggregateOffer", lowPrice: shop.priceRange.low, highPrice: shop.priceRange.high, offerCount: shop.priceRange.count } : { "@type": "Offer", price: Number(product.price) }),
+      ...(shop.priceRange ? { "@type": "AggregateOffer", lowPrice: shop.priceRange.low, highPrice: shop.priceRange.high, offerCount: shop.priceRange.count } : { "@type": "Offer", price: Number(product.price), ...offerPolicySchema({ product, vendor: product.vendor, currency: product.currency, points: shop.salePoints ?? [] }) }),
       url: canonical,
       priceCurrency: product.currency,
       availability: inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
@@ -363,13 +381,30 @@ export async function renderProductPage(req, res) {
       seller: { "@type": "Organization", name: product.vendor.companyName },
     },
     ...(agg._count.rating > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: Math.round(agg._avg.rating * 10) / 10, reviewCount: agg._count.rating } } : {}),
+    ...(reviews.length
+      ? {
+          review: reviews.map((r) => ({
+            "@type": "Review",
+            author: { "@type": "Person", name: r.authorName },
+            datePublished: r.createdAt.toISOString().slice(0, 10),
+            reviewRating: { "@type": "Rating", ratingValue: r.rating, bestRating: 5, worstRating: 1 },
+            ...(r.title ? { name: r.title } : {}),
+            ...(r.comment ? { reviewBody: r.comment } : {}),
+          })),
+        }
+      : {}),
   };
 
   const body = `<h1>${esc(product.name)}</h1>
 <p>${esc(point ? money(point.price, point.currency) : money(product.price, product.currency))} · ${(point ? point.inStock : inStock) ? "Disponible" : "Agotado"}</p>
 ${point ? `<p>${esc(point.label)}</p>\n` : ""}<p>${esc(sharedDescription)}</p>
 <p>Vendido por <a href="${esc(`${ORIGIN}/tienda/${encodeURIComponent(vendorSlug)}`)}">${esc(product.vendor.companyName)}</a>${place ? ` en ${esc(place)}, Cuba` : ""}.</p>
-${images.map((i) => `<img src="${esc(i)}" alt="${esc(product.name)}" width="400" />`).join("\n")}`;
+${policyHtml(product.vendor)}
+${images.map((i) => `<img src="${esc(i)}" alt="${esc(product.name)}" width="400" />`).join("\n")}${reviews.length ? `
+<h2>Reseñas</h2>
+<ul>
+${reviews.map((r) => `<li>${esc(r.authorName)}, ${r.rating} de 5${r.title ? `. ${esc(r.title)}` : ""}${r.comment ? `. ${esc(r.comment)}` : ""}</li>`).join("\n")}
+</ul>` : ""}`;
 
   res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" });
   res.send(
@@ -399,7 +434,7 @@ const SEO_HOME_TTL_MS = 10 * 60 * 1000;
 let seoHomeCache = { html: null, expires: 0 };
 
 // Las respuestas de la FAQ pueden traer HTML: aquí van como texto plano (luego se escapan).
-const plainText = (html) =>
+export const plainText = (html) =>
   String(html ?? "")
     .replace(/<\/?(p|br|li|ul|ol|div|h[1-6])\b[^>]*>/gi, " ")
     .replace(/<[^>]*>/g, "")
@@ -415,12 +450,32 @@ const plainText = (html) =>
 
 const plural = (n, one, many) => `${n.toLocaleString("es-CU")} ${n === 1 ? one : many}`;
 
+// Planes públicos con su precio y lo que incluyen, para la portada y la página de planes.
+export async function planSectionsHtml() {
+  const [settings, plans] = await Promise.all([prisma.siteSettings.findFirst({ select: { trialDays: true, requirePaymentToActivate: true } }), getAllPlanConfigs()]);
+  // Lo que incluye cada plan sale de su configuración real (los mismos textos que ve el vendedor al elegir plan).
+  // Todos los planes públicos, en su orden, con su precio (o "gratis" / "hablando con el equipo").
+  // Con el pago obligatorio para activar no hay prueba gratis (igual que en Plans.jsx).
+  const trialDays = settings?.requirePaymentToActivate ? 0 : settings?.trialDays ?? 0;
+  return plans
+    .filter((p) => p.isPublic !== false)
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+    .map((p) => {
+      const price = p.contactOnly ? "precio a la medida" : p.isFree ? "gratis" : `${Number(p.priceCup).toLocaleString("es-CU")} CUP o ${p.priceUsd} USD al mes`;
+      // La prueba gratis es del plan marcado como plan de prueba (isTrialPlan), no de una clave fija: si el admin la mueve a
+      // otro plan, la página la anuncia en el plan correcto.
+      const trial = p.isTrialPlan && trialDays > 0 ? `, con ${plural(trialDays, "día", "días")} de prueba gratis` : "";
+      return `<h3>Plan ${esc(p.displayName)}, ${esc(price)}${trial}</h3>\n<ul>\n${buildPlanIncludes(p).map((t) => `<li>${esc(t)}</li>`).join("\n")}\n</ul>`;
+    })
+    .join("\n");
+}
+
 async function buildSeoHome() {
   const brand = await getBrandSettings();
   const siteName = brand.siteName || "Baznova";
   const listedVendorWhere = { ...publicVendorWhere, products: { some: visibleProductWhere } };
 
-  const [storeCount, productCount, restaurantCount, vendors, products, categories, provinceRows, faqs, settings, plans] = await Promise.all([
+  const [storeCount, productCount, restaurantCount, vendors, products, categories, provinceRows, faqs] = await Promise.all([
     prisma.vendor.count({ where: listedVendorWhere }),
     prisma.product.count({ where: { ...visibleProductWhere, vendor: publicVendorWhere } }),
     prisma.vendor.count({ where: { ...listedVendorWhere, isRestaurant: true } }),
@@ -454,8 +509,6 @@ async function buildSeoHome() {
       select: { name: true },
     }),
     prisma.faqItem.findMany({ where: { audience: "CUSTOMER" }, orderBy: { createdAt: "asc" }, take: 6, select: { question: true, answer: true } }),
-    prisma.siteSettings.findFirst({ select: { trialDays: true } }),
-    getAllPlanConfigs(),
   ]);
 
   const provinces = provinceRows.map((p) => p.name);
@@ -486,20 +539,7 @@ async function buildSeoHome() {
     .map((p) => `<li><a href="${esc(`${ORIGIN}/producto/${encodeURIComponent(p.vendor.slug)}/${encodeURIComponent(p.slug)}`)}">${esc(p.name)}</a> · ${esc(money(p.price, p.currency))} en ${esc(p.vendor.companyName)}</li>`)
     .join("\n");
 
-  // Lo que incluye cada plan sale de su configuración real (los mismos textos que ve el vendedor al elegir plan).
-  // Todos los planes públicos, en su orden, con su precio (o "gratis" / "hablando con el equipo").
-  const trialDays = settings?.trialDays ?? 0;
-  const planSections = plans
-    .filter((p) => p.isPublic !== false)
-    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-    .map((p) => {
-      const price = p.contactOnly ? "precio a la medida" : p.isFree ? "gratis" : `${Number(p.priceCup).toLocaleString("es-CU")} CUP o ${p.priceUsd} USD al mes`;
-      // La prueba gratis es del plan marcado como plan de prueba (isTrialPlan), no de una clave fija: si el admin la mueve a
-      // otro plan, la página la anuncia en el plan correcto.
-      const trial = p.isTrialPlan && trialDays > 0 ? `, con ${plural(trialDays, "día", "días")} de prueba gratis` : "";
-      return `<h3>Plan ${esc(p.displayName)}, ${esc(price)}${trial}</h3>\n<ul>\n${buildPlanIncludes(p).map((t) => `<li>${esc(t)}</li>`).join("\n")}\n</ul>`;
-    })
-    .join("\n");
+  const planSections = await planSectionsHtml();
 
   // Redes de la plataforma ya validadas por getBrandSettings (un enlace guardado que no es de esa red llega en null).
   const sameAs = [brand?.facebookUrl, brand?.instagramUrl].filter((u) => typeof u === "string" && /^https:\/\//i.test(u));

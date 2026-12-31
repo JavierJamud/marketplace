@@ -19,7 +19,7 @@ import { handleStaffInviteReply } from "../services/staffInviteWhatsapp.service.
 const POLL_MS = 2000;
 const HEARTBEAT_MS = 15_000;
 const HOUSEKEEPING_MS = 60_000;
-// Un QR sin escanear no se queda abierto para siempre.
+// Un QR o un código sin usar no se queda abierto para siempre.
 const QR_TIMEOUT_MS = 5 * 60 * 1000;
 const BACKOFF_SEC = [2, 5, 10, 30, 60];
 // Otra sesión abrió con las mismas credenciales: insistir enseguida solo las hace pelear.
@@ -40,11 +40,15 @@ let starting = false;
 let stopping = false;
 let attempt = 0;
 let reconnectAt = 0;
-let qrSince = 0;
+let linkSince = 0; // desde cuándo se muestra un QR o un código
+let servedRequest = 0; // la petición de vincular (linkRequestedAt) que atiende la conexión actual
 const jidCache = new Map();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = (...args) => console.log("[whatsapp]", ...args);
+
+// Lo que se muestra para vincular. Se borra en cuanto deja de servir.
+const NO_LINK = { qr: null, pairCode: null, qrAt: null };
 
 function setSession(data) {
   return prisma.whatsappSession.update({ where: { id: SESSION_ID }, data });
@@ -57,17 +61,22 @@ function guard(fn) {
 // ── Conexión ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const onQr = guard(async (qr) => {
-  if (!qrSince) qrSince = Date.now();
-  await setSession({ status: "QR", qr, qrAt: new Date() });
+  if (!linkSince) linkSince = Date.now();
+  await setSession({ status: "QR", qr, pairCode: null, qrAt: new Date() });
+});
+
+const onCode = guard(async (pairCode) => {
+  if (!linkSince) linkSince = Date.now();
+  await setSession({ status: "CODE", pairCode, qr: null, qrAt: new Date() });
 });
 
 const onOpen = guard(async ({ phone, pushName }) => {
   connected = true;
   attempt = 0;
-  qrSince = 0;
+  linkSince = 0;
   log("conectado como", phone);
   await setSession({
-    status: "CONNECTED", qr: null, qrAt: null, phone: normalizePhone(phone), pushName: pushName ?? null,
+    status: "CONNECTED", ...NO_LINK, phone: normalizePhone(phone), pushName: pushName ?? null,
     connectedAt: new Date(), lastSeenAt: new Date(), lastError: null, downAlertAt: null,
   });
 });
@@ -79,21 +88,21 @@ const onClose = guard(async ({ code, loggedOut }) => {
     // 401: alguien quitó el dispositivo desde el teléfono. 403: WhatsApp rechaza el número (puede estar bloqueado).
     // En los dos casos insistir no sirve: se apaga y el admin decide si vincula de nuevo.
     log(loggedOut ? "la sesión se cerró desde el teléfono" : "WhatsApp rechazó la conexión (403)");
-    qrSince = 0;
+    linkSince = 0;
     await clearAuthState();
     await setSession({
-      status: "LOGGED_OUT", desired: "OFF", qr: null, qrAt: null, phone: null, pushName: null, connectedAt: null,
+      status: "LOGGED_OUT", desired: "OFF", ...NO_LINK, phone: null, pushName: null, connectedAt: null,
       lastError: loggedOut ? "LOGGED_OUT" : "BLOCKED",
     });
     return;
   }
   let wait;
-  if (code === 515) wait = 0; // WhatsApp pide reiniciar justo después de escanear el QR: es parte normal del enlace.
+  if (code === 515) wait = 0; // WhatsApp pide reiniciar justo después de aceptar el enlace: es parte normal del enlace.
   else if (code === 440) wait = REPLACED_WAIT_MS;
   else wait = BACKOFF_SEC[Math.min(attempt++, BACKOFF_SEC.length - 1)] * 1000;
   reconnectAt = Date.now() + wait;
   log(`conexión cerrada (${code ?? "sin código"}); reintento en ${Math.round(wait / 1000)} s`);
-  await setSession({ status: "CONNECTING", qr: null, qrAt: null, lastError: code === 515 ? null : `CLOSED_${code ?? "UNKNOWN"}` });
+  await setSession({ status: "CONNECTING", ...NO_LINK, lastError: code === 515 ? null : `CLOSED_${code ?? "UNKNOWN"}` });
 });
 
 // Mensajes que llegan al número. Se atienden dos cosas: el código con el que alguien verifica su WhatsApp, y BAJA (o STOP,
@@ -133,20 +142,21 @@ async function teardown({ logout = false } = {}) {
   const current = driver;
   driver = null;
   connected = false;
-  qrSince = 0;
+  linkSince = 0;
   attempt = 0;
   reconnectAt = 0;
   if (!current) return;
   await (logout ? current.logout() : current.stop()).catch(() => {});
 }
 
-async function connect() {
+async function connect(session) {
   starting = true;
+  servedRequest = requestOf(session);
   try {
-    await setSession({ status: "CONNECTING" });
-    const created = (useMock ? createMockDriver : createBaileysDriver)({ onQr, onOpen, onClose, onText });
+    await setSession({ status: "CONNECTING", ...NO_LINK });
+    const created = (useMock ? createMockDriver : createBaileysDriver)({ onQr, onCode, onOpen, onClose, onText });
     driver = created;
-    await created.start();
+    await created.start({ pairPhone: session.pairPhone });
   } catch (err) {
     driver = null;
     const wait = BACKOFF_SEC[Math.min(attempt++, BACKOFF_SEC.length - 1)] * 1000;
@@ -158,6 +168,8 @@ async function connect() {
   }
 }
 
+const requestOf = (session) => session.linkRequestedAt?.getTime() ?? 0;
+
 // Mira qué pidió el admin (vincular, apagar, desvincular) y lo cumple.
 async function control() {
   const session = await getSession();
@@ -166,27 +178,30 @@ async function control() {
     await teardown({ logout: true });
     await clearAuthState();
     jidCache.clear();
-    await setSession({ status: "DISCONNECTED", desired: "OFF", qr: null, qrAt: null, phone: null, pushName: null, connectedAt: null, lastError: null });
+    await setSession({ status: "DISCONNECTED", desired: "OFF", ...NO_LINK, phone: null, pushName: null, connectedAt: null, lastError: null });
     log("desvinculado");
     return;
   }
 
   if (session.desired !== "ON") {
     if (driver) await teardown();
-    if (!["DISCONNECTED", "LOGGED_OUT"].includes(session.status) || session.qr) {
-      await setSession({ status: "DISCONNECTED", qr: null, qrAt: null });
+    if (!["DISCONNECTED", "LOGGED_OUT"].includes(session.status) || session.qr || session.pairCode) {
+      await setSession({ status: "DISCONNECTED", ...NO_LINK });
     }
     return;
   }
 
-  if (qrSince && Date.now() - qrSince > QR_TIMEOUT_MS) {
+  // El admin pidió vincular de otra forma (código en vez de QR, u otro número): el intento abierto se deja.
+  if (driver && !starting && !connected && requestOf(session) !== servedRequest) await teardown();
+
+  if (linkSince && Date.now() - linkSince > QR_TIMEOUT_MS) {
     await teardown();
-    await setSession({ status: "DISCONNECTED", desired: "OFF", qr: null, qrAt: null, lastError: "QR_TIMEOUT" });
-    log("nadie escaneó el QR a tiempo");
+    await setSession({ status: "DISCONNECTED", desired: "OFF", ...NO_LINK, lastError: "QR_TIMEOUT" });
+    log("nadie completó el enlace a tiempo");
     return;
   }
 
-  if (!driver && !starting && Date.now() >= reconnectAt) await connect();
+  if (!driver && !starting && Date.now() >= reconnectAt) await connect(session);
 }
 
 // ── Envío ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -348,7 +363,7 @@ async function main() {
     await sleep(3000);
   }
 
-  await setSession({ lastSeenAt: new Date(), qr: null, qrAt: null });
+  await setSession({ lastSeenAt: new Date(), ...NO_LINK });
   // Lo que quedó a medio enviar cuando el proceso anterior se cortó vuelve a la cola.
   await prisma.whatsappMessage.updateMany({ where: { status: "SENDING" }, data: { status: "PENDING" } });
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { shippingAt } from "../../lib/shipping.js";
+import { StorePolicyList } from "../../components/StorePolicies.jsx";
 import { Link, useParams, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
@@ -861,6 +862,11 @@ export default function Product() {
               </li>
             ))}
           </ul>
+
+          <section aria-labelledby="condiciones-tienda" className="mt-5 border-t border-surface-container-high pt-5">
+            <h2 id="condiciones-tienda" className="mb-3 text-[15px] font-bold text-on-surface">Condiciones de {v.companyName}</h2>
+            <StorePolicyList policy={v} storeName={v.companyName} />
+          </section>
         </div>
       </section>
 

@@ -74,6 +74,7 @@ import { clearPublicCache } from "./middleware/publicCache.js";
 import { maintenanceGate } from "./middleware/maintenance.js";
 import { trackVendorActions } from "./lib/vendorUsage.js";
 import { renderStorePage, renderProductPage, sitemapXml, heroPreload, seoHome } from "./controllers/seoPages.controller.js";
+import { renderStaticSeoPage } from "./controllers/seoStaticPages.controller.js";
 
 export const app = express();
 
@@ -161,6 +162,13 @@ app.use((req, res, next) => {
 });
 app.use(express.urlencoded({ extended: true }));
 
+// Los datos de la API se pueden leer (la aplicación los necesita para pintar cada página, también cuando la abre Google), pero
+// no son páginas: se pide a los buscadores que no los muestren como resultado. Imágenes, PDF, mapa del sitio y /og sí.
+app.use((req, res, next) => {
+  if (!/^\/(uploads|brand|og|sitemap\.xml|seo-home|hero-preload)(\/|$)/.test(req.path)) res.set("X-Robots-Tag", "noindex");
+  next();
+});
+
 app.get("/health", (_req, res) => res.json({ ok: true, service: "zeudin-marketplace-api" }));
 
 // Bloque 46 (pedido explícito): el logo de la plataforma dejó de ser un
@@ -219,6 +227,7 @@ app.get("/factura/:token", publicInvoiceLimit, publicInvoice);
 const publicSignLimit = rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: "Demasiados intentos. Espera un momento." } });
 app.get("/firma-factura/:token", publicInvoiceLimit, publicSignatureInfo);
 app.post("/firma-factura/:token", publicSignLimit, publicSignatureSubmit);
+app.get("/og/pagina/:slug", renderStaticSeoPage);
 app.get("/og/tienda/:slug", renderStorePage);
 app.get("/og/producto/:vendorSlug/:productSlug", renderProductPage);
 app.get("/sitemap.xml", sitemapXml);

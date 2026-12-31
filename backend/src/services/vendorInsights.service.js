@@ -1,3 +1,5 @@
+import { hasDeliveryPolicy, hasReturnPolicy } from "../lib/storePolicy.js";
+import { VENDOR_POLICY_SELECT } from "../lib/shippingSelect.js";
 import { prisma } from "../lib/prisma.js";
 import { completenessScore } from "../lib/productRanking.js";
 import { algorithmPosition } from "../lib/assistantData.js";
@@ -23,12 +25,14 @@ function missingFromListing(p) {
 
 // Lista "Qué hacer hoy": solo lo que tiene algo pendiente, con el enlace al lugar donde se resuelve.
 async function todoList(vendorId, products) {
-  const [newOrders, unansweredReviews, unreadMessages, openPos] = await Promise.all([
+  const [newOrders, unansweredReviews, unreadMessages, openPos, vendor] = await Promise.all([
     prisma.order.count({ where: { vendorId, status: "NEW" } }),
     prisma.review.count({ where: { vendorId, isHidden: false, vendorReply: null, comment: { not: null }, createdAt: { gte: new Date(Date.now() - 30 * DAY) } } }),
     prisma.vendorMessage.count({ where: { vendorId, senderRole: "ADMIN", readAt: null } }).catch(() => 0),
     prisma.posSale.count({ where: { vendorId, status: { in: ["OPEN", "PENDING_TABLE"] } } }),
+    prisma.vendor.findUnique({ where: { id: vendorId }, select: VENDOR_POLICY_SELECT }),
   ]);
+  const missingPolicies = Number(!hasDeliveryPolicy(vendor)) + Number(!hasReturnPolicy(vendor));
   const active = products.filter((p) => p.isActive);
   const states = active.map((p) => stockStateOf(placesOf(p)));
   const lowStock = states.filter((s) => s === "low").length;
@@ -42,6 +46,7 @@ async function todoList(vendorId, products) {
     { key: "lowStock", count: lowStock, text: lowStock === 1 ? "producto por agotarse" : "productos por agotarse", to: "/vendedor/productos" },
     { key: "reviews", count: unansweredReviews, text: unansweredReviews === 1 ? "reseña sin responder" : "reseñas sin responder", to: "/vendedor/resenas" },
     { key: "messages", count: unreadMessages, text: unreadMessages === 1 ? "mensaje de la plataforma sin leer" : "mensajes de la plataforma sin leer", to: "/vendedor/mensajes" },
+    { key: "policies", count: missingPolicies, text: missingPolicies === 1 ? (hasDeliveryPolicy(vendor) ? "condición sin indicar a tus clientes: devoluciones" : "condición sin indicar a tus clientes: plazo de entrega") : "condiciones sin indicar a tus clientes: plazo de entrega y devoluciones", to: "/vendedor/configuracion?tab=politicas" },
     { key: "listings", count: weakListings, text: weakListings === 1 ? "ficha de producto incompleta (pierde visibilidad)" : "fichas de producto incompletas (pierden visibilidad)", to: "/vendedor/productos" },
     { key: "quota", count: overQuota, text: overQuota === 1 ? "producto fuera del cupo de tu plan" : "productos fuera del cupo de tu plan", to: "/vendedor/productos" },
   ];
