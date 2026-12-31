@@ -471,7 +471,7 @@ export async function sendVerificationPaymentReminderEmail(vendor, daysUntilDue)
 // stage (start, before, due, after, suspended) elige el sello: antes los cinco pasos llegaban con el mismo asunto
 // "Pago de tu plan: Tienda" y el mismo sello ámbar, y en la bandeja no se distinguía un recordatorio de una suspensión.
 // El asunto es el propio título del paso. Sin stage queda el sello genérico de PLAN_BILLING_NOTICE.
-export async function sendPlanBillingEmail(vendor, { title, message, stage, ctaHref }) {
+export async function sendPlanBillingEmail(vendor, { title, message, stage, badge, ctaHref, ctaLabel = "Pagar mi plan" }) {
   if (!vendor.user?.email) return { ok: false, error: "Sin correo de cuenta" };
   const { subject, html } = await verificationUpdateEmail({
     type: "PLAN_BILLING_NOTICE",
@@ -479,8 +479,8 @@ export async function sendPlanBillingEmail(vendor, { title, message, stage, ctaH
     title,
     message,
     subject: title ? `${title}: ${vendor.companyName}` : undefined,
-    badge: PLAN_BILLING_BADGE[stage],
-    ctaLabel: "Pagar mi plan",
+    badge: badge ?? PLAN_BILLING_BADGE[stage],
+    ctaLabel,
     ctaHref: ctaHref ?? `${env.frontendUrl}/vendedor/verificacion`,
   });
   const result = await sendViaResend({ to: vendor.user.email, subject, html });

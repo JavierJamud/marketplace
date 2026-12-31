@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, Link, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Briefcase, LayoutDashboard, Package, ShoppingCart, UtensilsCrossed, ShieldCheck, ShieldAlert, Settings, MessageSquare, Menu, Star, UserCog, Tag, Gift, Ban, Zap, LogOut, Users, Wallet, Contact, Award, ScanBarcode, ListChecks, X, WifiOff, Lock, ReceiptText, UserCheck } from "lucide-react";
@@ -22,6 +22,8 @@ import { VendorSearchBar } from "../../components/vendor/VendorSearchBar.jsx";
 import { AudioUnlockBanner } from "../../components/vendor/AudioUnlockBanner.jsx";
 import { PlanBillingBanner } from "../../components/vendor/PlanBillingBanner.jsx";
 import { ActivationBanner } from "../../components/vendor/ActivationBanner.jsx";
+import { useNewStoreSetup } from "../../components/vendor/setup/useNewStoreSetup.js";
+import PanelTour from "../../components/vendor/PanelTour.jsx";
 import { RenewalReminder } from "../../components/vendor/RenewalReminder.jsx";
 import { unlockAudioOnFirstInteraction } from "../../lib/orderNotificationSound.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
@@ -42,6 +44,11 @@ import { StaffFundCard } from "../../components/vendor/StaffFundCard.jsx";
 import { AppShellSkeleton } from "../../components/ui/Skeleton.jsx";
 import { PlanUpsell } from "../../components/vendor/PlanUpsell.jsx";
 import { SupportCard } from "../../components/vendor/SupportCard.jsx";
+import { lazyRetry } from "../../lib/lazyRetry.js";
+
+// Solo las usa una tienda sin activar: se bajan aparte para no cargar el formulario de documentos y los planes en cada panel.
+const SetupWindow = lazyRetry(() => import("../../components/vendor/setup/SetupWindow.jsx").then((m) => ({ default: m.SetupWindow })));
+const ReviewWindow = lazyRetry(() => import("../../components/vendor/setup/ReviewWindow.jsx").then((m) => ({ default: m.ReviewWindow })));
 
 // Bloque 183 (pedido explícito — "saldrán siempre todas las secciones que
 // están en el panel de vendedor, para que el vendedor pueda asignar... el
@@ -525,6 +532,8 @@ export default function VendorLayout() {
       return failureCount < 2 && status >= 500 && ![502, 503, 504].includes(status);
     },
     refetchOnMount: "always",
+    // Sin activar: se pregunta cada 30 s para que el panel se abra solo cuando el equipo apruebe (o avise si devolvió algo).
+    refetchInterval: (q) => (["AWAITING_PAYMENT", "IN_REVIEW", "NEEDS_FIXES"].includes(q.state.data?.activationStatus) ? 30_000 : false),
   });
   // Bloque 222: mismo criterio que resolveVendorImg (VendorProfile.jsx) —
   // el logo puede ser un archivo subido (path relativo al backend) o un
@@ -548,6 +557,7 @@ export default function VendorLayout() {
   // acceso mientras ese usuario sigue con el panel ABIERTO (sin recargar
   // nada), el cambio le llega solo, sin que tenga que cerrar sesión.
   const isStaff = user?.role === "VENDOR_STAFF";
+  const setup = useNewStoreSetup(vendor, !!user && !isStaff);
   const {
     data: staffProfile,
     isError: staffProfileFailed,
@@ -682,6 +692,9 @@ export default function VendorLayout() {
   }
 
   const mySections = staffProfile?.allowedSections ?? null;
+  // Sin el primer pago confirmado el panel es solo un recorrido: cada sección explica qué hace y nada se puede cambiar (el
+  // servidor también lo cierra). Solo quedan reales el pago, los mensajes al equipo y los avisos.
+  const tourMode = !isStaff && !isSupportMode && ["AWAITING_PAYMENT", "IN_REVIEW", "NEEDS_FIXES"].includes(vendor?.activationStatus);
   // Escáner del encabezado: la tienda y quien tenga Productos o Pedidos leen el código en la tienda; un agente de ventas, solo con su
   // permiso de proponer pedidos. Agregar un producto desconocido exige poder modificar Productos.
   const scanUrl = !isStaff || mySections?.includes("productos") || mySections?.includes("pedidos") ? "/products/me/scan" : staffProfile?.canCreateOrders ? "/vendor-staff/me/agent/scan" : null;
@@ -699,7 +712,7 @@ export default function VendorLayout() {
     // El dueño sí ve lo que su plan no trae, con la etiqueta del plan que lo incluye (al abrirlo, la pantalla explica y lleva a
     // Suscripción). El personal y el soporte no pueden cambiar el plan: para ellos sigue sin salir.
     .filter((n) => planIncludes(n, vendor?.planFeatures) || (!isStaff && !isSupportMode))
-    .map((n) => (planIncludes(n, vendor?.planFeatures) ? n : { ...n, lockedPlan: firstPlanWith(plans, n.planFlag)?.displayName ?? "Plan superior" }))
+    .map((n) => (tourMode || planIncludes(n, vendor?.planFeatures) ? n : { ...n, lockedPlan: firstPlanWith(plans, n.planFlag)?.displayName ?? "Plan superior" }))
     .filter((n) => !isSupportMode || supportCanOpen(n.to))
     .map((n) => (isSupportMode && n.to === "/vendedor/perfil" ? { ...n, label: "Datos y logo" } : n))
     .filter((n) => {
@@ -722,7 +735,7 @@ export default function VendorLayout() {
   // Sección fuera del plan a la que se llegó por un enlace directo o por el buscador. Mesas de una tienda que no es
   // restaurante no cuenta: ahí la propia pantalla explica que es solo para restaurantes.
   const planLockedItem =
-    currentNavItem && !planIncludes(currentNavItem, vendor?.planFeatures) && (!currentNavItem.restaurantOnly || vendor?.isRestaurant)
+    !tourMode && currentNavItem && !planIncludes(currentNavItem, vendor?.planFeatures) && (!currentNavItem.restaurantOnly || vendor?.isRestaurant)
       ? currentNavItem
       : null;
   if (isSupportMode && !supportCanOpen(currentPath)) return <Navigate to="/vendedor" replace />;
@@ -857,7 +870,7 @@ export default function VendorLayout() {
                 {/* El plan con el nombre que le puso el admin (cualquier plan, también uno nuevo); sin pagar o sin la insignia que
                     pide, se muestra el plan por defecto. La prueba gratis se marca con los días que quedan. Mientras /settings no
                     responde no se pinta nada, para no mostrar la clave interna del plan. */}
-                {isStaff ? "Usuario autorizado" : vendor && defaultPlanKey ? (() => {
+                {isStaff ? "Usuario autorizado" : tourMode ? "Sin plan activo" : vendor && defaultPlanKey ? (() => {
                   const plan = vendorPlanStatus(vendor, planNames, defaultPlanKey);
                   return `Plan ${plan.label}${plan.daysLabel ? ` · ${plan.daysLabel.toLowerCase()}` : ""}`;
                 })() : null}
@@ -1057,10 +1070,10 @@ export default function VendorLayout() {
             Plan Premium): solo el dueño/admin decide sobre esto, nunca un
             usuario de sistema (mismo criterio que OffersAnnouncementPopup
             de abajo). */}
-        {!isStaff && <StoreVisibilityBanner vendor={vendor} />}
-        {!isStaff && !isSupportMode && <TrialChecklistBanner vendor={vendor} />}
-        {!isStaff && <TrialStatusBanner vendor={vendor} />}
-        {!isStaff && !isSupportMode && <ActivationBanner vendor={vendor} />}
+        {!isStaff && !tourMode && <StoreVisibilityBanner vendor={vendor} />}
+        {!isStaff && !isSupportMode && !tourMode && <TrialChecklistBanner vendor={vendor} />}
+        {!isStaff && !tourMode && <TrialStatusBanner vendor={vendor} />}
+        {!isStaff && !isSupportMode && <ActivationBanner vendor={vendor} onOpenSetup={setup.show} />}
         {!isStaff && !isSupportMode && <PlanBillingBanner vendor={vendor} />}
         {!isStaff && !isSupportMode && <RenewalReminder vendor={vendor} />}
         <OfflineBar />
@@ -1079,7 +1092,9 @@ export default function VendorLayout() {
             usaba para su propio NAV. */}
         {/* Al dueño, en una sección que su plan no trae, se le explica qué gana y desde qué plan, en vez de la pantalla con
             botones que el servidor rechaza (o de mandarlo a otra sección sin decirle por qué). */}
-        {planLockedItem ? (
+        {tourMode && !["/vendedor/activar", "/vendedor/pago-manual", "/vendedor/mensajes", "/vendedor/verificacion"].includes(currentPath) ? (
+          <PanelTour path={currentNavItem?.to ?? "/vendedor"} item={currentNavItem ?? nav[0]} nav={nav} inReview={vendor?.activationStatus === "IN_REVIEW"} onOpenSetup={setup.mode === "setup" || setup.mode === "fixes" ? setup.show : null} />
+        ) : planLockedItem ? (
           <div>
             <h1 className="mb-4 font-display text-[22px] font-extrabold leading-tight tracking-tight text-on-surface sm:text-[26px]">{planLockedItem.label}</h1>
             <PlanUpsell
@@ -1099,7 +1114,7 @@ export default function VendorLayout() {
       {!isSupportMode && (
         <>
       {!isStaff && <SupportRequestPopup />}
-          {!isStaff && <TrialOfferPopup vendor={vendor} />}
+          {!isStaff && !tourMode && <TrialOfferPopup vendor={vendor} />}
           {/* Bloque 259 (pedido explícito): asistente de negocio como botón flotante en
               TODAS las pantallas del panel del dueño (antes una sección del menú, solo
               para tiendas verificadas con plan). Lo usa también una tienda sin plan:
@@ -1114,9 +1129,16 @@ export default function VendorLayout() {
           <div data-support-private>
             <ReportProblemButton />
           </div>
-          {!isStaff && <TrialWelcomePopup vendor={vendor} />}
+          {!isStaff && !tourMode && <TrialWelcomePopup vendor={vendor} />}
           {/* Documentos aprobados por el equipo: felicitación y camino al paso 3 (el pago). Solo el dueño decide sobre el plan. */}
-          {!isStaff && <DocsApprovedPopup vendor={vendor} />}
+          {!isStaff && !tourMode && <DocsApprovedPopup vendor={vendor} />}
+          {/* Tienda nueva: configurar paso a paso, elegir plan y pagar; y la felicitación mientras el equipo revisa. */}
+          <Suspense fallback={null}>
+            {(setup.mode === "setup" || setup.mode === "fixes") && (
+              <SetupWindow key={setup.mode} vendor={vendor} mode={setup.mode} open={setup.open} onClose={setup.close} initialPlanType={setup.initialPlanType} />
+            )}
+            {setup.mode === "review" && <ReviewWindow vendor={vendor} email={user?.email} open={setup.open} onClose={setup.close} />}
+          </Suspense>
           {/* Bloque 164: montado a nivel de layout (como el de arriba) — así
               suena y aparece sin importar en qué sección del panel esté el
               vendedor, no solo dentro de "Pedidos". Bloque 183: un usuario de
@@ -1164,9 +1186,9 @@ export default function VendorLayout() {
               se superponen visualmente. `enabled` espera a que vendor/user ya
               hayan cargado (mismo criterio que NewOrderPopup/StaleOrderAlert,
               que ya vienen recibiendo `vendor` solo cuando existe). */}
-          <TargetedOfferPopup enabled={!!vendor && !!user} />
+          <TargetedOfferPopup enabled={!!vendor && !!user && !tourMode} />
           {/* Avisos del admin para las tiendas (Admin > Avisos a tiendas): solo al dueño. */}
-          <VendorPanelNoticePopup enabled={!!vendor && user?.role === "VENDOR"} />
+          <VendorPanelNoticePopup enabled={!!vendor && user?.role === "VENDOR" && !tourMode} />
         </>
       )}
     </div>

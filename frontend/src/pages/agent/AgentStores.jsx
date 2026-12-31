@@ -5,6 +5,9 @@ import { Store, MessageCircle, Clock, CheckCircle2, PauseCircle, XCircle, Extern
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import { Button } from "../../components/ui/Button.jsx";
+import { Select } from "../../components/ui/Select.jsx";
+import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
+import { ShareButton } from "../../components/agent/ShareButton.jsx";
 import { Input } from "../../components/ui/Input.jsx";
 import { ListSkeleton } from "../../components/ui/Skeleton.jsx";
 
@@ -55,21 +58,24 @@ export default function AgentStores() {
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState(null);
   const [message, setMessage] = useState("");
+  const [category, setCategory] = useState("");
+  const [consent, setConsent] = useState(false);
   const wanted = (params.get("tienda") ?? "").toLowerCase();
 
   const mine = useQuery({ queryKey: ["sales-agent-memberships"], queryFn: async () => (await api.get("/sales-agents/me/memberships")).data.memberships });
-  const stores = useQuery({ queryKey: ["sales-agent-stores", q], queryFn: async () => (await api.get("/sales-agents/stores", { params: { q: q.trim() || undefined } })).data, placeholderData: (prev) => prev });
+  const stores = useQuery({ queryKey: ["sales-agent-stores", q, category], queryFn: async () => (await api.get("/sales-agents/stores", { params: { q: q.trim() || undefined, category: category || undefined } })).data, placeholderData: (prev) => prev });
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["sales-agent-memberships"] });
     queryClient.invalidateQueries({ queryKey: ["sales-agent-stores"] });
   };
   const request = useMutation({
-    mutationFn: async (vendorId) => (await api.post("/sales-agents/memberships", { vendorId, message: message.trim() || undefined })).data,
+    mutationFn: async (vendorId) => (await api.post("/sales-agents/memberships", { vendorId, message: message.trim() || undefined, acceptDataSharing: true })).data,
     onSuccess: () => {
       toast.success("Solicitud enviada. La tienda recibe un aviso y te responde.");
       setOpenId(null);
       setMessage("");
+      setConsent(false);
       refresh();
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo enviar la solicitud."),
@@ -86,6 +92,8 @@ export default function AgentStores() {
   const memberships = mine.data ?? [];
   const list = stores.data?.stores ?? [];
   const kycOk = stores.data?.kycSubmitted !== false;
+  const agentCode = stores.data?.agentCode;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   return (
     <div className="max-w-[760px] space-y-6">
@@ -142,17 +150,21 @@ export default function AgentStores() {
       )}
 
       <section>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
           <h2 className="text-[14px] font-bold text-on-surface">Tiendas que reciben agentes</h2>
-          <div className="w-full sm:w-64">
-            <Input label="Buscar tienda" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="grid w-full gap-2 sm:w-auto sm:grid-cols-[200px_200px]">
+            <Input label="Buscar por nombre" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Select label="Categoría" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="">Todas</option>
+              {(stores.data?.categories ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
           </div>
         </div>
         {stores.isLoading ? (
           <ListSkeleton rows={4} />
         ) : list.length === 0 ? (
           <p className="rounded-xl border border-dashed border-surface-container-high p-6 text-center text-[13.5px] text-on-surface-variant">
-            {q ? "Ninguna tienda coincide con tu búsqueda." : "Por ahora ninguna tienda está recibiendo agentes. Vuelve pronto."}
+            {q || category ? "Ninguna tienda coincide con tu búsqueda." : "Por ahora ninguna tienda está recibiendo agentes. Vuelve pronto."}
           </p>
         ) : (
           <ul className="space-y-2">
@@ -160,22 +172,27 @@ export default function AgentStores() {
               const highlighted = wanted && s.slug === wanted;
               return (
                 <li key={s.id} className={`rounded-xl border bg-surface-container-lowest p-3 ${highlighted ? "border-tertiary-accent" : "border-surface-container-high"}`}>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                     <StoreLogo store={s} />
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 basis-40">
                       <p className="line-clamp-2 break-words text-[14px] font-bold leading-tight text-on-surface">{s.name}</p>
-                      <p className="truncate text-[12px] text-outline">{[s.category, s.isRestaurant ? "Restaurante" : null].filter(Boolean).join(" · ") || "Tienda"}</p>
+                      <p className="truncate text-[12px] text-outline">{[s.category, s.isRestaurant ? "Restaurante" : null].filter(Boolean).join(" · ") || "Tienda"} · {s.productCount} {s.productCount === 1 ? "producto" : "productos"}</p>
                     </div>
+                    <div className="flex w-full flex-shrink-0 items-center gap-1.5 sm:w-auto">
                     <a href={`/tienda/${s.slug}`} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded text-on-surface-variant hover:bg-surface-container" aria-label={`Ver la tienda ${s.name}`} title="Ver la tienda">
                       <ExternalLink className="h-4 w-4" aria-hidden="true" />
                     </a>
+                    {agentCode && (
+                      <ShareButton url={`${origin}/tienda/${s.slug}?agente=${agentCode}`} text={`${s.name}: mira sus productos`} label="Enlace" />
+                    )}
                     {s.status && s.status !== "REJECTED" ? (
                       <StatusPill status={s.status} />
                     ) : (
-                      <Button size="sm" disabled={!kycOk} onClick={() => { setOpenId(openId === s.id ? null : s.id); setMessage(""); }}>
+                      <Button size="sm" disabled={!kycOk} onClick={() => { setOpenId(openId === s.id ? null : s.id); setMessage(""); setConsent(false); }}>
                         {s.status === "REJECTED" ? "Pedir otra vez" : "Pedir trabajar"}
                       </Button>
                     )}
+                    </div>
                   </div>
                   {openId === s.id && (
                     <form
@@ -195,9 +212,13 @@ export default function AgentStores() {
                         placeholder="Cuéntale cómo piensas vender sus productos."
                         className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-2.5 text-[13.5px] text-on-surface placeholder:text-outline focus:border-primary-container focus:outline-none"
                       />
+                      <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-container px-3 py-2">
+                        <span className="text-[12.5px] leading-[17px] text-on-surface">Acepto que mis datos y mi verificación de identidad se compartan con esta tienda para revisar mi solicitud.</span>
+                        <ToggleSwitch isActive={consent} label="Acepto compartir mis datos con la tienda" onToggle={() => setConsent((v) => !v)} />
+                      </div>
                       <div className="flex items-center justify-end gap-2">
                         <Button type="button" size="sm" variant="ghost" onClick={() => setOpenId(null)}>Cancelar</Button>
-                        <Button type="submit" size="sm" disabled={request.isPending}>{request.isPending ? "Enviando..." : "Enviar solicitud"}</Button>
+                        <Button type="submit" size="sm" disabled={request.isPending || !consent}>{request.isPending ? "Enviando..." : "Enviar solicitud"}</Button>
                       </div>
                     </form>
                   )}

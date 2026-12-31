@@ -52,21 +52,36 @@ async function myVendor(userId) {
 export async function listStores(req, res) {
   const agent = await myAgent(req.user.id);
   const q = String(req.query.q ?? "").trim().slice(0, 60);
-  const [vendors, mine] = await Promise.all([
+  const categoryId = String(req.query.category ?? "").trim().slice(0, 40);
+  const [vendors, mine, categoryRows] = await Promise.all([
     prisma.vendor.findMany({
-      where: { ...OPEN_STORE_WHERE, ...(q ? { companyName: { contains: q, mode: "insensitive" } } : {}) },
-      select: { id: true, slug: true, companyName: true, logoUrl: true, color: true, isRestaurant: true, description: true, businessCategory: { select: { name: true } } },
+      where: { ...OPEN_STORE_WHERE, ...(q ? { companyName: { contains: q, mode: "insensitive" } } : {}), ...(categoryId ? { businessCategoryId: categoryId } : {}) },
+      select: { id: true, slug: true, companyName: true, logoUrl: true, color: true, isRestaurant: true, menuPublic: true, description: true, businessCategory: { select: { name: true } } },
       orderBy: { companyName: "asc" },
       take: 80,
     }),
     prisma.agentMembership.findMany({ where: { agentId: agent.id }, select: { vendorId: true, status: true } }),
+    prisma.vendor.findMany({ where: { ...OPEN_STORE_WHERE, businessCategoryId: { not: null } }, select: { businessCategory: { select: { id: true, name: true } } }, distinct: ["businessCategoryId"] }),
   ]);
+  // Productos a la vista de cada tienda (los mismos que ve el público; los solo de mesa cuentan si el menú es público).
+  const counts = vendors.length
+    ? await prisma.product.groupBy({ by: ["vendorId", "availableForTableMenu"], where: { vendorId: { in: vendors.map((v) => v.id) }, isActive: true, hiddenFromStore: false, overQuota: false }, _count: { _all: true } })
+    : [];
+  const productCount = new Map();
+  for (const c of counts) {
+    const v = vendors.find((x) => x.id === c.vendorId);
+    if (c.availableForTableMenu && !v?.menuPublic) continue;
+    productCount.set(c.vendorId, (productCount.get(c.vendorId) ?? 0) + c._count._all);
+  }
   const status = new Map(mine.map((m) => [m.vendorId, m.status]));
   res.json({
     kycSubmitted: !!agent.kycSubmittedAt,
+    agentCode: agent.code,
+    categories: categoryRows.map((r) => r.businessCategory).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, "es")),
     stores: vendors.map((v) => ({
       id: v.id, slug: v.slug, name: v.companyName, logoUrl: v.logoUrl, color: v.color, isRestaurant: v.isRestaurant,
       category: v.businessCategory?.name ?? null, description: v.description ? String(v.description).slice(0, 140) : null,
+      productCount: productCount.get(v.id) ?? 0,
       status: status.get(v.id) ?? null,
     })),
   });
@@ -75,6 +90,8 @@ export async function listStores(req, res) {
 const requestSchema = z.object({
   vendorId: z.string().min(1).max(40),
   message: z.string().trim().max(400).optional(),
+  // Aceptar que sus datos y su verificación se compartan con la tienda para revisar su solicitud.
+  acceptDataSharing: z.literal(true, { errorMap: () => ({ message: "Para pedir trabajar tienes que aceptar que compartamos tus datos con la tienda." }) }),
 });
 
 export async function requestMembership(req, res) {
@@ -92,8 +109,8 @@ export async function requestMembership(req, res) {
   if (open >= MAX_OPEN_REQUESTS) throw new AppError("Tienes muchas solicitudes esperando respuesta. Espera a que las tiendas respondan.", 429);
 
   const membership = existing
-    ? await prisma.agentMembership.update({ where: { id: existing.id }, data: { status: "PENDING", message: data.message || null, reviewNote: null, reviewedAt: null } })
-    : await prisma.agentMembership.create({ data: { agentId: agent.id, vendorId: vendor.id, message: data.message || null } });
+    ? await prisma.agentMembership.update({ where: { id: existing.id }, data: { status: "PENDING", message: data.message || null, reviewNote: null, reviewedAt: null, dataConsentAt: new Date() } })
+    : await prisma.agentMembership.create({ data: { agentId: agent.id, vendorId: vendor.id, message: data.message || null, dataConsentAt: new Date() } });
 
   await prisma.vendorNotification
     .create({ data: { vendorId: vendor.id, type: "AGENT_REQUEST", title: "Un agente quiere trabajar contigo", body: `${agent.user.fullName} pidió ser agente de ventas de ${vendor.companyName}. Revisa su verificación y decide.`, refCode: membership.id } })
@@ -140,7 +157,7 @@ function presentRequest(m, balances) {
   return {
     balances: balances ?? null,
     permissions: { canCreateOrders: m.canCreateOrders, canManageOrders: m.canManageOrders },
-    id: m.id, status: m.status, message: m.message, reviewNote: m.reviewNote, reviewedAt: m.reviewedAt, createdAt: m.createdAt,
+    id: m.id, status: m.status, message: m.message, reviewNote: m.reviewNote, reviewedAt: m.reviewedAt, createdAt: m.createdAt, dataConsentAt: m.dataConsentAt,
     terms: m.commissionType ? presentTerms(m) : null,
     agent: {
       id: a.id, code: a.code, fullName: a.user.fullName, email: a.user.email, phone: a.user.phone,

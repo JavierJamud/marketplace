@@ -41,6 +41,8 @@ export async function getTrialChecklist(vendorOrId) {
   const vendor = typeof vendorOrId === "string" ? await loadVendorForChecklist(vendorOrId) : vendorOrId;
   if (!vendor) return [];
   const v = vendor.verification;
+  // Documentos rechazados de una tienda que aún no está activa: las fotos existen, pero hay que enviarlas de nuevo.
+  const docsRejected = vendor.verificationStatus === "REJECTED" && vendor.activationStatus !== "ACTIVE";
   return [
     { key: "companyName", label: "Nombre de la empresa", done: !!vendor.companyName },
     { key: "ownerName", label: "Nombre del responsable", done: !!vendor.ownerName },
@@ -56,8 +58,8 @@ export async function getTrialChecklist(vendorOrId) {
     { key: "companyAddress", label: "Dirección legal del negocio", done: !!vendor.companyAddress },
     { key: "registrationCountryId", label: "País de registro legal", done: !!(vendor.registrationCountryId || vendor.registrationCountryOther) },
     { key: "legalProvinceId", label: "Provincia y municipio de registro legal", done: !!(vendor.legalProvinceId || vendor.legalProvinceOther) },
-    { key: "idDocument", label: "Documento de identidad (foto)", done: !!v?.idPhotoFrontUrl },
-    { key: "selfie", label: "Selfie de verificación", done: !!v?.selfieUrl },
+    { key: "idDocument", label: "Documento de identidad (foto)", done: !!v?.idPhotoFrontUrl && !docsRejected },
+    { key: "selfie", label: "Selfie de verificación", done: !!v?.selfieUrl && !docsRejected },
     // Bloque 235: requisito NUEVO, exclusivo de este checklist — logoUrl no
     // es obligatorio en ningún otro lugar de la app (registro, edición de
     // perfil, envío de KYC). Un vendedor que nunca toma el trial puede

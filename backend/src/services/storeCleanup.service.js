@@ -17,9 +17,14 @@ const PROFILE_REMINDER_DAYS = [1, 3, 7, 14, 30];
 
 const fmtDate = (d) => new Date(d).toLocaleDateString("es-CU", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Havana" });
 
-async function notice(vendor, { title, body, stage = "before", url = "/vendedor/activar" }) {
+async function setupPending(vendorId) {
+  const { profileMissing } = await import("./activation.service.js");
+  return (await profileMissing(vendorId)).length > 0;
+}
+
+async function notice(vendor, { title, body, stage = "before", url = "/vendedor/activar", ctaLabel }) {
   await prisma.vendorNotification.create({ data: { vendorId: vendor.id, type: "ADMIN_NOTICE", refCode: PLAN_BILLING_REF, title, body } }).catch(() => {});
-  if (vendor.user?.email) await sendPlanBillingEmail(vendor, { title, message: body, stage, ctaHref: `${env.frontendUrl}${url}` }).catch(() => {});
+  if (vendor.user?.email) await sendPlanBillingEmail(vendor, { title, message: body, stage, ctaHref: `${env.frontendUrl}${url}`, ctaLabel }).catch(() => {});
 }
 
 export async function cleanUnpaidAccounts() {
@@ -47,8 +52,10 @@ export async function cleanUnpaidAccounts() {
     const left = Math.max(1, Math.ceil(limit - age));
     await notice(v, {
       title: left === 1 ? "Tu cuenta se elimina mañana si no pagas" : `Tu tienda aún no está activa: te quedan ${left} días`,
-      body: `Elige tu plan y paga para activar ${v.companyName}. Si no lo haces antes del ${fmtDate(deleteOn)}, tu cuenta se elimina. Mientras tanto nadie ve tu tienda.`,
+      body: `${(await setupPending(v.id)) ? `Termina de configurar ${v.companyName}, elige tu plan y paga para activarla.` : `Elige tu plan y paga para activar ${v.companyName}.`} Si no lo haces antes del ${fmtDate(deleteOn)}, tu cuenta se elimina. Mientras tanto nadie ve tu tienda.`,
       stage: left <= 3 ? "due" : "before",
+      url: "/vendedor",
+      ctaLabel: "Terminar y activar mi tienda",
     });
     await prisma.vendor.update({ where: { id: v.id }, data: { unpaidNoticeStage: stage } });
     stats.reminders++;
@@ -72,6 +79,30 @@ export async function remindAwaitingProfile() {
       title: "Tu pago está aprobado: completa tu tienda para que salga",
       body: `Tu tienda aún no se ve. Te falta: ${missing.map((m) => m.label).join(", ")}. Tu plan empieza a contar cuando los completes, así no pierdes ningún día.`,
       url: "/vendedor/completar",
+      ctaLabel: "Completar mi tienda",
+    });
+    await prisma.vendor.update({ where: { id: v.id }, data: { unpaidNoticeStage: stage } });
+    reminders++;
+  }
+  return reminders;
+}
+
+// Tienda nueva con el pago guardado y datos devueltos que no ha corregido: recordatorios en los mismos días. No se elimina: ya pagó.
+export async function remindNeedsFixes() {
+  let reminders = 0;
+  const vendors = await prisma.vendor.findMany({ where: { deletedAt: null, activationStatus: "NEEDS_FIXES" }, include: { user: { select: { email: true } } } });
+  for (const v of vendors) {
+    const returned = await prisma.activityLog.findFirst({ where: { vendorId: v.id, action: "store_data_returned" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+    if (!returned) continue;
+    const age = (Date.now() - new Date(returned.createdAt).getTime()) / DAY_MS;
+    const stage = PROFILE_REMINDER_DAYS.reduce((acc, d, i) => (age >= d ? i + 1 : acc), 0);
+    if (stage <= v.unpaidNoticeStage) continue;
+    await notice(v, {
+      title: "Tu tienda espera que corrijas unos datos",
+      body: `Tu pago está guardado, pero ${v.companyName} no se activa hasta que corrijas esto: ${v.activationFixReason ?? "los datos que te devolvimos"} Corrígelo en tu panel y toca Enviar a revisión.`,
+      stage: "fixes",
+      url: "/vendedor",
+      ctaLabel: "Corregir mis datos",
     });
     await prisma.vendor.update({ where: { id: v.id }, data: { unpaidNoticeStage: stage } });
     reminders++;
@@ -82,6 +113,7 @@ export async function remindAwaitingProfile() {
 export async function runStoreCleanup() {
   const unpaid = await cleanUnpaidAccounts();
   const profile = await remindAwaitingProfile();
-  console.log(`[storeCleanup] sin pago: avisos=${unpaid.reminders} eliminadas=${unpaid.deleted}; perfil pendiente: avisos=${profile}`);
-  return { unpaid, profile };
+  const fixes = await remindNeedsFixes();
+  console.log(`[storeCleanup] sin pago: avisos=${unpaid.reminders} eliminadas=${unpaid.deleted}; perfil pendiente: avisos=${profile}; datos por corregir: avisos=${fixes}`);
+  return { unpaid, profile, fixes };
 }

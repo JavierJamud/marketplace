@@ -1126,7 +1126,8 @@ model TrustedDevice {
 model PendingRegistration {
   id            String   @id @default(cuid())
   email         String
-  passwordHash  String
+  // null mientras la persona no llega al último paso: la contraseña se elige después de confirmar el correo.
+  passwordHash  String?
   fullName      String
   phone         String
   country       String
@@ -1502,6 +1503,11 @@ model Vendor {
   // activatedAt: cuándo el equipo aprobó el primer pago (de ahí corre la vigencia).
   activationStatus      VendorActivationStatus @default(ACTIVE)
   activationRequestedAt DateTime?
+  // Última vez que la tienda quedó en revisión (el pago o los datos corregidos): desde aquí corren las 24 horas del equipo.
+  activationReviewAt    DateTime?
+  // Lo que el equipo devolvió para corregir: motivo y partes ("datos", "logo", "zona", "identidad").
+  activationFixReason   String?
+  activationFixSections String[]  @default([])
   activatedAt           DateTime?
   // Vencimiento sin pago (sin días de gracia): el día que vence el plan sin renovación la tienda se suspende, pierde la insignia y
   // lo que dio el plan, y su panel queda solo para pagar. planExpiredAt la distingue de una tienda nueva que aún se prepara.
@@ -2116,6 +2122,9 @@ enum VendorActivationStatus {
   // El equipo aprobó el pago pero a la tienda le faltan datos obligatorios: sigue oculta y su plan empieza a contar cuando los
   // completa (services/activation.service.js: activateWhenProfileComplete).
   AWAITING_PROFILE
+  // El equipo revisó la tienda y le devolvió datos por corregir (activationFixSections). El pago queda guardado: al corregirlos
+  // y enviarlos otra vez vuelve a IN_REVIEW.
+  NEEDS_FIXES
 }
 
 model VendorLocation {
@@ -4661,6 +4670,8 @@ model AgentMembership {
   // llegan con su código. Los cambia el dueño cuando quiera.
   canCreateOrders    Boolean               @default(false)
   canManageOrders    Boolean               @default(false)
+  // Cuándo el agente aceptó que sus datos y su verificación se compartan con esta tienda para revisar su solicitud.
+  dataConsentAt      DateTime?
   reviewedAt         DateTime?
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt

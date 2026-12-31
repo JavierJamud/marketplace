@@ -2,11 +2,15 @@ import { Router } from "express";
 import * as authController from "../controllers/auth.controller.js";
 import * as twoFactorApp from "../controllers/twoFactorApp.controller.js";
 import { authenticate } from "../middleware/auth.js";
-import { loginRateLimit, passwordResetRateLimit, registerRateLimit } from "../middleware/rateLimit.js";
+import { loginRateLimit, passwordResetRateLimit, registerRateLimit, registrationCheckRateLimit } from "../middleware/rateLimit.js";
 
 const router = Router();
 
+// Comprobación de los datos personales al pasar de paso: dice en ese momento si el correo o el teléfono ya están registrados.
+router.post("/register/check", registrationCheckRateLimit, authController.checkRegistration);
 router.post("/register", registerRateLimit, authController.register);
+// Último paso: con el correo confirmado, la contraseña crea la cuenta.
+router.post("/complete-registration", passwordResetRateLimit, authController.completeRegistration);
 // Bloque 59: segundo paso del registro (código de 6 dígitos por correo) —
 // mismo rate limit que el resto de los endpoints de "código de 6 dígitos"
 // (nunca el de /register, ese está pensado para spam de creación de cuentas,

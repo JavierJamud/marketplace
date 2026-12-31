@@ -254,6 +254,8 @@ router.post("/support-agents", requireActionCode("SUPPORT_AGENT_MANAGE"), suppor
 router.patch("/support-agents/:id", requireActionCode("SUPPORT_AGENT_MANAGE"), supportAgents.updateSupportAgent);
 router.delete("/support-agents/:id", requireActionCode("SUPPORT_AGENT_MANAGE"), supportAgents.deleteSupportAgent);
 router.patch("/subscription-payments/:id/reject", adminController.rejectSubscriptionPayment);
+// Tienda nueva: el pago está bien, pero hay datos que corregir.
+router.patch("/subscription-payments/:id/return-data", adminController.returnActivationData);
 
 // Bloque 153 (pedido explícito — "si se desea cambiar el nombre o algo o
 // responsable se debe enviar la solicitud al admin para prevenir fraudes").

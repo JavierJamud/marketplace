@@ -705,8 +705,9 @@ export function supportAccessAlreadyText({ row, now = new Date() }) {
   return [heading("ℹ️", "Esa solicitud ya venció"), "Si hace falta, soporte la vuelve a pedir."].join("\n");
 }
 
-export function wrongNumberReplyText(lastDigits) {
-  return [heading("⚠️", "Ese código es de otro número"), `Se pidió para el número que termina en ${lastDigits}. Envíalo desde ese WhatsApp o corrige el número en Baznova.`].join("\n");
+// No dice qué número se registró: quien escribe desde otro WhatsApp no tiene por qué saberlo.
+export function wrongNumberReplyText() {
+  return [heading("⚠️", "Ese código es de otro número"), "Se pidió para otro WhatsApp. Envíalo desde el número que registraste en Baznova o corrige el número allí."].join("\n");
 }
 
 export function testText() {

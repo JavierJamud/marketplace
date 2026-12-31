@@ -16,6 +16,7 @@ import { PasswordInput } from "../../components/ui/PasswordInput.jsx";
 import { Select } from "../../components/ui/Select.jsx";
 import { PhoneInput } from "../../components/ui/PhoneInput.jsx";
 import { Spinner } from "../../components/ui/Spinner.jsx";
+import { StepProgress } from "../../components/ui/StepProgress.jsx";
 import { PlanComparisonModal } from "../../components/PlanComparisonModal.jsx";
 import { enterpriseWhatsappLink, isBadgeUpgrade, suggestedUpgradePlan } from "../../components/plans/PlansCatalog.jsx";
 import { PLAN_KEY_PATTERN } from "../../lib/planStatus.js";
@@ -346,6 +347,14 @@ function AccountShell({ mode = "customer", badge = true, children }) {
   );
 }
 
+function StepAlert({ children }) {
+  return (
+    <p role="alert" className="rounded-xl bg-error/10 p-3 text-label-md font-semibold text-error">
+      {children}
+    </p>
+  );
+}
+
 const MIN_LOADING_MS = 500;
 
 // Garantiza que el spinner de carga dure al menos MIN_LOADING_MS aunque el
@@ -490,7 +499,7 @@ function clearPending2fa(mode) {
 export default function Account({ mode = "customer" }) {
   // Enlace de socio que llegó directo a esta pantalla (…/vendedor/ingresar?socio=CODIGO).
   useEffect(() => capturePartnerRef(), []);
-  const { user: sessionUser, loading: authLoading, login, verifyTwoFactor, register, verifyRegistration, refetch, logout } = useAuth();
+  const { user: sessionUser, loading: authLoading, login, verifyTwoFactor, register, verifyRegistration, completeRegistration, refetch, logout } = useAuth();
   const { siteName } = usePlatformSettings();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -583,6 +592,12 @@ export default function Account({ mode = "customer" }) {
   const [vendorError, setVendorError] = useState("");
   // Una cuenta de cliente que aún no tiene tienda y la está terminando de crear (salta los pasos de datos personales y contraseña).
   const [completingStore, setCompletingStore] = useState(false);
+  // Avisos del paso actual, junto a cada campo (email, phone, companyName, username, password) o debajo del formulario (general).
+  // No se pasa al paso siguiente mientras el servidor encuentre un problema en este.
+  const [stepErrors, setStepErrors] = useState({});
+  const clearStepError = (key) => setStepErrors((e) => (e[key] || e.general ? { ...e, [key]: "", general: "" } : e));
+  // Permiso corto que entrega el servidor al confirmar el correo: con él se crea la contraseña, que es el último paso.
+  const [signupToken, setSignupToken] = useState("");
   const registerSecondsLeft = useCountdownSeconds(registerExpiresAt);
   const resetSecondsLeft = useCountdownSeconds(resetExpiresAt);
   const [resendingCode, setResendingCode] = useState(false);
@@ -625,15 +640,13 @@ export default function Account({ mode = "customer" }) {
   const [confirmPassword, setConfirmPassword] = useState("");
 
   const isLogin = view === "login";
-  // Bloque 114 (pedido explícito): 3 pasos para los dos tipos de cuenta — el
-  // paso 3 del vendedor ("configuración de la tienda") reemplaza de una a
-  // los 2 pasos que había antes (ubicación de la persona + datos de la
-  // tienda, redundantes entre sí); el del cliente sigue siendo su propia
-  // ubicación.
-  // Bloque 293: la tienda se registra en 4 pasos (datos, contraseña, tienda, ubicación) para que el formulario no sea tan largo.
   // Sin plan gratis el registro de la tienda es corto (sin el paso de ubicación): dónde opera y la dirección se piden al completar la tienda, después del pago.
   const shortSignup = accountType === "vendor" && requirePaymentToActivate;
-  const totalSteps = accountType === "vendor" && !shortSignup ? 4 : 3;
+  // Pasos del formulario. Después vienen dos pantallas más: el código del correo y, al final, la contraseña. Quien ya tiene cuenta y
+  // solo termina su tienda no pasa por los datos, el código ni la contraseña.
+  const formSteps = accountType === "vendor" ? [!completingStore && "datos", "tienda", !shortSignup && "ubicacion"].filter(Boolean) : ["datos", "ubicacion"];
+  const stepKey = formSteps[step - 1] ?? formSteps[0];
+  const totalSteps = formSteps.length + (completingStore ? 0 : 2);
 
   // Bloque 244: los selectores de país → provincia → municipio (y el texto
   // manual cuando no aparece el suyo) viven en LocationPicker, compartido por
@@ -663,6 +676,7 @@ export default function Account({ mode = "customer" }) {
     setStep(1);
     setCompletingStore(false);
     setCodeError("");
+    setStepErrors({});
   }
 
   // Respuesta de "¿Cómo quieres crear tu cuenta?". Las dos opciones dejan la elección en la dirección (?como=), también la
@@ -680,7 +694,8 @@ export default function Account({ mode = "customer" }) {
     const parts = String(u?.fullName ?? "").trim().split(/\s+/).filter(Boolean);
     setForm((f) => ({ ...f, firstName: parts[0] ?? "", lastName: parts.slice(1).join(" "), email: u?.email ?? f.email, phone: u?.phone ?? f.phone, country: u?.country ?? f.country }));
     setCompletingStore(true);
-    setStep(3);
+    setStepErrors({});
+    setStep(1);
     setView("register");
   }
 
@@ -832,17 +847,55 @@ export default function Account({ mode = "customer" }) {
     }
   }
 
-  function goNext(e) {
+  // Cada paso se revisa en el servidor antes de abrir el siguiente (pedido del dueño): un correo, un teléfono o un nombre de tienda
+  // que ya existe se avisa aquí, junto a su campo. Si la revisión no se pudo hacer (sin conexión), tampoco se avanza.
+  async function goNext(e) {
     e.preventDefault();
-    if (step === 2 && form.password !== form.confirmPassword) {
-      toast.error("Las contraseñas no coinciden.");
+    if (loading) return;
+    setStepErrors({});
+    setLoading(true);
+    let errors;
+    try {
+      errors = await withMinDelay(checkStep);
+    } catch (err) {
+      errors = { general: err.response?.data?.error ?? "No pudimos revisar tus datos. Comprueba tu conexión y toca Continuar otra vez." };
+    }
+    if (errors) {
+      setStepErrors(errors);
+      setLoading(false);
       return;
     }
-    if (step < totalSteps) {
+    if (step < formSteps.length) {
       setStep((s) => s + 1);
+      setLoading(false);
       return;
     }
-    handleFinalSubmit();
+    await handleFinalSubmit();
+  }
+
+  // Revisa el paso que está en pantalla. Devuelve los avisos por campo, o null si todo está bien.
+  async function checkStep() {
+    if (stepKey === "datos") {
+      const { data } = await api.post("/auth/register/check", { email: form.email.trim(), phone: form.phone, country: form.country, forStore: accountType === "vendor" });
+      if (data.ok) return null;
+      const { email, phone, blacklisted } = data.conflicts;
+      return { email, phone, general: blacklisted, accountExists: data.accountExists };
+    }
+    if (stepKey === "tienda") {
+      if (!storeForm.businessCategoryId) return { general: "Elige el tipo de negocio de tu tienda." };
+      if (storeForm.isRestaurant && !storeForm.tableCount) return { general: "Indica la cantidad de mesas de tu restaurante." };
+      const { data } = await api.post("/vendors/check-availability", { companyName: storeForm.companyName, whatsapp: form.phone, email: form.email, username: storeForm.username || undefined });
+      const conflicts = Object.fromEntries(Object.entries(data.conflicts ?? {}).filter(([, message]) => message));
+      if (!Object.keys(conflicts).length) return null;
+      const { companyName, username, ...others } = conflicts;
+      return { companyName, username, general: Object.values(others)[0] };
+    }
+    // Ubicación: LocationPicker dice qué falta y si hace falta la dirección. Lo escrito a mano es válido (llega al admin para revisar).
+    if (locStatus.error) return { general: locStatus.error };
+    if (locStatus.needsAddress && !(accountType === "customer" ? form.address : storeForm.companyAddress).trim()) {
+      return { general: accountType === "customer" ? "Indica tu dirección." : "Indica la dirección de tu tienda." };
+    }
+    return null;
   }
 
   // Bloque 114 (pedido explícito): arma el payload de POST /auth/register
@@ -853,7 +906,7 @@ export default function Account({ mode = "customer" }) {
   // Nombre+Apellidos — el backend sigue guardando un solo campo.
   function buildRegisterPayload() {
     const fullName = `${form.firstName.trim()} ${form.lastName.trim()}`.trim();
-    const base = { email: form.email, password: form.password, fullName, phone: form.phone, country: form.country };
+    const base = { email: form.email.trim(), fullName, phone: form.phone, country: form.country };
     if (accountType === "vendor") {
       return {
         ...base,
@@ -880,56 +933,16 @@ export default function Account({ mode = "customer" }) {
     };
   }
 
-  // Bloque 59 (pedido explícito): ya no crea la cuenta acá — manda el código
-  // de verificación de correo y pasa al paso de "ingresa el código"
-  // (handleVerifyRegistration, abajo, es quien de verdad crea la cuenta y,
-  // si es vendedor, la tienda).
+  // Con todos los pasos revisados: manda el código al correo. La cuenta y la tienda se crean al final, con la contraseña
+  // (handleCreatePassword).
   async function handleFinalSubmit() {
-    // Bloque 114 (pedido explícito): paso 3, distinto según el tipo de
-    // cuenta — "tu ubicación" (cliente) o "configuración de la tienda"
-    // (vendedor, incluye su propia ubicación — no se pregunta 2 veces).
-    // Bloque 244: la ubicación (país, provincia o estado, municipio y
-    // dirección cuando hace falta) la valida LocationPicker y reporta su estado
-    // en locStatus — igual para el cliente y para la tienda. Lo escrito a
-    // mano es válido: llega al admin como solicitud para revisar.
-    if (!shortSignup && locStatus.error) {
-      toast.error(locStatus.error);
-      return;
-    }
-    if (!shortSignup && locStatus.needsAddress && !(accountType === "customer" ? form.address : storeForm.companyAddress).trim()) {
-      toast.error(accountType === "customer" ? "Indica tu dirección." : "Indica la dirección de tu tienda.");
-      return;
-    }
-    if (accountType === "vendor") {
-      if (storeForm.isRestaurant && !storeForm.tableCount) {
-        toast.error("Indica la cantidad de mesas de tu restaurante.");
-        return;
-      }
-      if (!storeForm.businessCategoryId) {
-        toast.error("Elige el tipo de negocio de tu tienda.");
-        return;
-      }
-      // Antes de crear la cuenta: si el nombre, el WhatsApp o el correo ya son de otra tienda, se avisa aquí y no se sigue.
-      try {
-        const { data } = await api.post("/vendors/check-availability", { companyName: storeForm.companyName, whatsapp: form.phone, email: form.email, username: storeForm.username || undefined });
-        // Si el correo ya es de una cuenta de vendedor, el servidor responde "duplicate" al registrar y se lleva a iniciar
-        // sesión (catch de abajo). Una cuenta de cliente con el mismo correo no cuenta: es otra cuenta, separada.
-        const first = Object.values(data.conflicts ?? {})[0];
-        if (first) {
-          toast.error(first);
-          return;
-        }
-      } catch {
-        /* si la comprobación falla, el servidor vuelve a comprobarlo al crear la tienda */
-      }
-    }
     if (completingStore) {
       // La cuenta ya existe y tiene sesión: solo falta crear la tienda.
       setLoading(true);
       try {
         await withMinDelay(createVendorFromForm);
       } catch (err) {
-        toast.error(err.response?.data?.error ?? "No se pudo crear tu tienda. Revisa tu conexión e inténtalo de nuevo.");
+        setStepErrors({ general: err.response?.data?.error ?? "No se pudo crear tu tienda. Revisa tu conexión e inténtalo de nuevo." });
       } finally {
         setLoading(false);
       }
@@ -957,15 +970,12 @@ export default function Account({ mode = "customer" }) {
         setView("login");
         return;
       }
-      toast.error(err.response?.data?.error ?? "Algo salió mal. Intenta de nuevo.");
+      setStepErrors({ general: err.response?.data?.error ?? "Algo salió mal. Intenta de nuevo." });
     } finally {
       setLoading(false);
     }
   }
 
-  // Segundo paso del registro — recién acá se crea la cuenta de verdad. Si
-  // es vendedor, retoma exactamente donde handleFinalSubmit la dejaba antes
-  // de este bloque (crear la tienda, refrescar el rol, mostrar el modal de planes).
   // Crea la tienda con los datos del formulario. Se separa de la verificación del correo para poder reintentarla sola si falla.
   async function createVendorFromForm() {
     await api.post("/vendors", {
@@ -1017,10 +1027,10 @@ export default function Account({ mode = "customer" }) {
   }
 
   async function finishVendorSignup() {
-    // Sin plan gratis: la tienda nace sin activar y lo que sigue es elegir el plan y pagar (con el plan que ya miró en /planes, si lo hay).
+    // Sin plan gratis: la tienda nace sin activar. El panel abre la ventana que la termina de configurar paso a paso y al final pide el
+    // plan y el pago (con el plan que ya miró en /planes, si lo hay).
     if (requirePaymentToActivate) {
-      toast.success("¡Tu cuenta está lista!", "Elige tu plan y paga para activar tu tienda.");
-      navigate(`/vendedor/activar${chosenPlanKey ? `?plan=${encodeURIComponent(chosenPlanKey)}` : ""}`);
+      navigate(`/vendedor${chosenPlanKey ? `?plan=${encodeURIComponent(chosenPlanKey)}` : ""}`);
       return;
     }
     // La tienda ya existe: lo que sigue depende del plan elegido en /planes. La lista de planes casi siempre ya está en
@@ -1048,12 +1058,34 @@ export default function Account({ mode = "customer" }) {
     navigate(next.go);
   }
 
-  // Segundo paso del registro — recién acá se crea la cuenta de verdad. Si es vendedor, después crea la tienda. Si la tienda
-  // falla, la cuenta ya existe y el correo ya está verificado: se avisa con el motivo real (no como "código incorrecto") y se
-  // puede reintentar sin pedir otro código. Antes un fallo aquí dejaba una cuenta de cliente sin tienda, y al entrar como
-  // vendedor decía "Esta cuenta no es de vendedor".
+  // Confirma el código del correo. Todavía no se crea nada: lo que sigue es la contraseña, el último paso.
   async function handleVerifyRegistration(e) {
     e.preventDefault();
+    if (loading) return;
+    setLoading(true);
+    try {
+      await withMinDelay(async () => {
+        const result = await verifyRegistration(form.email.trim(), registerCode, accountType === "vendor");
+        setSignupToken(result.signupToken);
+        setStepErrors({});
+        setView("register-password");
+      });
+    } catch (err) {
+      setRegisterCode("");
+      setCodeError(err.response?.data?.error ?? "Código incorrecto o vencido.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Último paso: con la contraseña se crea la cuenta y, si es vendedor, la tienda. Si la tienda falla, la cuenta ya existe: se avisa
+  // con el motivo real y se puede reintentar sin pedir otro código ni otra contraseña.
+  async function handleCreatePassword(e) {
+    e.preventDefault();
+    if (loading) return;
+    if (!accountCreated && form.password.length < 8) return setStepErrors({ password: "La contraseña debe tener al menos 8 caracteres." });
+    if (!accountCreated && form.password !== form.confirmPassword) return setStepErrors({ confirm: "Las contraseñas no coinciden." });
+    setStepErrors({});
     setLoading(true);
     setVendorError("");
     try {
@@ -1061,7 +1093,7 @@ export default function Account({ mode = "customer" }) {
         let linkedOrdersCount = 0;
         if (!accountCreated) {
           ownSessionRef.current = true;
-          ({ linkedOrdersCount } = await verifyRegistration(form.email, registerCode, accountType === "vendor"));
+          ({ linkedOrdersCount } = await completeRegistration(signupToken, form.password));
           setAccountCreated(true);
         }
 
@@ -1089,10 +1121,13 @@ export default function Account({ mode = "customer" }) {
       if (err.vendorStep) {
         const message = err.response?.data?.error ?? "No se pudo crear tu tienda. Revisa tu conexión e inténtalo de nuevo.";
         setVendorError(message);
-        toast.error(message);
-      } else {
+      } else if (err.response?.data?.details?.signupExpired) {
         setRegisterCode("");
-        setCodeError(err.response?.data?.error ?? "Código incorrecto o vencido.");
+        setRegisterExpiresAt(null);
+        setCodeError("Pasó demasiado tiempo desde que confirmaste tu correo. Pide un código nuevo para continuar.");
+        setView("register-verify");
+      } else {
+        setStepErrors({ general: err.response?.data?.error ?? "No se pudo crear tu cuenta. Revisa tu conexión e inténtalo de nuevo." });
       }
     } finally {
       setLoading(false);
@@ -1369,59 +1404,92 @@ export default function Account({ mode = "customer" }) {
     return (
       <AccountShell mode={mode}>
         <div key={view} className="animate-step-in">
-          <h1 className="mb-2 text-headline-md text-on-surface">{accountCreated ? "Falta crear tu tienda" : "Confirma tu correo"}</h1>
-          {accountCreated ? (
-            <p className="mb-4 text-body-md text-on-surface-variant">
-              Tu correo <strong>{form.email}</strong> ya está verificado y tu cuenta creada, pero la tienda no se pudo terminar de crear.
-              {vendorError ? ` Motivo: ${vendorError}` : ""} Puedes reintentarlo ahora sin pedir otro código.
-            </p>
-          ) : (
-            <p className="mb-6 text-body-md text-on-surface-variant">
-              Te mandamos un código de 6 dígitos a <strong>{form.email}</strong>.{" "}
-              {registerSecondsLeft > 0 ? (
-                <>
-                  Vence en{" "}
-                  <strong className="tabular-nums">
-                    {String(Math.floor(registerSecondsLeft / 60)).padStart(2, "0")}:{String(registerSecondsLeft % 60).padStart(2, "0")}
-                  </strong>
-                  .
-                </>
-              ) : (
-                "El código venció: pide uno nuevo."
-              )}
-            </p>
-          )}
-          <form onSubmit={handleVerifyRegistration} className="space-y-4">
-            {!accountCreated && (
-              <OtpInput label="Código de verificación" required autoFocus value={registerCode} onChange={(v) => { setRegisterCode(v); setCodeError(""); }} error={codeError || undefined} />
+          <h1 className="mb-1 text-headline-md text-on-surface">Confirma tu correo</h1>
+          <StepProgress className="mb-6" step={totalSteps - 1} total={totalSteps} busy={loading} busyText="Verificando el código..." />
+          <p className="mb-6 text-body-md text-on-surface-variant">
+            Te mandamos un código de 6 dígitos a <strong className="break-all">{form.email}</strong>.{" "}
+            {registerSecondsLeft > 0 ? (
+              <>
+                Vence en{" "}
+                <strong className="tabular-nums">
+                  {String(Math.floor(registerSecondsLeft / 60)).padStart(2, "0")}:{String(registerSecondsLeft % 60).padStart(2, "0")}
+                </strong>
+                .
+              </>
+            ) : (
+              "El código venció: pide uno nuevo."
             )}
-            <Button type="submit" size="md" className={`w-full rounded-xl ${LG_FIT}`} disabled={loading || (!accountCreated && registerCode.length !== 6)}>
-              {loading ? (
-                <>
-                  <Spinner className="text-white" /> {accountType === "vendor" ? "Creando tu tienda..." : "Creando tu cuenta..."}
-                </>
-              ) : accountCreated ? (
-                "Reintentar crear mi tienda"
-              ) : (
-                "Verificar y crear cuenta"
-              )}
+          </p>
+          <form onSubmit={handleVerifyRegistration} className="space-y-4">
+            <OtpInput label="Código de verificación" required autoFocus value={registerCode} onChange={(v) => { setRegisterCode(v); setCodeError(""); }} error={codeError || undefined} />
+            <Button type="submit" size="md" className={`w-full rounded-xl ${LG_FIT}`} disabled={loading || registerCode.length !== 6}>
+              {loading ? (<><Spinner className="text-white" /> Verificando...</>) : "Verificar código"}
             </Button>
           </form>
-          {!accountCreated && (
-            <>
-              <button
-                type="button"
-                onClick={handleResendRegistrationCode}
-                disabled={resendingCode || registerSecondsLeft > 0}
-                className={`mt-2 ${TEXT_BTN} text-tertiary-accent disabled:opacity-50`}
-              >
-                {resendingCode ? "Reenviando..." : "Enviar código nuevamente"}
-              </button>
-              <button type="button" onClick={() => switchView("register")} className={`${TEXT_BTN} text-outline`}>
-                ← Volver a editar mis datos
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={handleResendRegistrationCode}
+            disabled={resendingCode || registerSecondsLeft > 0}
+            className={`mt-2 ${TEXT_BTN} text-tertiary-accent disabled:opacity-50`}
+          >
+            {resendingCode ? "Reenviando..." : "Enviar código nuevamente"}
+          </button>
+          <button type="button" onClick={() => { setView("register"); setStep(1); setCodeError(""); }} className={`${TEXT_BTN} text-outline`}>
+            ← Volver a editar mis datos
+          </button>
+        </div>
+      </AccountShell>
+    );
+  }
+
+  if (view === "register-password") {
+    return (
+      <AccountShell mode={mode}>
+        <div key={view} className="animate-step-in">
+          <h1 className="mb-1 text-headline-md text-on-surface">{accountCreated ? "Falta crear tu tienda" : "Crea tu contraseña"}</h1>
+          <StepProgress
+            className="mb-6"
+            step={totalSteps}
+            total={totalSteps}
+            busy={loading}
+            busyText={accountType === "vendor" ? "Creando tu cuenta y tu tienda..." : "Creando tu cuenta..."}
+          />
+          <p className="mb-6 text-body-md text-on-surface-variant">
+            {accountCreated
+              ? `Tu cuenta ya está creada, pero la tienda no se pudo terminar de crear.${vendorError ? ` Motivo: ${vendorError}` : ""} Puedes reintentarlo ahora.`
+              : "Tu correo está confirmado. Con la contraseña terminas tu registro."}
+          </p>
+          <form onSubmit={handleCreatePassword} className="space-y-4">
+            {!accountCreated && (
+              <>
+                {/* El gestor de contraseñas del celular guarda la contraseña junto a este correo. */}
+                <input type="email" autoComplete="username" value={form.email} readOnly tabIndex={-1} aria-hidden="true" className="sr-only" />
+                <PasswordInput
+                  label="Contraseña"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={form.password}
+                  onChange={(e) => { setFormField("password")(e); clearStepError("password"); }}
+                  error={stepErrors.password || undefined}
+                />
+                <PasswordInput
+                  label="Confirmar contraseña"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={form.confirmPassword}
+                  onChange={(e) => { setFormField("confirmPassword")(e); clearStepError("confirm"); }}
+                  error={stepErrors.confirm || undefined}
+                />
+                <p className="text-label-sm text-on-surface-variant">Mínimo 8 caracteres.</p>
+              </>
+            )}
+            {stepErrors.general && <StepAlert>{stepErrors.general}</StepAlert>}
+            <Button type="submit" size="md" className={`w-full rounded-xl ${LG_FIT}`} disabled={loading}>
+              {loading ? (<><Spinner className="text-white" /> {accountType === "vendor" ? "Creando tu tienda..." : "Creando tu cuenta..."}</>) : accountCreated ? "Reintentar crear mi tienda" : accountType === "vendor" ? "Crear mi tienda" : "Crear mi cuenta"}
+            </Button>
+          </form>
         </div>
       </AccountShell>
     );
@@ -1625,17 +1693,17 @@ export default function Account({ mode = "customer" }) {
             <h1 className="mb-1 text-headline-md text-on-surface">
               {completingStore ? "Termina de crear tu tienda" : mode === "vendor" ? `Crea tu tienda en ${siteName}` : `Crea tu cuenta ${siteName}`}
             </h1>
-            <p className="mb-4 text-label-sm text-outline">
-              {completingStore ? `Paso ${step - 2} de ${totalSteps - 2} · cuenta ${form.email}` : `Paso ${step} de ${totalSteps}`}
-            </p>
-            <div className="mb-6 h-1.5 w-full overflow-hidden rounded-full bg-surface-container">
-              <div
-                className="h-full rounded-full bg-secondary-container transition-all duration-300"
-                style={{ width: `${completingStore ? ((step - 2) / (totalSteps - 2)) * 100 : (step / totalSteps) * 100}%` }}
-              />
-            </div>
-            <form onSubmit={goNext} className="space-y-4">
-              {step === 1 && (
+            <StepProgress
+              className="mb-6"
+              step={step}
+              total={totalSteps}
+              busy={loading}
+              busyText={stepKey === "tienda" ? "Verificando los datos de tu tienda..." : "Verificando tus datos..."}
+              note={completingStore ? `cuenta ${form.email}` : ""}
+            />
+            <form onSubmit={goNext} aria-busy={loading}>
+              <fieldset disabled={loading} className="min-w-0 space-y-4">
+              {stepKey === "datos" && (
                 <div key="step-1" className="animate-step-in space-y-4">
                   {/* Bloque 114 (pedido explícito): nombre y apellidos por
                       separado, no un solo "Nombre completo". */}
@@ -1643,7 +1711,26 @@ export default function Account({ mode = "customer" }) {
                     <Input data-guard="name" label="Nombre" autoComplete="given-name" required value={form.firstName} onChange={setFormField("firstName")} />
                     <Input data-guard="name" label="Apellidos" autoComplete="family-name" required value={form.lastName} onChange={setFormField("lastName")} />
                   </div>
-                  <Input label="Correo" type="email" autoComplete="email" required value={form.email} onChange={setFormField("email")} />
+                  <div>
+                    <Input
+                      label="Correo"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={form.email}
+                      onChange={(e) => { setFormField("email")(e); clearStepError("email"); }}
+                      error={stepErrors.email || undefined}
+                    />
+                    {stepErrors.email && stepErrors.accountExists && (
+                      <button
+                        type="button"
+                        onClick={() => { setLoginForm((f) => ({ ...f, email: form.email.trim(), password: "" })); switchView("login"); }}
+                        className="min-h-11 text-left text-label-md font-semibold text-tertiary-accent"
+                      >
+                        Iniciar sesión con este correo
+                      </button>
+                    )}
+                  </div>
                   <div>
                     {/* Forma con función a propósito: PhoneInput avisa número y país en el mismo evento, y con
                         { ...form } el segundo setForm devolvía el número viejo (el país no se podía cambiar). */}
@@ -1651,8 +1738,9 @@ export default function Account({ mode = "customer" }) {
                       label="Teléfono (WhatsApp)"
                       required
                       value={form.phone}
-                      onChange={(phone) => setForm((f) => ({ ...f, phone }))}
+                      onChange={(phone) => { setForm((f) => ({ ...f, phone })); if (phone !== form.phone) clearStepError("phone"); }}
                       onCountryChange={(country) => setForm((f) => ({ ...f, country }))}
+                      error={stepErrors.phone || undefined}
                     />
                     {/* El paso 1 es el mismo para cliente y tienda: el aviso cambia según quién se registra. El del cliente
                         sale de Checkout.jsx, que rellena con este número el teléfono del pedido que recibe la tienda. */}
@@ -1671,21 +1759,6 @@ export default function Account({ mode = "customer" }) {
                 </div>
               )}
 
-              {step === 2 && (
-                <div key="step-2" className="animate-step-in space-y-4">
-                  {/* new-password: el navegador ofrece una contraseña segura y la guarda junto al correo del paso 1. */}
-                  <PasswordInput label="Contraseña" autoComplete="new-password" required minLength={8} value={form.password} onChange={setFormField("password")} />
-                  <PasswordInput
-                    label="Confirmar contraseña"
-                    autoComplete="new-password"
-                    required
-                    minLength={8}
-                    value={form.confirmPassword}
-                    onChange={setFormField("confirmPassword")}
-                  />
-                </div>
-              )}
-
               {/* Bloque 114 (pedido explícito): país/provincia/municipio DE
                   LA PERSONA — SOLO cliente (el vendedor manda directo al
                   paso de la tienda, ver abajo, sin preguntarle su ubicación
@@ -1694,7 +1767,7 @@ export default function Account({ mode = "customer" }) {
                   (ya no un select de provincia que podía quedar vacío); con
                   "otro país", solo el nombre escrito a mano — nunca se le
                   exige elegir un país que no es el suyo. */}
-              {step === 3 && accountType === "customer" && (
+              {stepKey === "ubicacion" && accountType === "customer" && (
                 <div key="step-3" className="animate-step-in space-y-4">
                   {/* Bloque 244: mismo selector que la tienda — catálogo del
                       admin primero, texto manual solo si no aparece. */}
@@ -1735,12 +1808,12 @@ export default function Account({ mode = "customer" }) {
                   vez como la ubicación de registro de la PERSONA (ver
                   buildRegisterPayload) y como VendorLocation — nunca se
                   pregunta dos veces. */}
-              {step === 3 && accountType === "vendor" && (
+              {stepKey === "tienda" && (
                 <div key="step-3" className="animate-step-in space-y-4">
                   <h2 className="text-title-lg font-bold text-on-surface">Tu tienda</h2>
                   <p className="text-label-md text-on-surface-variant">
                     {shortSignup
-                      ? "Solo lo básico para crear tu cuenta. Después eliges tu plan y pagas; cuando el equipo apruebe el pago completas los datos de tu tienda (dónde vendes, tu documento y tu logo) y sale al público."
+                      ? "Por ahora, solo lo básico. Al entrar a tu panel completas los datos de tu tienda, eliges tu plan y pagas."
                       : "Tu tienda se crea al terminar el registro. Tus clientes la verán cuando publiques tu primer producto."}
                   </p>
                   <Input
@@ -1748,13 +1821,15 @@ export default function Account({ mode = "customer" }) {
                     autoComplete="organization"
                     required
                     value={storeForm.companyName}
-                    onChange={(e) => setStoreForm({ ...storeForm, companyName: e.target.value })}
+                    onChange={(e) => { setStoreForm({ ...storeForm, companyName: e.target.value }); clearStepError("companyName"); }}
+                    error={stepErrors.companyName || undefined}
                   />
                   <UsernameField
                     value={storeForm.username}
                     suggestFrom={storeForm.companyName}
-                    onChange={(username) => setStoreForm((f) => ({ ...f, username }))}
+                    onChange={(username) => { setStoreForm((f) => ({ ...f, username })); clearStepError("username"); }}
                   />
+                  {stepErrors.username && <StepAlert>{stepErrors.username}</StepAlert>}
                   {/* Bloque 113 (pedido explícito): ya no se pide de nuevo un
                       "nombre del responsable" — es el mismo nombre y
                       apellidos que ya cargó en el paso 1. Solo un aviso de
@@ -1786,14 +1861,14 @@ export default function Account({ mode = "customer" }) {
                     <p className="mt-1 text-label-sm text-outline">Puedes cambiarlo después desde tu panel.</p>
                   </div>
 
-                  <label className="flex items-center gap-2 text-body-md text-on-surface">
-                    <input
-                      type="checkbox"
-                      checked={storeForm.isRestaurant}
-                      onChange={(e) => setStoreForm({ ...storeForm, isRestaurant: e.target.checked })}
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-label-md text-on-surface">Soy un restaurante, cafetería o bar</span>
+                    <ToggleSwitch
+                      isActive={storeForm.isRestaurant}
+                      label="Soy un restaurante, cafetería o bar"
+                      onToggle={() => setStoreForm((f) => ({ ...f, isRestaurant: !f.isRestaurant }))}
                     />
-                    Soy un restaurante / cafetería / bar
-                  </label>
+                  </div>
 
                   {storeForm.isRestaurant && (
                     <div>
@@ -1816,7 +1891,7 @@ export default function Account({ mode = "customer" }) {
                 </div>
               )}
 
-              {step === 4 && accountType === "vendor" && (
+              {stepKey === "ubicacion" && accountType === "vendor" && (
                 <div key="step-4" className="animate-step-in space-y-4">
                   <h2 className="text-title-lg font-bold text-on-surface">Dónde está tu tienda</h2>
                   {/* Bloque 244 (pedido explícito): país, provincia y municipio
@@ -1853,9 +1928,11 @@ export default function Account({ mode = "customer" }) {
                 </div>
               )}
 
+              {stepErrors.general && <StepAlert>{stepErrors.general}</StepAlert>}
+
               <div className="flex gap-2.5">
-                {step > (completingStore ? 3 : 1) && (
-                  <Button type="button" variant="outline" size="md" onClick={() => setStep((s) => s - 1)} disabled={loading} className={`rounded-xl ${LG_FIT}`}>
+                {step > 1 && (
+                  <Button type="button" variant="outline" size="md" onClick={() => { setStepErrors({}); setStep((s) => s - 1); }} disabled={loading} className={`rounded-xl ${LG_FIT}`}>
                     Atrás
                   </Button>
                 )}
@@ -1863,9 +1940,9 @@ export default function Account({ mode = "customer" }) {
                   {loading ? (
                     <>
                       <Spinner className="text-white" />
-                      {step === totalSteps ? (completingStore ? "Creando tu tienda..." : "Enviando código...") : "Cargando..."}
+                      Verificando...
                     </>
-                  ) : step < totalSteps ? (
+                  ) : step < formSteps.length ? (
                     "Continuar"
                   ) : completingStore ? (
                     "Crear mi tienda"
@@ -1875,6 +1952,7 @@ export default function Account({ mode = "customer" }) {
                   )}
                 </Button>
               </div>
+              </fieldset>
             </form>
           </>
         )}

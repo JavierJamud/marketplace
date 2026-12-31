@@ -577,9 +577,11 @@ function resolveVendorImg(path) {
 // logo se ve en el avatar circular de Store.jsx. Bloque 207: la portada
 // (foto de fondo del banner) se retiró — el banner de cada tienda ahora es
 // siempre el color de marca + un patrón de íconos, ver StoreHeaderBanner.jsx.
-export function StoreBrandingCard() {
+// `vendor` solo se pasa desde la ventana de configuración, que vive fuera del <Outlet>.
+export function StoreBrandingCard({ vendor: given } = {}) {
   const queryClient = useQueryClient();
-  const { vendor } = useOutletContext();
+  const outlet = useOutletContext();
+  const vendor = given ?? outlet?.vendor;
   const logoFileRef = useRef(null);
   const [logoLinkInput, setLogoLinkInput] = useState("");
   const [logoFilePreview, setLogoFilePreview] = useState(null);

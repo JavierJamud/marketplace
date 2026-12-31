@@ -29,6 +29,24 @@ export async function getStripeClient() {
   return new Stripe(config.secretKey);
 }
 
+// Cierra un enlace de pago abierto para que nadie pueda pagarlo después de elegir otra forma de pago. Devuelve true si quedó
+// cerrado (o ya estaba vencido) y false si no se pudo cerrar: Stripe ya lo cobró o no responde, y entonces no se debe borrar.
+export async function expireCheckoutSession(sessionId) {
+  if (!sessionId) return true;
+  const stripe = await getStripeClient();
+  if (!stripe) return false;
+  try {
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.status === "expired") return true;
+    if (session.status === "complete" || session.payment_status === "paid") return false;
+    await stripe.checkout.sessions.expire(sessionId);
+    return true;
+  } catch (err) {
+    // Un enlace que Stripe ya no conoce no se puede pagar.
+    return err?.statusCode === 404 || err?.code === "resource_missing";
+  }
+}
+
 export async function isStripeConfigured() {
   return (await getStripeClient()) !== null;
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
+import { setupModeOf } from "../../components/vendor/setup/useNewStoreSetup.js";
 import { Landmark, CreditCard, Upload, Check, ArrowLeft, Clock, Copy } from "lucide-react";
 import { api } from "../../lib/api.js";
 import { Input } from "../../components/ui/Input.jsx";
@@ -157,10 +158,13 @@ export default function PagoManual() {
       return (await api.post(endpoint, form, { headers: { "Content-Type": "multipart/form-data" } })).data;
     },
     onSuccess: () => {
-      toast.success(`Aviso enviado. El equipo de ${settings?.siteName || "Baznova"} confirma tu pago en unas horas.`);
+      // Una tienda nueva ve la ventana de felicitación, que ya lo dice: un aviso flotante encima la tapaba.
+      if (!setupModeOf(vendor)) toast.success(`Aviso enviado. El equipo de ${settings?.siteName || "Baznova"} confirma tu pago en unas horas.`);
       setProofFile(null);
       queryClient.invalidateQueries({ queryKey: ["my-verification"] });
       queryClient.invalidateQueries({ queryKey: ["my-subscription"] });
+      // Una tienda nueva pasa a revisión con este aviso: el panel lo tiene que saber ya (felicitación y estado).
+      queryClient.invalidateQueries({ queryKey: ["my-vendor"] });
     },
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo enviar el aviso de pago."),
   });
@@ -192,8 +196,8 @@ export default function PagoManual() {
 
   return (
     <div className="max-w-[560px]">
-      <Link to="/vendedor/verificacion" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-semibold text-on-surface-variant">
-        <ArrowLeft className="h-4 w-4" /> Volver a Suscripción
+      <Link to={activating ? "/vendedor/activar" : "/vendedor/verificacion"} className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-semibold text-on-surface-variant">
+        <ArrowLeft className="h-4 w-4" /> {activating ? "Volver a los planes" : "Volver a Suscripción"}
       </Link>
 
       <h1 className="mb-1 font-display text-[22px] font-bold text-on-surface">
@@ -377,7 +381,7 @@ export default function PagoManual() {
               </label>
             )}
             {!isCup && proofUnavailable && !proofFile && (
-              <div className="flex flex-col gap-3.5 rounded-full border border-outline-variant p-3.5">
+              <div className="flex flex-col gap-3.5 rounded-2xl border border-outline-variant p-3.5">
                 <p className="text-[12px] text-outline">
                   Sin captura, estos datos nos ayudan a confirmar tu pago igual. Nunca pedimos el número completo de la tarjeta.
                 </p>

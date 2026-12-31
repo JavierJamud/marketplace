@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Truck } from "lucide-react";
 import { Input } from "../ui/Input.jsx";
 import { Select } from "../ui/Select.jsx";
+import ToggleSwitch from "../admin/ToggleSwitch.jsx";
 
 // Envío: lo comparten la configuración de la tienda (envío de toda la tienda) y el formulario de producto (envío de ese
 // producto). La regla de cuál manda está en lib/shipping.js: con envío de tienda activo, el de cada producto se suspende.
@@ -159,22 +160,15 @@ export function ProductShippingSection({ form, setForm, vendor, currencies }) {
   const hasCost = form.shippingMode !== "FREE";
   return (
     <div className="rounded-xl border border-outline-variant p-3.5">
-      <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
-        <span>
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <span className="min-w-0">
           <span className="flex items-center gap-2 text-[13.5px] font-bold text-on-surface">
-            <Truck className="h-4 w-4 text-tertiary-accent" aria-hidden="true" /> {hasCost ? "Este producto tiene costo de envío" : "Envío gratis"}
+            <Truck className="h-4 w-4 text-tertiary-accent" aria-hidden="true" /> Cobrar envío
           </span>
-          <span className="block text-[12px] text-outline">{hasCost ? "Elige si es un precio fijo o a coordinar." : "Actívalo si este producto cobra envío (por ejemplo, si es pesado)."}</span>
+          <span className="block text-[12px] text-outline">{hasCost ? "Elige si es un precio fijo o a coordinar." : "Apagado: el cliente recibe este producto con envío gratis."}</span>
         </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={hasCost}
-          checked={hasCost}
-          onChange={(e) => set({ shippingMode: e.target.checked ? "FIXED" : "FREE" })}
-          className="h-5 w-9 flex-shrink-0 cursor-pointer accent-tertiary-accent"
-        />
-      </label>
+        <ToggleSwitch isActive={hasCost} onToggle={() => set({ shippingMode: hasCost ? "FREE" : "FIXED" })} label="Cobrar envío" />
+      </div>
       {hasCost && (
         <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label="Tipo de envío">
           <ShippingChoice name="productShippingMode" value="FIXED" checked={form.shippingMode === "FIXED"} onChange={(v) => set({ shippingMode: v })} title="Precio fijo" sub="Se suma al pedido, separado del precio del producto." />
@@ -196,13 +190,13 @@ export function ProductShippingSection({ form, setForm, vendor, currencies }) {
               })
             }
           />
-          <label className="flex min-h-11 cursor-pointer items-start gap-3">
-            <input type="checkbox" checked={form.shippingPerUnit} onChange={(e) => set({ shippingPerUnit: e.target.checked })} className="mt-1 h-4 w-4 accent-tertiary-accent" />
-            <span>
+          <div className="flex min-h-11 items-center justify-between gap-3">
+            <span className="min-w-0">
               <span className="block text-[13.5px] font-semibold text-on-surface">Cobrar por cada unidad</span>
-              <span className="block text-[12px] text-outline">Si el cliente lleva 3, el envío se cobra 3 veces. Desmarcado, se cobra una vez sin importar la cantidad.</span>
+              <span className="block text-[12px] text-outline">Si el cliente lleva 3, el envío se cobra 3 veces. Apagado, se cobra una sola vez.</span>
             </span>
-          </label>
+            <ToggleSwitch isActive={form.shippingPerUnit} onToggle={() => set({ shippingPerUnit: !form.shippingPerUnit })} label="Cobrar por cada unidad" />
+          </div>
         </div>
       )}
     </div>

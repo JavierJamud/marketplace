@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { CreditCard, Landmark, Lock, Minus, Plus } from "lucide-react";
+import { Check, CreditCard, Landmark, Lock, Minus, Plus } from "lucide-react";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import { discountTiers, planPrice, usePublicPlans } from "../plans/PlansCatalog.jsx";
@@ -21,6 +21,15 @@ const CUP_MIN = 1;
 const CUP_MAX = 60;
 
 const fmt = (n, currency) => `${Number(n).toLocaleString("es-CU", { maximumFractionDigits: currency === "USD" ? 2 : 0 })} ${currency}`;
+
+// Círculo de selección: se ve de un vistazo qué opción está elegida (relleno con visto) y cuáles no.
+function Radio({ on }) {
+  return (
+    <span aria-hidden="true" className={`mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 transition-colors ${on ? "border-tertiary-accent bg-tertiary-accent text-white" : "border-outline-variant bg-surface-container-lowest"}`}>
+      {on && <Check className="h-3 w-3" strokeWidth={3.5} />}
+    </span>
+  );
+}
 
 // Fecha en que vencería lo que se paga si el equipo lo aprobara hoy (meses de calendario, igual que el servidor).
 function untilDate(months) {
@@ -85,7 +94,8 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const titleId = useId();
-  const [method, setMethod] = useState("CARD");
+  // Lo que se propone al entrar: transferencia en CUP (los datos de la cuenta los carga el admin) y el plan Estándar.
+  const [method, setMethod] = useState(switching ? "CARD" : "CUP");
   const [cardMonths, setCardMonths] = useState(1);
   const [cupMonths, setCupMonths] = useState(1);
   const { data: plansData, isLoading: plansLoading, isError: plansError, refetch } = usePublicPlans();
@@ -103,7 +113,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
   }, [initialPlanType]);
   useEffect(() => {
     if (planType && plans.some((p) => p.planType === planType)) return;
-    const preferred = plans.find((p) => p.planType === initialPlanType) ?? plans.find((p) => p.highlighted) ?? plans[plans.length - 1];
+    const preferred = plans.find((p) => p.planType === initialPlanType) ?? plans.find((p) => /^est[aá]ndar/i.test(p.name ?? "")) ?? plans.find((p) => p.highlighted) ?? plans[plans.length - 1];
     if (preferred) setPlanType(preferred.planType);
   }, [plans, initialPlanType, planType]);
   const plan = plans.find((p) => p.planType === planType);
@@ -132,7 +142,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo guardar el método de pago."),
   });
 
-  const option = (active) => `flex min-h-11 flex-1 items-start gap-3 rounded-xl border p-4 text-left transition-colors ${active ? "border-tertiary-accent bg-tertiary-accent/[0.06]" : "border-outline-variant hover:border-tertiary-accent/60"}`;
+  const option = (active) => `flex min-h-11 flex-1 items-start gap-3 rounded-xl border-2 p-4 text-left transition-colors ${active ? "border-tertiary-accent bg-tertiary-accent/[0.08] shadow-sm" : "border-surface-container-high hover:border-tertiary-accent/50"}`;
 
   if (plansLoading) return <section className="mb-5 h-40 animate-pulse rounded-2xl bg-surface-container-low" aria-busy="true" aria-label="Cargando planes" />;
   if (plansError || !plan) {
@@ -165,6 +175,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
                   setPlanType(p.planType);
                   onPlanChange?.(p.planType);
                 }} className={option(planType === p.planType)}>
+                <Radio on={planType === p.planType} />
                 <span className="min-w-0">
                   <span className="block text-[13.5px] font-bold text-on-surface">{p.name}</span>
                   <span className="block text-[12px] text-on-surface-variant">
@@ -175,6 +186,18 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
               </button>
             ))}
           </div>
+          {Array.isArray(plan.includes) && plan.includes.length > 0 && (
+            <div key={plan.planType} aria-live="polite" className="mt-3 rounded-xl bg-surface-container-low p-4">
+              <p className="text-[12.5px] font-bold text-on-surface">Lo que incluye el plan {plan.name}</p>
+              <ul className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
+                {plan.includes.map((line) => (
+                  <li key={line} className="flex items-start gap-2 text-[12.5px] leading-[18px] text-on-surface">
+                    <Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-verified-dark" aria-hidden="true" /> {line}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <a href="/planes" target="_blank" rel="noreferrer" className="mt-1.5 inline-flex min-h-11 items-center text-[12.5px] font-semibold text-tertiary-accent hover:underline">
             Comparar lo que incluye cada plan
           </a>
@@ -183,6 +206,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
 
       <div role="radiogroup" aria-label="Forma de pago" className="mt-4 flex flex-col gap-2.5 sm:flex-row">
         <button type="button" role="radio" aria-checked={method === "CARD"} onClick={() => setMethod("CARD")} className={option(method === "CARD")}>
+          <Radio on={method === "CARD"} />
           <CreditCard className="mt-0.5 h-5 w-5 flex-shrink-0 text-tertiary-accent" aria-hidden="true" />
           <span>
             <span className="block text-[13.5px] font-bold text-on-surface">Tarjeta (Visa, Mastercard)</span>
@@ -191,6 +215,7 @@ export function PaymentChooser({ initialPlanType, title = "¿Cómo vas a pagar t
         </button>
         {!switching && (
           <button type="button" role="radio" aria-checked={method === "CUP"} onClick={() => setMethod("CUP")} className={option(method === "CUP")}>
+            <Radio on={method === "CUP"} />
             <Landmark className="mt-0.5 h-5 w-5 flex-shrink-0 text-tertiary-accent" aria-hidden="true" />
             <span>
               <span className="block text-[13.5px] font-bold text-on-surface">Transferencia en CUP</span>

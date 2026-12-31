@@ -23,6 +23,16 @@ export const registerRateLimit = rateLimit({
   message: { error: "Demasiados registros desde este origen. Prueba de nuevo en unos minutos." },
 });
 
+// Comprobación de cada paso del registro (correo, teléfono, datos de la tienda) antes de dejar continuar. Holgado porque en
+// Cuba muchas personas salen por la misma dirección, y no crea nada ni manda correos.
+export const registrationCheckRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 90,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Hay muchos registros a la vez desde tu conexión. Espera unos minutos y toca Continuar otra vez." },
+});
+
 // Revisión del nombre de usuario mientras se escribe (con espera de 400 ms entre teclas): 60 por minuto alcanza para escribir
 // con calma y no deja usarla para recorrer todos los nombres.
 export const usernameCheckRateLimit = rateLimit({

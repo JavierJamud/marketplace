@@ -241,6 +241,7 @@ function AgentCard({ req, onResolve, busy }) {
         </a>
       </div>
 
+      {req.dataConsentAt && <p className="mt-2 text-[12px] text-outline">Aceptó compartir sus datos contigo el {new Date(req.dataConsentAt).toLocaleDateString("es")}.</p>}
       {req.message && <p className="mt-2.5 rounded-lg bg-surface-container px-3 py-2 text-[13px] leading-[19px] text-on-surface-variant">“{req.message}”</p>}
       {req.terms?.text && (
         <p className="mt-2.5 flex items-start gap-1.5 text-[13px] text-on-surface-variant">

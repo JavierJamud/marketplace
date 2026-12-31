@@ -41,11 +41,13 @@ export async function findBlacklisted({ email, phone, idNumber, storeName, usern
   return prisma.blacklistEntry.findFirst({ where: { removedAt: null, OR: or, ...(notSelf.length ? { AND: notSelf } : {}) }, select: { id: true } });
 }
 
+export const BLACKLISTED_MESSAGE = "No podemos usar estos datos en la plataforma. Si crees que es un error, escribe a soporte.";
+
 // Se usa al registrarse (cliente o tienda) y al cambiar correo, teléfono, nombre de tienda o usuario. El mensaje no dice qué
 // dato coincidió (no se le revela a nadie qué está en la lista negra).
 export async function assertNotBlacklisted(data, self = {}) {
   if (await findBlacklisted(data, self)) {
-    throw new AppError("No podemos usar estos datos en la plataforma. Si crees que es un error, escribe a soporte.", 403);
+    throw new AppError(BLACKLISTED_MESSAGE, 403);
   }
 }
 

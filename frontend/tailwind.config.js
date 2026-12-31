@@ -217,6 +217,11 @@ export default {
           "0%": { opacity: "0", transform: "translateY(24px)" },
           "100%": { opacity: "1", transform: "none" },
         },
+        // Línea que recorre la barra de avance mientras se revisa un paso (components/ui/StepProgress.jsx).
+        "loading-line": {
+          "0%": { transform: "translateX(-100%)" },
+          "100%": { transform: "translateX(300%)" },
+        },
         // La marca de "creado" se dibuja de a poco (components/ui/CenterNotice.jsx).
         "check-draw": {
           "0%, 25%": { strokeDashoffset: "1" },
@@ -244,6 +249,7 @@ export default {
         "modal-pop": "modal-pop 0.18s ease-out",
         "sheet-up": "sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)",
         "check-draw": "check-draw 0.7s ease-out both",
+        "loading-line": "loading-line 1.1s ease-in-out infinite",
       },
     },
   },

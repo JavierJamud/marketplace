@@ -1,5 +1,5 @@
 import { mirrorInitialPayment } from "../lib/initialPayment.js";
-import { getActivationSettings, isPendingActivation, onPaymentSent, profileMissing } from "../services/activation.service.js";
+import { assertSetupComplete, getActivationSettings, isNewStore, isPendingActivation, onPaymentSent, profileMissing, resubmitStoreData } from "../services/activation.service.js";
 import { z } from "zod";
 import { readFile, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
@@ -24,6 +24,7 @@ import {
   invoiceSubscriptionId,
   invoiceSubscriptionMetadata,
   cancelStripeSubscription,
+  expireCheckoutSession,
 } from "../lib/stripe.js";
 import { siteUrlFor } from "../lib/siteUrl.js";
 import { getBrandSettings, getTrialDays } from "./settings.controller.js";
@@ -397,7 +398,8 @@ export async function submitVerification(req, res) {
   // Bloque 66 (pedido explícito): a diferencia del aviso al VENDEDOR de
   // arriba (que no aporta nada), acá sí hace falta avisar al ADMIN — es
   // quien tiene que actuar, y antes no se enteraba hasta entrar al panel.
-  await notifyAdminActionNeeded(
+  // Una tienda nueva se revisa entera (pago, datos y documentos) en Activaciones cuando envía su pago: aquí no se avisa todavía.
+  if (!isNewStore(vendor)) await notifyAdminActionNeeded(
     "Nueva verificación pendiente de revisión",
     `${vendor.companyName} envió sus documentos de verificación. Revísalos en el panel de administración.`,
     vendor.id
@@ -750,7 +752,7 @@ export async function getMySubscription(req, res) {
   }
   const activationSettings = await getActivationSettings();
   // Pago aprobado y tienda oculta hasta completar los datos obligatorios: se le dice exactamente qué le falta.
-  const missingProfile = vendor.activationStatus === "AWAITING_PROFILE" ? (await profileMissing(vendor.id)).map((m) => ({ key: m.key, label: m.label })) : [];
+  const missingProfile = vendor.activationStatus === "AWAITING_PROFILE" || (isNewStore(vendor) && vendor.activationStatus !== "IN_REVIEW") ? (await profileMissing(vendor.id)).map((m) => ({ key: m.key, label: m.label })) : [];
   // Pagos ya aprobados que empiezan cuando termine lo que tiene hoy (renovación adelantada): se muestran como programados.
   const scheduled = history.filter((h) => h.periodStart && new Date(h.periodStart) > new Date()).map((h) => ({ id: h.id, months: h.months, planName: nameOf(paymentPlanOf(h.planType)), periodStart: h.periodStart, periodEnd: h.periodEnd }));
 
@@ -788,7 +790,7 @@ export async function getMySubscription(req, res) {
       priceCup: plan?.priceCup ?? null,
       pendingRenewal,
       // Estado de una tienda nueva (AWAITING_PAYMENT, IN_REVIEW) o ACTIVE; la vigencia es una fecha fija: la de `periodEnd`.
-      activation: { status: vendor.activationStatus, requestedAt: vendor.activationRequestedAt, activatedAt: vendor.activatedAt, reviewHours: activationSettings.reviewHours, expiredAt: vendor.planExpiredAt, missing: missingProfile },
+      activation: { status: vendor.activationStatus, requestedAt: vendor.activationRequestedAt, activatedAt: vendor.activatedAt, reviewHours: activationSettings.reviewHours, expiredAt: vendor.planExpiredAt, missing: missingProfile, isNew: isNewStore(vendor), reviewAt: vendor.activationReviewAt, fixReason: vendor.activationFixReason, fixSections: vendor.activationFixSections },
       // Días para elegir un plan al terminar la prueba gratis (subscriptionExpiry.service.js): null si no aplica.
       planChoice: vendor.planChoiceDueAt && activationSettings.required ? { dueAt: vendor.planChoiceDueAt, daysLeft: Math.max(0, Math.ceil((new Date(vendor.planChoiceDueAt).getTime() - Date.now()) / 86400000)), promo: promoSummary(allPlans) } : null,
       scheduled,
@@ -873,6 +875,7 @@ export async function chooseMyRenewalPayment(req, res) {
   if (!vendor) throw new AppError("No tienes una tienda registrada.", 404);
   const body = renewalMethodSchema.parse(req.body);
   const { method, months } = body;
+  await assertSetupComplete(vendor);
   const planType = await renewalPlanFor(vendor, body.planType);
   const quote = await quotePlan(planType, months, method);
   const currency = method === "CARD" ? "USD" : "CUP";
@@ -888,7 +891,12 @@ export async function chooseMyRenewalPayment(req, res) {
     throw new AppError("Ya tienes un pago de renovación en revisión. Espera a que el equipo lo confirme o escríbenos en Mensajes.", 409);
   }
   if (existingPending?.paymentMethod === "CARD" && existingPending.stripeCheckoutSessionId && existingPending.stripeCheckoutExpiresAt && new Date(existingPending.stripeCheckoutExpiresAt) > new Date()) {
-    throw new AppError("Tienes un pago con tarjeta en curso. Termínalo desde «Pago con tarjeta en curso» o espera a que venza el enlace para elegir otra forma de pago.", 409);
+    // Quien dejó el pago con tarjeta a medias (volvió atrás, no pudo pagar) puede elegir otra forma de pago: el enlace abierto se
+    // cierra en Stripe antes de borrar el pago, así no queda un cobro que llegue después a una fila que ya no existe. Si Stripe ya
+    // lo cobró o no responde, no se toca nada.
+    if (!(await expireCheckoutSession(existingPending.stripeCheckoutSessionId))) {
+      throw new AppError("Tu pago con tarjeta se está procesando. Espera unos minutos y revisa tu pago; si no se confirma, escríbenos en Mensajes.", 409);
+    }
   }
   if (existingPending) await prisma.subscriptionPayment.delete({ where: { id: existingPending.id } });
 
@@ -996,7 +1004,8 @@ export async function claimRenewalPayment(req, res) {
   });
 
   const methodLabel = isCup ? "transferencia CUP" : "pago con tarjeta";
-  await notifyAdminActionNeeded(
+  // El primer pago de una tienda (o el de una vencida) lo avisa onPaymentSent, con enlace a Activaciones.
+  if (!isPendingActivation(vendor)) await notifyAdminActionNeeded(
     `Renovación reclamada (${methodLabel}): esperando confirmación`,
     `${vendor.companyName} marcó "Ya pagué" la renovación de su suscripción (${pending.months} ${pending.months === 1 ? "mes" : "meses"}, ${strictAmount} ${pending.currency})${
       hasProofFile ? " y adjuntó una captura" : ", sin captura y con datos de respaldo"
@@ -1017,6 +1026,14 @@ export async function claimRenewalPayment(req, res) {
   res.status(201).json({
     subscriptionPayment: { paymentProofReceived: !!updated.proofUrl, paymentClaimedAt: updated.claimedAt },
   });
+}
+
+// La tienda corrigió lo que el equipo le devolvió y lo envía otra vez a revisión. No toca el pago, que sigue guardado.
+export async function resubmitActivation(req, res) {
+  const vendor = await prisma.vendor.findUnique({ where: { userId: req.user.id } });
+  if (!vendor || vendor.deletedAt) throw new AppError("No tienes una tienda registrada.", 404);
+  await resubmitStoreData(vendor);
+  res.json({ ok: true });
 }
 
 // Sirve el archivo privado solo al dueño de la tienda o a un admin — nunca
@@ -1237,6 +1254,7 @@ export async function startMyCardSubscription(req, res) {
   const vendor = await loadMyVendor(req);
   const body = cardCheckoutSchema.parse(req.body);
   const { months } = body;
+  await assertSetupComplete(vendor);
   const status = vendor.verificationStatus;
   const switching = status === "VERIFIED"; // ya verificada (pagaba en CUP o a mano) y pasa a cobro automático
   // Ya verificada: su plan u otro con insignia. Primera vez: el plan con insignia que elige (el de prueba si no dice).

@@ -36,6 +36,9 @@ export const PRIVATE_VENDOR_FIELDS = [
   // Activación por primer pago: el público no tiene por qué saber en qué paso va una tienda.
   "activationStatus",
   "activationRequestedAt",
+  "activationReviewAt",
+  "activationFixReason",
+  "activationFixSections",
   "activatedAt",
   "planExpiredAt",
   "expiryNoticeDue",

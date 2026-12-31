@@ -2,7 +2,7 @@ import { RegisterTrialCard } from "../../components/vendor/RegisterTrialCard.jsx
 import { useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ListChecks, MapPin, ShieldCheck, Store as StoreIcon, ImagePlus } from "lucide-react";
+import { Check, ChevronDown, ListChecks } from "lucide-react";
 import toast from "../../lib/toast.jsx";
 import { api } from "../../lib/api.js";
 import { IconCircle } from "../../components/dashboard/DashboardCard.jsx";
@@ -14,6 +14,7 @@ import { KycSubmitForm } from "../../components/vendor/KycSubmitForm.jsx";
 import { STAGE_META } from "../../lib/verificationMeta.js";
 import { StoreBrandingCard } from "./VendorProfile.jsx";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
+import { SETUP_STEPS } from "../../lib/setupSteps.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 
 // "Completa tu tienda": todo lo que hace falta para la insignia de verificada (y para que la prueba gratis se active sola) en
@@ -21,16 +22,11 @@ import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 // final porque el servidor no los acepta hasta que la tienda tenga datos, logo y zona. Los productos no son un paso: la tienda se
 // completa sin ellos (StoreVisibilityBanner explica que solo se muestra cuando tiene al menos uno).
 // Qué está hecho lo decide el servidor (GET /vendors/me/trial → checklist), igual que el banner del panel.
-const STEPS = [
-  { id: "datos", title: "Datos de tu tienda", icon: StoreIcon, keys: ["companyName", "ownerName", "whatsapp", "email", "businessCategoryId", "description"] },
-  { id: "logo", title: "Logo", icon: ImagePlus, keys: ["logoUrl"] },
-  { id: "zona", title: "Dónde vendes", icon: MapPin, keys: ["locations"] },
-  { id: "identidad", title: "Verificación de identidad", icon: ShieldCheck, keys: ["companyAddress", "registrationCountryId", "legalProvinceId", "idDocument", "selfie"] },
-];
+const STEPS = SETUP_STEPS;
 
 const MIN_DESCRIPTION = 30;
 
-function StoreDataStep({ vendor, onSaved }) {
+export function StoreDataStep({ vendor, onSaved }) {
   const queryClient = useQueryClient();
   const initial = useMemo(
     () => ({
@@ -120,7 +116,8 @@ function StoreDataStep({ vendor, onSaved }) {
   );
 }
 
-function ZoneStep({ vendor, onSaved }) {
+// `inSetup`: dentro de la ventana de configuración de una tienda nueva, donde las demás pantallas del panel aún están cerradas.
+export function ZoneStep({ vendor, onSaved, inSetup = false }) {
   const queryClient = useQueryClient();
   const [countryId, setCountryId] = useState("");
   const [provinceId, setProvinceId] = useState("");
@@ -176,9 +173,13 @@ function ZoneStep({ vendor, onSaved }) {
       </div>
       <p className="text-[12px] text-outline">
         Se agrega la provincia completa. Si solo entregas en algunos municipios, ajústalo después en{" "}
-        <Link to="/vendedor/configuracion" className="font-semibold text-tertiary-accent underline">
-          Configuración
-        </Link>
+        {inSetup ? (
+          "Configuración"
+        ) : (
+          <Link to="/vendedor/configuracion" className="font-semibold text-tertiary-accent underline">
+            Configuración
+          </Link>
+        )}
         .
       </p>
       <div>
@@ -190,11 +191,12 @@ function ZoneStep({ vendor, onSaved }) {
   );
 }
 
-function IdentityStep({ vendor, verificationStatus, blocked, onSaved }) {
+export function IdentityStep({ vendor, verificationStatus, blocked, onSaved, inSetup = false }) {
   const queryClient = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ["site-settings"], queryFn: async () => (await api.get("/settings")).data.settings });
   if (verificationStatus && verificationStatus !== "NOT_STARTED" && verificationStatus !== "REJECTED") {
     const meta = STAGE_META[verificationStatus];
+    if (inSetup) return <p className="text-[14px] text-on-surface">Ya tenemos tus documentos. El equipo los revisa junto con tu pago.</p>;
     return (
       <p className="text-[13px] text-on-surface">
         {meta?.label ?? "Solicitud enviada"}.{" "}
@@ -211,6 +213,7 @@ function IdentityStep({ vendor, verificationStatus, blocked, onSaved }) {
     <KycSubmitForm
       vendor={vendor}
       siteName={settings?.siteName}
+      inSetup={inSetup}
       onSubmitted={() => {
         queryClient.invalidateQueries({ queryKey: ["my-verification"] });
         queryClient.invalidateQueries({ queryKey: ["my-vendor"] });

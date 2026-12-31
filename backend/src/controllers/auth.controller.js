@@ -1,8 +1,8 @@
 import { logActivity } from "../lib/activityLog.js";
 import { logVendorLifecycle, LIFECYCLE_ACTIONS } from "../lib/vendorLifecycle.js";
-import { assertPhoneFree } from "../lib/phoneUniqueness.js";
+import { PHONE_TAKEN_MESSAGE, assertPhoneFree, findPhoneOwner } from "../lib/phoneUniqueness.js";
 import { CODE_TTL_MINUTES } from "../lib/codeTtl.js";
-import { assertNotBlacklisted } from "../lib/blacklist.js";
+import { BLACKLISTED_MESSAGE, assertNotBlacklisted, findBlacklisted } from "../lib/blacklist.js";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -172,9 +172,12 @@ const E164_REGEX = /^\+\d{7,15}$/;
 // operar; si es otro país ya cargado, provincia/estado. Vale tanto para
 // cliente como para vendedor — el registro de vendedor es este mismo
 // endpoint + un POST /vendors después (ver el comentario más abajo).
+const registrationPassword = z.string().min(8, "La contraseña debe tener al menos 8 caracteres.");
+
 const registerSchema = z.object({
   email: emailField(),
-  password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres."),
+  // Opcional: el registro la pide al final, después de confirmar el correo (completeRegistration).
+  password: registrationPassword.optional(),
   fullName: z.string().min(2, "Ingresa tu nombre completo."),
   phone: z.string().regex(E164_REGEX, "El teléfono debe incluir código de país (ej. +5355512345)."),
   country: z.string().length(2, "Selecciona tu país."),
@@ -210,6 +213,37 @@ const registrationPhoneScope = (forStore, forAgent) => (forAgent ? "agent" : for
 // cuenta recién se crea cuando ese código se verifica (ver
 // verifyRegistration) — mientras tanto los datos del formulario viven en
 // PendingRegistration (ver schema.prisma), nunca en un User a medio crear.
+const COUNTRY_NOT_ENABLED = "Ese país todavía no está habilitado. Contacta a soporte para pedir que lo activen.";
+
+const checkRegistrationSchema = z.object({
+  email: emailField(),
+  phone: z.string().regex(E164_REGEX, "El teléfono debe incluir código de país (ej. +5355512345)."),
+  country: z.string().length(2, "Selecciona tu país."),
+  forStore: z.boolean().optional(),
+  forAgent: z.boolean().optional(),
+});
+
+// Primer paso del registro: responde qué dato no sirve (por campo) para que la persona lo corrija ahí mismo y no al final.
+// Son las mismas reglas que vuelve a aplicar register(); esto no crea nada ni manda códigos.
+export async function checkRegistration(req, res) {
+  const data = checkRegistrationSchema.parse(req.body);
+  const forStore = data.forStore === true;
+  const forAgent = data.forAgent === true && !forStore;
+  const scope = registrationPhoneScope(forStore, forAgent);
+  const [accountExists, blacklisted, phoneOwner, country] = await Promise.all([
+    emailTakenInRealm(data.email, registrationRealm(forStore, forAgent)),
+    findBlacklisted({ email: data.email, phone: data.phone }),
+    findPhoneOwner(data.phone, { scope }),
+    prisma.country.findFirst({ where: { code: data.country.toUpperCase(), isActive: true }, select: { id: true } }),
+  ]);
+  const conflicts = {};
+  if (accountExists) conflicts.email = duplicateMessage(forStore, forAgent);
+  if (phoneOwner) conflicts.phone = PHONE_TAKEN_MESSAGE[scope];
+  else if (!country) conflicts.phone = COUNTRY_NOT_ENABLED;
+  if (blacklisted) conflicts.blacklisted = BLACKLISTED_MESSAGE;
+  res.json({ ok: Object.keys(conflicts).length === 0, conflicts, accountExists });
+}
+
 const REGISTER_CODE_LENGTH = 6;
 const REGISTER_CODE_TTL_MINUTES = CODE_TTL_MINUTES;
 
@@ -234,7 +268,7 @@ export async function register(req, res) {
   // El país del teléfono tiene que estar habilitado en el panel del admin (la pantalla solo ofrece esos; esto cubre llamadas directas).
   const phoneCountry = await prisma.country.findFirst({ where: { code: data.country.toUpperCase(), isActive: true }, select: { id: true } });
   if (!phoneCountry) {
-    throw new AppError("Ese país todavía no está habilitado. Contacta a soporte para pedir que lo activen.", 400, { countryNotEnabled: true });
+    throw new AppError(COUNTRY_NOT_ENABLED, 400, { countryNotEnabled: true });
   }
 
   // Bloque 113: valida el país/provincia/municipio ANTES de mandar ningún
@@ -255,7 +289,7 @@ export async function register(req, res) {
     address: data.address,
   });
 
-  const passwordHash = await bcrypt.hash(data.password, 10);
+  const passwordHash = data.password ? await bcrypt.hash(data.password, 10) : null;
   const code = numericCode(REGISTER_CODE_LENGTH);
   const codeHash = await bcrypt.hash(code, 10);
   const codeExpiresAt = new Date(Date.now() + REGISTER_CODE_TTL_MINUTES * 60 * 1000);
@@ -290,8 +324,13 @@ const verifyRegistrationSchema = z.object({
   forAgent: z.boolean().optional(),
 });
 
-// Segundo paso del registro: recién ACÁ se crea el User real, a partir de lo
-// guardado en PendingRegistration.
+// Permiso para poner la contraseña: lo entrega verifyRegistration al acertar el código. Lleva una huella del código usado, así
+// un registro nuevo con el mismo correo (que cambia el código) deja sin efecto el permiso anterior.
+const SIGNUP_TOKEN_TTL = "30m";
+const signupFingerprint = (pending) => hashToken(pending.codeHash).slice(0, 24);
+
+// Segundo paso del registro: confirma el correo. Si la contraseña ya venía en el formulario crea la cuenta; si no, entrega el
+// permiso para el último paso (completeRegistration).
 export async function verifyRegistration(req, res) {
   const { email, code, browserId, forStore: forStoreInput, forAgent: forAgentInput } = verifyRegistrationSchema.parse(req.body);
   const forStore = forStoreInput === true;
@@ -303,6 +342,39 @@ export async function verifyRegistration(req, res) {
   const valid = live ? await bcrypt.compare(code, pending.codeHash) : false;
   if (!valid) throw new AppError("Código inválido o vencido.", 400);
 
+  if (!pending.passwordHash) {
+    const signupToken = jwt.sign({ sub: pending.id, purpose: "signup", fp: signupFingerprint(pending) }, env.jwtSecret, { expiresIn: SIGNUP_TOKEN_TTL });
+    return res.json({ passwordRequired: true, email, signupToken });
+  }
+  await createAccountFromPending(req, res, pending, browserId);
+}
+
+const completeRegistrationSchema = z.object({
+  signupToken: z.string().min(10),
+  password: registrationPassword,
+  browserId: z.string().nullish(),
+});
+
+const SIGNUP_EXPIRED = "Pasó mucho tiempo desde que confirmaste tu correo. Pide un código nuevo para continuar.";
+
+// Último paso del registro: la contraseña, con el correo ya confirmado. Aquí se crea la cuenta.
+export async function completeRegistration(req, res) {
+  const { signupToken, password, browserId } = completeRegistrationSchema.parse(req.body);
+  let payload;
+  try {
+    payload = jwt.verify(signupToken, env.jwtSecret, { algorithms: ["HS256"] });
+  } catch {
+    throw new AppError(SIGNUP_EXPIRED, 401, { signupExpired: true });
+  }
+  if (payload.purpose !== "signup") throw new AppError(SIGNUP_EXPIRED, 401, { signupExpired: true });
+  const pending = await prisma.pendingRegistration.findUnique({ where: { id: payload.sub } });
+  if (!pending || signupFingerprint(pending) !== payload.fp) throw new AppError(SIGNUP_EXPIRED, 401, { signupExpired: true });
+  await createAccountFromPending(req, res, { ...pending, passwordHash: await bcrypt.hash(password, 10) }, browserId);
+}
+
+// Crea el User real a partir de lo guardado en PendingRegistration y abre la sesión.
+async function createAccountFromPending(req, res, pending, browserId) {
+  const { email, forStore, forAgent } = pending;
   // Carrera improbable pero barata de chequear: la cuenta del mismo lado se creó por otro medio mientras este código estaba
   // pendiente.
   if (await emailTakenInRealm(email, registrationRealm(forStore, forAgent))) throw new AppError(duplicateMessage(forStore, forAgent), 409, { duplicate: true });

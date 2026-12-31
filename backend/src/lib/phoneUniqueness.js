@@ -45,13 +45,13 @@ export async function findPhoneOwner(phone, self = {}) {
   return user ? "user" : vendor ? "vendor" : null;
 }
 
-const DEFAULT_MESSAGE = {
+export const PHONE_TAKEN_MESSAGE = {
   customer: "Ese teléfono ya lo usa otro cliente. Usa uno tuyo distinto.",
   vendor: "Ese teléfono ya lo usa otro vendedor o tienda. Usa uno tuyo distinto.",
   agent: "Ese teléfono ya lo usa otro agente de ventas. Usa uno tuyo distinto.",
 };
 
-export async function assertPhoneFree(phone, self = {}, message = DEFAULT_MESSAGE[self.scope] ?? "Ese teléfono ya lo usa otra cuenta. Usa uno tuyo distinto.") {
+export async function assertPhoneFree(phone, self = {}, message = PHONE_TAKEN_MESSAGE[self.scope] ?? "Ese teléfono ya lo usa otra cuenta. Usa uno tuyo distinto.") {
   if (await findPhoneOwner(phone, self)) throw new AppError(message, 409, { conflicts: { phone: message } });
 }
 

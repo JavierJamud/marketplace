@@ -51,6 +51,7 @@ router.post(
   kycUpload.single("proof"),
   verificationController.claimRenewalPayment
 );
+router.post("/me/activation/resubmit", authenticate, requireRole("VENDOR"), verificationController.resubmitActivation);
 router.get("/subscription-payment/:id/file", authenticate, verificationController.getSubscriptionPaymentFile);
 
 export default router;

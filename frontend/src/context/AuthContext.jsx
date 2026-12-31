@@ -298,6 +298,18 @@ export function AuthProvider({ children }) {
   // forAgent: registro de una cuenta de agente de ventas (tercer lado, aparte de cliente y tienda).
   const verifyRegistration = async (email, code, forStore = false, forAgent = false) => {
     const { data } = await api.post("/auth/verify-registration", { email, code, browserId: getBrowserId(), forStore, forAgent });
+    // La contraseña es el último paso: con el correo confirmado el servidor entrega un permiso corto para crearla (completeRegistration).
+    if (data.passwordRequired) return { passwordRequired: true, signupToken: data.signupToken };
+    return startRegisteredSession(data);
+  };
+
+  // Último paso del registro: con el correo ya confirmado, la contraseña crea la cuenta y abre la sesión.
+  const completeRegistration = async (signupToken, password) => {
+    const { data } = await api.post("/auth/complete-registration", { signupToken, password, browserId: getBrowserId() });
+    return startRegisteredSession(data);
+  };
+
+  const startRegisteredSession = (data) => {
     localStorage.setItem(ACCESS_TOKEN_KEY, data.accessToken);
     localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
     localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
@@ -345,6 +357,7 @@ export function AuthProvider({ children }) {
         verifyTwoFactor,
         register,
         verifyRegistration,
+        completeRegistration,
         logout,
         logoutAllDevices,
         // Bloque 71: expuesto para ChangeEmailModal.jsx — confirmar el

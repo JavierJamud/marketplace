@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "../../lib/toast.jsx";
-import { Check, Clock, Hand, Receipt, Rocket, X } from "lucide-react";
+import { Check, Clock, Hand, Receipt, Rocket, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api.js";
 import PayerAccount from "../../components/admin/PayerAccount.jsx";
 import { PrivateDocument } from "../../components/PrivateDocument.jsx";
 import { VendorAvatar } from "../../components/ui/VendorAvatar.jsx";
 import { ConfirmModal } from "../../components/ConfirmModal.jsx";
-import { NotifyVendorCheckbox } from "../../components/admin/NotifyVendorCheckbox.jsx";
-import { useNotifyChoices } from "../../lib/notifyVendor.js";
+import { ActivationReview, ReturnDataModal } from "../../components/admin/ActivationReview.jsx";
 import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { PanelSkeleton } from "../../components/ui/Skeleton.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
@@ -29,7 +28,7 @@ export default function AdminActivations() {
   const { user } = useAuth();
   // Las reglas (interruptor, horas, días) son del administrador completo; un agente de soporte solo revisa pagos.
   const canConfigure = user?.adminLevel !== "SUPPORT";
-  const notify = useNotifyChoices();
+  const [returnTarget, setReturnTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [reason, setReason] = useState("");
 
@@ -77,9 +76,10 @@ export default function AdminActivations() {
     queryClient.invalidateQueries({ queryKey: ["admin-section-counts"] });
   };
   const confirm = useMutation({
-    mutationFn: async (id) => (await api.patch(`/admin/subscription-payments/${id}/confirm`, {}, notify.config(id))).data,
+    mutationFn: async (id) => (await api.patch(`/admin/subscription-payments/${id}/confirm`, {})).data,
     onSuccess: (d) => {
-      toast.success("Tienda activada", d.periodEnd ? `Vigente hasta el ${fmtDate(d.periodEnd)}.` : undefined);
+      if (d.awaitingProfile?.length) toast.info("Pago aprobado, tienda sin activar", `Le falta: ${d.awaitingProfile.join(", ")}. Sale sola cuando lo complete.`);
+      else toast.success("Tienda activada", d.periodEnd ? `Vigente hasta el ${fmtDate(d.periodEnd)}.` : undefined);
       if (d.planPending?.length) toast.info("Su plan queda pendiente", `Falta: ${d.planPending.join(", ")}.`);
       refresh();
     },
@@ -101,6 +101,16 @@ export default function AdminActivations() {
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo rechazar el pago."),
   });
 
+  const returnData = useMutation({
+    mutationFn: async ({ id, ...body }) => (await api.patch(`/admin/subscription-payments/${id}/return-data`, body)).data,
+    onSuccess: () => {
+      toast.success("Datos devueltos a la tienda. Su pago queda guardado.");
+      setReturnTarget(null);
+      refresh();
+    },
+    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudieron devolver los datos."),
+  });
+
   if (isLoading) return <PanelSkeleton />;
   const list = (data ?? []).filter((p) => p.isActivation);
 
@@ -110,14 +120,14 @@ export default function AdminActivations() {
         <Rocket className="h-6 w-6 text-tertiary-accent" aria-hidden="true" />
         <h1 className="font-display text-[22px] font-extrabold leading-tight text-on-surface sm:text-[26px]">Activaciones</h1>
       </div>
-      <p className="mb-5 text-[13.5px] text-outline">Primeros pagos de tiendas nuevas, del más antiguo al más reciente. La tienda se activa al aprobar y su plan cuenta desde ese momento.</p>
+      <p className="mb-5 text-[13.5px] text-outline">Tiendas nuevas que ya configuraron su cuenta y pagaron, de la más antigua a la más reciente. Revisa el pago y los datos: la tienda se activa al aprobar, su plan cuenta desde ese momento y se le avisa por correo y por WhatsApp si lo activó.</p>
 
       {canConfigure && (
       <section className="mb-5 rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest p-5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[14px] font-bold text-on-surface">Exigir el pago para activar tiendas nuevas</p>
-            <p className="text-[12.5px] text-on-surface-variant">Apagado: todo funciona como siempre. Encendido (sin plan gratis): el registro es corto, la tienda nace oculta y se activa al aprobar su primer pago con el perfil completo; los planes vencen sin días de gracia y se suspenden el mismo día; las cuentas sin pago se eliminan solas.</p>
+            <p className="text-[12.5px] text-on-surface-variant">Apagado: todo funciona como siempre. Encendido (sin plan gratis): el registro es corto, la tienda configura su cuenta, elige su plan y paga antes de poder publicar, y se activa cuando apruebas el pago y sus datos; los planes vencen sin días de gracia y se suspenden el mismo día; las cuentas sin pago se eliminan solas.</p>
           </div>
           <ToggleSwitch isActive={!!settings?.requirePaymentToActivate} label="Exigir el pago para activar tiendas nuevas" disabled={!settings || saveSettings.isPending} onToggle={() => saveSettings.mutate({ requirePaymentToActivate: !settings.requirePaymentToActivate })} />
         </div>
@@ -182,12 +192,13 @@ export default function AdminActivations() {
       )}
 
       {list.length === 0 ? (
-        <p className="rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest p-6 text-[13.5px] text-on-surface-variant">No hay pagos de tiendas nuevas esperando revisión.</p>
+        <p className="rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest p-6 text-[13.5px] text-on-surface-variant">No hay tiendas nuevas esperando revisión.</p>
       ) : (
         <div className="flex flex-col gap-4">
           {list.map((p) => {
-            const w = waited(p.claimedAt);
-            const late = w.min >= promiseMin;
+            const w = waited(p.review?.reviewAt ?? p.claimedAt);
+            const fixing = p.vendor.activationStatus === "NEEDS_FIXES";
+            const late = !fixing && w.min >= promiseMin;
             return (
               <article key={p.id} className="rounded-2xl border border-surface-container-high/70 bg-surface-container-lowest p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_28px_-10px_rgba(15,23,42,0.12)]">
                 <div className="mb-3 flex items-start gap-3">
@@ -196,9 +207,13 @@ export default function AdminActivations() {
                     <p className="truncate text-[15px] font-bold text-on-surface">{p.vendor.companyName}</p>
                     <p className="truncate text-[11.5px] text-outline/80">{p.vendor.email ?? "sin correo"} · {p.vendor.whatsapp ?? "sin WhatsApp"}</p>
                   </div>
+                  {fixing ? (
+                    <span className="flex-shrink-0 rounded-full bg-secondary-container/25 px-2.5 py-1 text-[11.5px] font-bold text-on-surface">Corrigiendo datos</span>
+                  ) : (
                   <span className={`inline-flex flex-shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-bold ${late ? "bg-error/10 text-error" : "bg-surface-container text-on-surface-variant"}`}>
                     <Clock className="h-3.5 w-3.5" aria-hidden="true" /> {w.text}
                   </span>
+                  )}
                 </div>
 
                 <div className="mb-3 rounded-md bg-surface-container px-3.5 py-3 text-[12.5px] text-on-surface-variant">
@@ -218,6 +233,9 @@ export default function AdminActivations() {
                   </div>
                 )}
 
+                {p.review && <ActivationReview vendorId={p.vendorId} vendor={p.vendor} review={p.review} />}
+                {fixing && p.review?.fixReason && <p className="mb-3 text-[12.5px] text-on-surface-variant">Le pediste corregir: {p.review.fixReason}</p>}
+
                 <div className="flex flex-wrap items-center gap-2">
                   {p.takenById ? (
                     <button type="button" onClick={() => take.mutate({ id: p.id, release: true })} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-outline-variant px-3 text-[12.5px] font-semibold text-on-surface-variant hover:bg-surface-container">
@@ -231,16 +249,22 @@ export default function AdminActivations() {
                   <button type="button" onClick={() => confirm.mutate(p.id)} disabled={confirm.isPending} className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-verified px-4 text-[13px] font-bold text-white disabled:opacity-50">
                     <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" /> Aprobar y activar
                   </button>
+                  {p.review && (
+                    <button type="button" onClick={() => setReturnTarget(p)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-outline-variant px-3 text-[13px] font-bold text-on-surface hover:bg-surface-container">
+                      <Undo2 className="h-4 w-4" aria-hidden="true" /> Devolver datos
+                    </button>
+                  )}
                   <button type="button" onClick={() => setRejectTarget(p)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-error/40 px-3 text-[13px] font-bold text-error hover:bg-error/5">
-                    <X className="h-4 w-4" aria-hidden="true" /> Rechazar
+                    <X className="h-4 w-4" aria-hidden="true" /> Rechazar pago
                   </button>
-                  <NotifyVendorCheckbox checked={notify.isOn(p.id)} onChange={(on) => notify.set(p.id, on)} />
                 </div>
               </article>
             );
           })}
         </div>
       )}
+
+      {returnTarget && <ReturnDataModal payment={returnTarget} pending={returnData.isPending} onSubmit={returnData.mutate} onCancel={() => setReturnTarget(null)} />}
 
       <ConfirmModal
         open={!!rejectTarget}

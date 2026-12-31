@@ -55,6 +55,9 @@ export const PLAN_BILLING_BADGE = {
   due: { label: "Hoy vence el pago", color: AMBER },
   after: { label: "Sin pedidos nuevos", color: RED },
   suspended: { label: "Tienda suspendida", color: RED },
+  // Activación de una tienda nueva (activation.service.js).
+  active: { label: "Tienda activa", color: GREEN },
+  fixes: { label: "Datos por corregir", color: AMBER },
 };
 
 // subject, badge ({ label, color }) y ctaLabel son opcionales y tienen prioridad sobre META: los usan los avisos que

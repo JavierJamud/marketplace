@@ -1,5 +1,5 @@
 import { emailTakenInRealm } from "../lib/accountRealm.js";
-import { activateFromPayment, rejectPayment, isPendingActivation, getActivationSettings, addCalendarMonths } from "../services/activation.service.js";
+import { SETUP_SECTIONS, activateFromPayment, rejectPayment, isNewStore, isPendingActivation, getActivationSettings, addCalendarMonths, profileMissing, returnStoreData } from "../services/activation.service.js";
 import { mirrorInitialPayment } from "../lib/initialPayment.js";
 import { addToBlacklist, normEmail } from "../lib/blacklist.js";
 import { assertPhoneFree } from "../lib/phoneUniqueness.js";
@@ -1561,6 +1561,11 @@ export async function getVendorStaffSessionsByAdmin(req, res) {
 // el estado vive en Vendor.verificationStatus ahora), con los datos de
 // documentos/pago anidados. Sin `status` en el query, excluye NOT_STARTED
 // (tiendas que nunca iniciaron el trámite no tienen nada que revisar acá).
+// Una tienda que todavía no se ha activado nunca se revisa entera en Activaciones (pago, datos y documentos juntos): sus documentos
+// no salen además en la cola de Verificaciones.
+const NOT_NEW_STORE = { NOT: { activationStatus: { in: ["AWAITING_PAYMENT", "IN_REVIEW", "NEEDS_FIXES"] }, activatedAt: null, planExpiredAt: null } };
+const DOCS_QUEUE = new Set(["PENDING_DOCS", "IN_REVIEW"]);
+
 export async function listVerifications(req, res) {
   const { status } = req.query;
   // Bloque 64: acepta uno o varios valores separados por coma (AdminVerifications.jsx
@@ -1569,7 +1574,7 @@ export async function listVerifications(req, res) {
   const vendors = await prisma.vendor.findMany({
     // Sin las tiendas eliminadas: una tienda borrada y vuelta a registrar con el mismo nombre salía dos veces (la vieja en
     // Verificadas y la nueva en Pago pendiente), como si una misma tienda tuviera dos estados.
-    where: { deletedAt: null, verificationStatus: statuses && !statuses.includes("ALL") ? { in: statuses } : { not: "NOT_STARTED" } },
+    where: { deletedAt: null, ...(statuses?.every((s) => DOCS_QUEUE.has(s)) ? NOT_NEW_STORE : {}), verificationStatus: statuses && !statuses.includes("ALL") ? { in: statuses } : { not: "NOT_STARTED" } },
     include: {
       verification: true,
       // Todas las provincias donde opera (antes solo la primera) y lo demás que la tienda cargó: el admin ve en la
@@ -1750,12 +1755,15 @@ export async function updateVerification(req, res) {
   await syncVerificationArchive(verification.vendorId, { reviewedAt: new Date(), reviewedById: req.user.id, notes: notes ?? null });
 
   const toStatus = decision === "approve" ? "PENDING_PAYMENT" : "REJECTED";
+  const returnsNewStore = decision === "reject" && isNewStore(verification.vendor) && ["IN_REVIEW", "NEEDS_FIXES"].includes(verification.vendor.activationStatus);
   const updated = await transitionVendorVerification(verification.vendorId, toStatus, {
     reason: notes ?? null,
     actorId: req.user.id,
     source: "ADMIN_ACTION",
-    notify: { type: decision === "approve" ? "VERIFICATION_DOCS_APPROVED" : "VERIFICATION_DOCS_REJECTED" },
+    // Tienda nueva en revisión: el aviso del rechazo sale una sola vez, con lo que tiene que corregir (returnStoreData).
+    ...(returnsNewStore ? {} : { notify: { type: decision === "approve" ? "VERIFICATION_DOCS_APPROVED" : "VERIFICATION_DOCS_REJECTED" } }),
   });
+  if (returnsNewStore) await returnStoreData(verification.vendorId, { sections: [...new Set([...(verification.vendor.activationFixSections ?? []), "identidad"])], reason: notes.trim(), actorId: req.user.id, transitionIdentity: false });
 
   res.json({ verification: updated });
 }
@@ -2038,7 +2046,11 @@ export async function listPendingSubscriptionPayments(_req, res) {
   const payments = await prisma.subscriptionPayment.findMany({
     where: { confirmedAt: null, claimedAt: { not: null } },
     include: {
-      vendor: { select: { id: true, companyName: true, color: true, logoUrl: true, email: true, whatsapp: true, activationStatus: true, createdAt: true } },
+      vendor: { select: { id: true, companyName: true, color: true, logoUrl: true, email: true, whatsapp: true, activationStatus: true, activationReviewAt: true, activationFixReason: true, activationFixSections: true, activatedAt: true, planExpiredAt: true, createdAt: true, description: true, ownerName: true, ownerIdNumber: true, companyAddress: true, companyTaxId: true, registrationCountryOther: true, legalProvinceOther: true, legalMunicipalityOther: true, slug: true,
+        businessCategory: { select: { name: true } }, registrationCountry: { select: { name: true } }, legalProvince: { select: { name: true } }, legalMunicipality: { select: { name: true } },
+        locations: { select: { stateOther: true, province: { select: { name: true } }, country: { select: { name: true } } } },
+        user: { select: { fullName: true, email: true, phone: true } },
+        verification: { select: { fullName: true, idNumber: true, idDocumentType: true, selfieUrl: true, idPhotoFrontUrl: true, idPhotoBackUrl: true, selfieVideoUrl: true } } } },
       plan: { select: { displayName: true } },
       confirmedBy: { select: { id: true } },
     },
@@ -2047,7 +2059,48 @@ export async function listPendingSubscriptionPayments(_req, res) {
   const takers = await prisma.user.findMany({ where: { id: { in: payments.map((p) => p.takenById).filter(Boolean) } }, select: { id: true, fullName: true, firstName: true, email: true } });
   const takerName = new Map(takers.map((t) => [t.id, t.fullName || t.firstName || t.email]));
   // planName: el nombre del plan que paga, desde PlanConfig (null si el pago no trae plan, el caso de los pagos viejos).
-  res.json({ payments: payments.map(({ plan, confirmedBy: _c, ...p }) => ({ ...withMaskedAccount(p), planName: plan?.displayName ?? null, takenByName: p.takenById ? takerName.get(p.takenById) ?? null : null, isActivation: p.vendor.activationStatus !== "ACTIVE" })) });
+  res.json({ payments: payments.map(({ plan, confirmedBy: _c, vendor, ...p }) => ({ ...withMaskedAccount(p), ...pendingPaymentVendor(vendor), planName: plan?.displayName ?? null, takenByName: p.takenById ? takerName.get(p.takenById) ?? null : null, isActivation: vendor.activationStatus !== "ACTIVE" })) });
+}
+
+// La tienda de un pago por revisar. Si es nueva lleva también lo que configuró, para aprobar pago y datos en la misma tarjeta.
+function pendingPaymentVendor(v) {
+  const { id, companyName, color, logoUrl, email, whatsapp, activationStatus, createdAt } = v;
+  const vendor = { id, companyName, color, logoUrl, email, whatsapp, activationStatus, createdAt };
+  if (!isNewStore(v)) return { vendor, review: null };
+  const k = v.verification;
+  return {
+    vendor,
+    review: {
+      reviewAt: v.activationReviewAt,
+      fixReason: v.activationFixReason,
+      fixSections: v.activationFixSections,
+      username: v.slug,
+      description: v.description,
+      category: v.businessCategory?.name ?? null,
+      ownerName: v.ownerName,
+      operatesIn: [...new Set(v.locations.map((l) => l.province?.name ?? l.stateOther ?? l.country?.name).filter(Boolean))],
+      companyAddress: v.companyAddress,
+      companyTaxId: v.companyTaxId,
+      legalPlace: [v.legalMunicipality?.name ?? v.legalMunicipalityOther, v.legalProvince?.name ?? v.legalProvinceOther, v.registrationCountry?.name ?? v.registrationCountryOther].filter(Boolean).join(", ") || null,
+      account: { name: v.user?.fullName ?? null, email: v.user?.email ?? null, phone: v.user?.phone ?? null },
+      identity: k ? { fullName: k.fullName, idNumber: k.idNumber, type: k.idDocumentType, selfie: !!k.selfieUrl, front: !!k.idPhotoFrontUrl, back: !!k.idPhotoBackUrl, video: !!k.selfieVideoUrl } : null,
+    },
+  };
+}
+
+const returnDataSchema = z.object({
+  reason: z.string().trim().min(5, "Escribe qué tiene que corregir (al menos 5 caracteres).").max(400),
+  sections: z.array(z.enum(Object.keys(SETUP_SECTIONS))).min(1, "Marca qué parte tiene que corregir."),
+});
+
+// El pago está bien pero algún dato no: se le devuelven a la tienda solo esas partes y su pago queda guardado.
+export async function returnActivationData(req, res) {
+  const { reason, sections } = returnDataSchema.parse(req.body ?? {});
+  const payment = await prisma.subscriptionPayment.findUnique({ where: { id: req.params.id }, include: { vendor: true } });
+  if (!payment) throw new AppError("Pago no encontrado.", 404);
+  if (payment.confirmedAt || !payment.claimedAt || !isNewStore(payment.vendor)) throw new AppError("Esta tienda no está en revisión.", 409);
+  await returnStoreData(payment.vendorId, { sections: [...new Set(sections)], reason, actorId: req.user.id });
+  res.json({ ok: true });
 }
 
 // Un miembro del equipo toma el caso para que dos personas no revisen el mismo pago. Tomarlo otra vez lo suelta o lo cambia.
@@ -2089,6 +2142,11 @@ export async function confirmSubscriptionRenewal(req, res) {
 
   // Primer pago de una tienda nueva: la activa y la vigencia corre desde este momento (activation.service.js).
   if (isPendingActivation(payment.vendor)) {
+    // Con datos devueltos se puede aprobar solo si ya no falta nada (por ejemplo, si el equipo cambió de idea).
+    if (payment.vendor.activationStatus === "NEEDS_FIXES") {
+      const missing = await profileMissing(payment.vendorId);
+      if (missing.length) throw new AppError(`La tienda todavía está corrigiendo: ${missing.map((m) => m.label.toLowerCase()).join(", ")}.`, 409);
+    }
     const { periodEnd, planPending, awaitingProfile } = await activateFromPayment(payment, req.user.id);
     return res.json({ payment: withMaskedAccount(await prisma.subscriptionPayment.findUnique({ where: { id } })), activated: !awaitingProfile, awaitingProfile, periodEnd, planPending });
   }
@@ -2989,8 +3047,9 @@ export async function getSectionCounts(_req, res) {
   const alive = { deletedAt: null };
   const [activaciones, docs, pago, cobro, renovaciones, cambios, mensajes, comentarios, casos, sugerencias, erroresSistema, tickets] = await Promise.all([
     // Primer pago de una tienda nueva (cola de Activaciones): aparte de las renovaciones de tiendas que ya estaban activas.
-    prisma.subscriptionPayment.count({ where: { confirmedAt: null, claimedAt: { not: null }, vendor: { activationStatus: { not: "ACTIVE" } } } }),
-    prisma.vendor.count({ where: { ...alive, verificationStatus: { in: ["PENDING_DOCS", "IN_REVIEW"] } } }),
+    // Sin las que están corrigiendo datos: ahí no le toca nada al equipo.
+    prisma.subscriptionPayment.count({ where: { confirmedAt: null, claimedAt: { not: null }, vendor: { activationStatus: { notIn: ["ACTIVE", "NEEDS_FIXES"] } } } }),
+    prisma.vendor.count({ where: { ...alive, ...NOT_NEW_STORE, verificationStatus: { in: ["PENDING_DOCS", "IN_REVIEW"] } } }),
     prisma.vendor.count({ where: { ...alive, verificationStatus: "PENDING_PAYMENT" } }),
     prisma.vendor.count({ where: { ...alive, verificationStatus: { in: ["PAYMENT_FAILED", "SUSPENDED"] } } }),
     prisma.subscriptionPayment.count({ where: { confirmedAt: null, claimedAt: { not: null }, vendor: { activationStatus: "ACTIVE" } } }),
@@ -3017,7 +3076,7 @@ export async function listAdminNotifications(_req, res) {
   const DAY = 24 * 60 * 60 * 1000;
   const [pendingVerifications, newSuggestions, unresolvedErrors, vendorsWithUnread, paymentClaims, reportedReviews, pendingFraudReports, recentOrders, openSupportCases, newVendors, newTrials, acceptedTrials, newTickets, renewalClaims, changeRequests, pausedByInactivity] = await Promise.all([
     prisma.vendor.findMany({
-      where: { verificationStatus: { in: ["PENDING_DOCS", "IN_REVIEW"] }, deletedAt: null },
+      where: { ...NOT_NEW_STORE, verificationStatus: { in: ["PENDING_DOCS", "IN_REVIEW"] }, deletedAt: null },
       select: { id: true, companyName: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       take: 5,

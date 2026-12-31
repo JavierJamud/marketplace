@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, Link, useNavigate, useLocation } from "react-router-dom";
+import { NavLink, Outlet, Link, Navigate, useNavigate, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../lib/api.js";
 import { LayoutDashboard, LogOut, Menu, Hash, Store, Wallet, Share2, ShoppingCart } from "lucide-react";
 import { useAuth, loginPathFor } from "../../context/AuthContext.jsx";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
@@ -30,6 +32,9 @@ export default function AgentLayout() {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { siteName, logoUrl } = usePlatformSettings();
+  // Hasta enviar su verificación solo ve el resumen, donde la completa; el resto del panel se abre después.
+  const { data: me } = useQuery({ queryKey: ["sales-agent-me"], queryFn: async () => (await api.get("/sales-agents/me")).data.agent });
+  const locked = !!me && !me.kycSubmitted;
 
   useEffect(() => setSidebarOpen(false), [location.pathname]);
 
@@ -59,7 +64,7 @@ export default function AgentLayout() {
           </div>
         </Link>
         <nav className="mt-[18px] flex min-h-0 flex-1 flex-col gap-[3px] overflow-y-auto">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
+          {NAV.filter((n) => !locked || n.end).map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -88,7 +93,7 @@ export default function AgentLayout() {
           </button>
         </div>
         <main className="flex-1">
-          <Outlet />
+          {locked && location.pathname !== "/agente" ? <Navigate to="/agente" replace /> : <Outlet />}
         </main>
         {/* Asistente con IA del agente: solo ve lo suyo. Sus conversaciones quedan guardadas y las pueden ver sus tiendas y la administración. */}
         <BusinessAssistantWidget endpoint="/sales-agents/me/assistant" quickPrompts={AGENT_ASSISTANT_PROMPTS} quickPromptsFree={AGENT_ASSISTANT_PROMPTS} intro="Tu asistente de ventas, solo lectura" keepHistory />

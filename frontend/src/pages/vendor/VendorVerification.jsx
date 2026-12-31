@@ -192,7 +192,7 @@ export default function VendorVerification() {
   }, [waitingRenewal, renewalSettled]);
 
   // Tienda sin activar o con el plan vencido: se paga desde su pantalla propia (primer pago o pago para volver).
-  if (["AWAITING_PAYMENT", "IN_REVIEW"].includes(vendor?.activationStatus)) return <Navigate to="/vendedor/activar" replace />;
+  if (["AWAITING_PAYMENT", "IN_REVIEW", "NEEDS_FIXES"].includes(vendor?.activationStatus)) return <Navigate to="/vendedor/activar" replace />;
   if (isLoading) return <PanelSkeleton />;
 
   const status = data?.verificationStatus ?? "NOT_STARTED";

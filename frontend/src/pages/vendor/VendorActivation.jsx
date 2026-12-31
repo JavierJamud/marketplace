@@ -1,4 +1,4 @@
-import { Link, useOutletContext, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CalendarCheck, CheckCircle2, ClipboardList, Clock, Rocket, Store } from "lucide-react";
 import { api } from "../../lib/api.js";
@@ -37,7 +37,7 @@ function Steps({ current }) {
 }
 
 // El primer pago de una tienda nueva: elegir plan y meses, pagar y esperar la aprobación del equipo. Mientras no esté activa,
-// la tienda no se ve en el sitio ni recibe pedidos, pero el dueño puede seguir preparándola desde su panel.
+// la tienda no se ve en el sitio ni recibe pedidos, y el panel es solo un recorrido hasta que se confirme el pago.
 export default function VendorActivation() {
   const { vendor } = useOutletContext();
   const [searchParams] = useSearchParams();
@@ -55,6 +55,12 @@ export default function VendorActivation() {
   const reviewHours = subscription?.activation?.reviewHours ?? 24;
   const expiredAt = subscription?.activation?.expiredAt ?? null;
   const missing = subscription?.activation?.missing ?? [];
+  // Datos devueltos por el equipo, o tienda nueva con la configuración a medias: se sigue en la ventana de configuración, que al
+  // final trae al plan y al pago (el servidor no acepta el pago antes).
+  if (status === "NEEDS_FIXES" || (status === "AWAITING_PAYMENT" && subscription?.activation?.isNew && missing.length > 0)) {
+    const plan = searchParams.get("plan");
+    return <Navigate to={`/vendedor?configurar=1${plan ? `&plan=${encodeURIComponent(plan)}` : ""}`} replace />;
+  }
 
   if (status === "ACTIVE") {
     return (
@@ -129,10 +135,10 @@ export default function VendorActivation() {
         <section className="rounded-2xl border border-tertiary-accent/30 bg-tertiary-accent/[0.05] p-6" role="status">
           <div className="flex items-center gap-3">
             <Clock className="h-6 w-6 flex-shrink-0 animate-pulse text-tertiary-accent" aria-hidden="true" />
-            <h1 className="font-display text-[20px] font-extrabold text-on-surface">Estamos revisando tu pago</h1>
+            <h1 className="font-display text-[20px] font-extrabold text-on-surface">{subscription?.activation?.isNew ? "Estamos revisando tu pago y tus datos" : "Estamos revisando tu pago"}</h1>
           </div>
           <p className="mt-3 text-[14px] text-on-surface">
-            <strong>Tu tienda aún no está activa.</strong> Un miembro del equipo revisa tu pago y te avisamos por correo y WhatsApp en cuanto lo apruebe. Lo hacemos en menos de {reviewHours} horas.
+            <strong>Tu tienda aún no está activa.</strong> El equipo de soporte y cuentas lo está revisando. Suele tardar minutos y como máximo {reviewHours} horas. Revisa tu correo cada cierto tiempo: ahí te avisamos en cuanto esté aprobado.
           </p>
           <ul className="mt-4 flex flex-col gap-2 text-[13.5px] text-on-surface-variant">
             {pending && (
@@ -145,11 +151,11 @@ export default function VendorActivation() {
             <li>
               <strong className="text-on-surface">Tu plan empieza a contar el día que lo aprobemos</strong>, y ahí verás la fecha exacta hasta la que queda vigente.
             </li>
-            <li>Mientras tanto no pierdes nada: puedes seguir completando tu perfil y subiendo tus productos.</li>
+            <li>Mientras tanto puedes conocer tu panel. Cuando la aprobemos se abre completo y publicas tus productos.</li>
           </ul>
           <div className="mt-5 flex flex-col gap-2 sm:flex-row">
             <Link to="/vendedor" className={LINK_PRIMARY}>
-              <Store className="h-4 w-4" aria-hidden="true" /> Seguir preparando mi tienda
+              <Store className="h-4 w-4" aria-hidden="true" /> Conocer mi panel
             </Link>
             <Link to="/vendedor/pago-manual" className={LINK_OUTLINE}>
               Ver el detalle de mi pago
@@ -202,7 +208,7 @@ export default function VendorActivation() {
 
       {!expiredAt && (
         <p className="text-[12.5px] text-on-surface-variant">
-          Mientras tanto puedes <Link to="/vendedor" className="font-semibold text-tertiary-accent hover:underline">preparar tu tienda</Link>: tu perfil, tu logo y tus productos. No se ve en el sitio hasta que esté activa.
+          Mientras tanto puedes <Link to="/vendedor" className="font-semibold text-tertiary-accent hover:underline">conocer tu panel</Link>. Se abre completo y tu tienda sale al público cuando el equipo confirme tu pago.
         </p>
       )}
     </div>

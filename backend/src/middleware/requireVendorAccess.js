@@ -36,19 +36,47 @@ async function assertStaffPlan(staff) {
   }
 }
 
+// Lo que se guarda en la ventana de configuración: datos de la tienda, logo y zonas de venta. Los documentos van por /verification.
+// Con o sin /api delante: nginx se lo quita en producción y en local no existe.
+const SETUP_WRITES = [
+  ["PATCH", /^(\/api)?\/vendors\/me\/?$/],
+  ["POST", /^(\/api)?\/vendors\/me\/logo\/?$/],
+  ["POST", /^(\/api)?\/vendors\/me\/locations(\/sync-province)?\/?$/],
+  ["DELETE", /^(\/api)?\/vendors\/me\/locations\/[^/]+$/],
+];
+const isSetupWrite = (method, url) => {
+  const path = url.split("?")[0];
+  return SETUP_WRITES.some(([m, re]) => m === method && re.test(path));
+};
+
 // Estado de la tienda en el servidor (auditoría run-2): antes el bloqueo solo lo aplicaba VendorLayout.jsx en pantalla.
 // Tienda eliminada: nadie del panel entra. Bloqueada o suspendida: solo las rutas sin sección (las que carga la pantalla
 // de bloqueo, como /vendors/me o los avisos); las secciones con datos y toda escritura quedan cerradas.
 async function assertVendorUsable(req, staff, { strict }) {
   const where = staff ? { id: staff.vendorId } : { userId: req.user.id };
-  const vendor = await prisma.vendor.findUnique({ where, select: { deletedAt: true, isBlocked: true, status: true, billingSuspendedAt: true, planExpiredAt: true, activationStatus: true } });
+  const vendor = await prisma.vendor.findUnique({ where, select: { deletedAt: true, isBlocked: true, status: true, billingSuspendedAt: true, planExpiredAt: true, activatedAt: true, activationStatus: true } });
   if (!vendor) return; // el controlador responde "no tienes tienda"
   if (vendor.deletedAt) throw new AppError("Esta tienda fue eliminada.", 403, { vendorState: "deleted" });
   // Plan vencido sin pagar (sin días de gracia): el panel queda solo para leer y pagar. Ninguna modificación (perfil, productos,
   // pedidos, ajustes) hasta que el pago se apruebe; los avisos sí se pueden marcar como leídos. Una tienda nueva que aún se prepara
   // (planExpiredAt vacío) sí puede editar.
-  if (vendor.planExpiredAt && ["AWAITING_PAYMENT", "IN_REVIEW"].includes(vendor.activationStatus) && !["GET", "HEAD", "OPTIONS"].includes(req.method) && !String(req.originalUrl ?? "").includes("/notifications")) {
-    throw new AppError("Tu plan venció y tu tienda está suspendida. Paga un plan desde Suscripción: mientras tanto no se puede modificar nada.", 403, { vendorState: "expired" });
+  // Tienda nueva sin aprobar (o con el plan vencido): el panel es solo para conocerlo. Los avisos y los mensajes al equipo de la
+  // plataforma sí funcionan, y mientras configura su cuenta (antes de pagar) o corrige lo que el equipo le devolvió puede
+  // guardar esos datos y nada más: ni productos, ni pedidos, ni ajustes.
+  if (["AWAITING_PAYMENT", "IN_REVIEW", "NEEDS_FIXES"].includes(vendor.activationStatus) && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const url = String(req.originalUrl ?? "");
+    const settingUp = vendor.activationStatus === "NEEDS_FIXES" || (vendor.activationStatus === "AWAITING_PAYMENT" && !vendor.planExpiredAt && !vendor.activatedAt);
+    if (!url.includes("/notifications") && !url.includes("/me/messages") && !(settingUp && isSetupWrite(req.method, url))) {
+      throw new AppError(
+        vendor.planExpiredAt
+          ? "Tu plan venció y tu tienda está suspendida. Paga un plan desde Suscripción: mientras tanto no se puede modificar nada."
+          : vendor.activationStatus === "IN_REVIEW"
+            ? "Estamos revisando tu tienda. Hasta que el equipo la apruebe no se puede modificar nada."
+            : "Primero termina de configurar tu cuenta y paga tu plan. Cuando el equipo la apruebe podrás publicar y vender.",
+        403,
+        { vendorState: vendor.planExpiredAt ? "expired" : "unpaid" }
+      );
+    }
   }
   // Suspendida por falta de pago del plan: no se ve en público, pero el dueño sigue usando su panel completo para pagar y
   // dejarlo todo listo para volver (decisión de planBilling.service.js: la suspensión corta la tienda pública, no el

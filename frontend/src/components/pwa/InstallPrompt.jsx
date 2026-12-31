@@ -28,9 +28,15 @@ const COPY = {
   admin: { install: "El panel de administración como aplicación, con avisos de lo que necesita revisión.", push: "Te avisamos de tiendas nuevas, verificaciones pendientes, solicitudes y errores de la plataforma." },
 };
 
+// Una ventana abierta (configurar la tienda, un pedido nuevo) manda: esta invitación espera a que se cierre para no taparla.
+// Unas ventanas se marcan con aria-modal, otras bloquean el deslizamiento y las de los paneles usan modal-panel-6: valen las tres.
+const modalOpen = () =>
+  document.documentElement.style.overflow === "hidden" || [...document.querySelectorAll('[role="dialog"][aria-modal="true"], .modal-panel-6')].some((el) => el.getClientRects().length > 0);
+
 export function InstallPrompt({ app, ready }) {
   const [canInstall, setCanInstall] = useState(false);
   const [visible, setVisible] = useState(false);
+  const [covered, setCovered] = useState(false);
   const [step, setStep] = useState(null); // "install" | "ios" | "push"
   const [busy, setBusy] = useState(false);
 
@@ -44,7 +50,12 @@ export function InstallPrompt({ app, ready }) {
   useEffect(() => {
     if (!ready || snoozed(app)) return undefined;
     let cancelled = false;
-    const t = setTimeout(async () => {
+    let t;
+    const offer = async () => {
+      if (modalOpen()) {
+        t = setTimeout(offer, DELAY_MS);
+        return;
+      }
       if (pushPermission() === "granted") return;
       const standalone = isStandalone();
       if (!standalone && (await detectInstalled(app, { loggedIn: true })).installed) return;
@@ -55,14 +66,24 @@ export function InstallPrompt({ app, ready }) {
         setStep(next);
         setVisible(true);
       }
-    }, DELAY_MS);
+    };
+    t = setTimeout(offer, DELAY_MS);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
   }, [ready, app, canInstall]);
 
-  if (!visible || !step) return null;
+  // Y si la ventana se abre con la invitación ya puesta, se aparta y vuelve al cerrarla.
+  useEffect(() => {
+    if (!visible) return undefined;
+    const check = () => setCovered(modalOpen());
+    check();
+    const t = setInterval(check, 400);
+    return () => clearInterval(t);
+  }, [visible]);
+
+  if (!visible || !step || covered) return null;
 
   const close = (snooze = true) => {
     if (snooze) {

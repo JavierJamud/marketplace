@@ -35,6 +35,7 @@ import { isSupportMode } from "../../lib/supportSession.js";
 import { showCenterNotice } from "../../lib/centerNotice.js";
 import { parseSerials } from "../../lib/serials.js";
 import { ProductSerials } from "../../components/vendor/ProductSerials.jsx";
+import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
 import { ProductDocumentsEditor } from "../../components/vendor/ProductDocumentsEditor.jsx";
 import { documentFormData } from "../../lib/productDocument.js";
 
@@ -139,7 +140,7 @@ const EMPTY_FORM = {
   categoryId: "",
   price: "",
   oldPrice: "",
-  stock: "0",
+  stock: "1",
   unlimitedStock: false,
   badge: "Nuevo",
   condition: "NEW",
@@ -340,11 +341,14 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
   // crear; al editar se abre solo si el producto ya usa alguna, para que nada configurado quede escondido.
   const [moreOpen, setMoreOpen] = useState(
     !!prefill?.barcode ||
+      !!prefill?.serial ||
       !!product &&
       Boolean(
         product.oldPrice ||
           product.barcode ||
           product.unlimitedStock ||
+          product.serialTracking ||
+          (product.documents ?? []).length ||
           (product.priceTiers ?? []).length ||
           (product.tags ?? []).length ||
           (product.badge && product.badge !== "Nuevo")
@@ -390,7 +394,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
 
   // Bloque 52: tallas — preset (click) o libre (tag + Enter, para numéricas
   // de calzado o cualquier otra convención). Al agregar una talla nueva
-  // arranca con stock 0 (el vendedor lo carga en la grilla de abajo); al
+  // arranca con stock 1 en un producto nuevo (0 al editar uno ya creado); al
   // quitarla, se descarta también su entrada en sizeStock.
   function toggleSize(size) {
     setForm((f) => {
@@ -398,7 +402,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         const { [size]: _omit, ...restStock } = f.sizeStock;
         return { ...f, sizes: f.sizes.filter((s) => s !== size), sizeStock: restStock };
       }
-      return { ...f, sizes: [...f.sizes, size], sizeStock: { ...f.sizeStock, [size]: f.sizeStock[size] ?? 0 } };
+      return { ...f, sizes: [...f.sizes, size], sizeStock: { ...f.sizeStock, [size]: f.sizeStock[size] ?? (savedProduct ? 0 : 1) } };
     });
   }
 
@@ -478,7 +482,8 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
         // Con tallas, el stock lo recalcula el backend a partir de
         // sizeStock (reconcileStock) — igual se manda el número actual
         // como referencia, no hace daño.
-        stock: serialsOn ? Number(form.stock) || 0 : Number(form.stock),
+        // Un producto nuevo con series empieza en 0: lo cuentan las series que se registran al crearlo.
+        stock: serialsOn ? (savedProduct ? Number(form.stock) || 0 : 0) : Number(form.stock),
         unlimitedStock: form.unlimitedStock,
         badge: form.badge || null,
         // Un producto del menú no se vende "de uso" ni "caja abierta".
@@ -988,10 +993,10 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
 
             {/* El pedido desde la mesa no elige tallas: en el menú solo sale si el producto ya las tenía. */}
             {(!isMenu || sizesEnabled) && !serialsOn && (
-              <label className="mt-3 flex items-center gap-2 border-t border-surface-container-high/70 pt-3 text-body-md font-semibold text-on-surface">
-                <input type="checkbox" checked={sizesEnabled} onChange={(e) => toggleHasSizes(e.target.checked)} />
-                Este producto tiene tallas (ropa, calzado, etc.)
-              </label>
+              <div className="mt-3 flex items-center justify-between gap-3 border-t border-surface-container-high/70 pt-2">
+                <span className="text-[13.5px] font-semibold text-on-surface">Tiene tallas (ropa, calzado)</span>
+                <ToggleSwitch isActive={sizesEnabled} onToggle={() => toggleHasSizes(!sizesEnabled)} label="Tiene tallas" />
+              </div>
             )}
             {sizesEnabled && (
               <div className="mt-3">
@@ -1060,25 +1065,6 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             )}
           </div>
 
-          {/* Cada unidad con su serie (paneles, equipos): opcional, apagado por defecto. No se combina con tallas ni "disponible siempre". */}
-          {!isMenu && !sizesEnabled && (!form.unlimitedStock || serialsOn) && (
-            <ProductSerials
-              productId={savedProduct?.id}
-              tracked={!!savedProduct?.serialTracking}
-              enabled={serialsOn}
-              onEnabledChange={setSerialsOn}
-              draft={serialsText}
-              onDraftChange={setSerialsText}
-              moveCodes={serialsMove}
-              onMoveCodesChange={setSerialsMove}
-              stockNow={Number(savedProduct?.stock ?? form.stock) || 0}
-              onSaved={(patch) => {
-                setSavedProduct((p) => ({ ...p, ...patch }));
-                if (patch.stock != null) setForm((f) => ({ ...f, stock: String(patch.stock) }));
-              }}
-            />
-          )}
-
           {hasPoints && <SalePointsStock points={points} form={form} setForm={setForm} sizesEnabled={sizesEnabled} />}
 
           {/* Opciones que la mayoría de productos no necesita: se abren solo si el vendedor las busca. */}
@@ -1092,7 +1078,7 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
               <span className="min-w-0">
                 <span className="block text-[13.5px] font-bold text-on-surface">Más opciones</span>
                 <span className="block text-label-sm text-outline">
-                  Precio anterior, código de barras, precios por cantidad, etiqueta y tags
+                  Oferta, código de barras, series, precios por cantidad, etiqueta y documentos PDF
                 </span>
               </span>
               <ChevronDown className={`h-4 w-4 flex-shrink-0 text-outline transition-transform ${moreOpen ? "rotate-180" : ""}`} aria-hidden="true" />
@@ -1133,6 +1119,25 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
                     </label>}
                   </div>
                 )}
+          {/* Cada unidad con su serie (paneles, equipos): opcional, apagado por defecto. No se combina con tallas ni "disponible siempre". */}
+          {!isMenu && !sizesEnabled && (!form.unlimitedStock || serialsOn) && (
+            <ProductSerials
+              productId={savedProduct?.id}
+              tracked={!!savedProduct?.serialTracking}
+              enabled={serialsOn}
+              onEnabledChange={setSerialsOn}
+              draft={serialsText}
+              onDraftChange={setSerialsText}
+              moveCodes={serialsMove}
+              onMoveCodesChange={setSerialsMove}
+              stockNow={Number(savedProduct?.stock) || 0}
+              onSaved={(patch) => {
+                setSavedProduct((p) => ({ ...p, ...patch }));
+                if (patch.stock != null) setForm((f) => ({ ...f, stock: String(patch.stock) }));
+              }}
+            />
+          )}
+
           <div className={SECTION_BOX}>
             <label className="flex items-center gap-2 text-body-md font-semibold text-on-surface">
               <input type="checkbox" checked={priceTiersEnabled} onChange={(e) => togglePriceTiers(e.target.checked)} />
@@ -1258,12 +1263,10 @@ export function ProductModal({ product, planType, isRestaurant, categories, onCl
             </div>
           </div>
 
+                <ProductDocumentsEditor savedProduct={savedProduct} setSavedProduct={setSavedProduct} pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
               </div>
             )}
           </div>
-
-          {/* Al final: lo principal y de uso constante va arriba. */}
-          <ProductDocumentsEditor savedProduct={savedProduct} setSavedProduct={setSavedProduct} pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
 
           {!readOnly && (
           <div className="flex gap-3 pt-2">

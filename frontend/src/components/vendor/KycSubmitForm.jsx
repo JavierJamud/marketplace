@@ -36,7 +36,8 @@ function KycStep({ n, title, done, note, children }) {
   );
 }
 
-export function KycSubmitForm({ vendor, siteName, onSubmitted }) {
+// `inSetup`: dentro de la ventana de configuración, donde es un paso más (el equipo lo revisa al final, junto con el pago).
+export function KycSubmitForm({ vendor, siteName, onSubmitted, inSetup = false }) {
   const [fullName, setFullName] = useState("");
   const [idNumber, setIdNumber] = useState("");
   const [selfieBlob, setSelfieBlob] = useState(null);
@@ -96,7 +97,7 @@ export function KycSubmitForm({ vendor, siteName, onSubmitted }) {
 
   // Aviso al salir con datos escritos o fotos tomadas que todavía no se enviaron. El trámite no se puede guardar a medias:
   // solo se puede descartar o seguir completándolo.
-  useUnsavedGuard(!!(fullName || idNumber || companyTaxId || selfieBlob || idBlob || selfieVideoBlob || idDocumentType), undefined);
+  useUnsavedGuard(!inSetup && !!(fullName || idNumber || companyTaxId || selfieBlob || idBlob || selfieVideoBlob || idDocumentType), undefined);
 
   const submit = useMutation({
     mutationFn: async () => {
@@ -120,7 +121,7 @@ export function KycSubmitForm({ vendor, siteName, onSubmitted }) {
       return (await api.post("/verification/me", form, { headers: { "Content-Type": "multipart/form-data" } })).data;
     },
     onSuccess: () => {
-      toast.success(`Solicitud enviada. Un admin de ${siteName || "Baznova"} va a revisar tus documentos pronto.`);
+      toast.success(inSetup ? "Documentos guardados." : `Solicitud enviada. Un admin de ${siteName || "Baznova"} va a revisar tus documentos pronto.`);
       setSelfieBlob(null);
       setIdBlob(null);
       setIdBackBlob(null);
@@ -267,7 +268,7 @@ export function KycSubmitForm({ vendor, siteName, onSubmitted }) {
       )}
 
       <Button className="mt-4" onClick={() => submit.mutate()} disabled={!canSubmit}>
-        {submit.isPending ? "Enviando..." : "Enviar solicitud"}
+        {submit.isPending ? "Enviando..." : inSetup ? "Guardar documentos y seguir" : "Enviar solicitud"}
       </Button>
       {!submit.isPending && formMissing.length > 0 && (
         <p className="mt-2 text-[12.5px] leading-[18px] text-on-surface-variant" role="status">
