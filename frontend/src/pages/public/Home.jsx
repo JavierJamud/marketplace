@@ -546,8 +546,8 @@ export default function Home() {
       </div>
       {/* Bloque 52: apagable desde el admin (Marca de la plataforma). Default
           true si el settings todavía no cargó, para no hacerlo parpadear.
-          Bloque 238: además, oculto automáticamente si las IA están caídas
-          (chatbotAvailable, estado cacheado cada 2 min en segundo plano). */}
+          Bloque 238: además, oculto automáticamente si la IA no responde
+          (chatbotAvailable). */}
       {zoneDialogOpen && <ZoneDialog onClose={() => setZoneDialogOpen(false)} />}
       <MarketplaceChatGate />
     </>

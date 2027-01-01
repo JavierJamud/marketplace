@@ -1,8 +1,7 @@
 // Bloque 237 (pedido explícito — tope diario de "Venta rápida"): no existía
 // en el proyecto ningún helper que devuelva un Date real de "medianoche de
-// hoy" en una zona horaria IANA dada. El único parecido, dateStringInTimezone
-// en aiHealthCheck.job.js, solo da un string "YYYY-MM-DD" para comparar
-// igualdad — no sirve para un filtro `gte` de Prisma. Implementado con
+// hoy" en una zona horaria IANA dada. Una cadena "YYYY-MM-DD" solo sirve para
+// comparar igualdad, no para un filtro `gte` de Prisma. Implementado con
 // Intl.DateTimeFormat nativo (no hay ninguna librería de zonas horarias en
 // el proyecto, y no hace falta sumar una).
 

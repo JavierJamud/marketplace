@@ -61,8 +61,8 @@ const T = {
 // cualquier tabla nueva que se agregue en el futuro aparece sola. Siguen fuera, siempre:
 // contraseñas, hashes, claves, secretos, códigos de verificación, números de identificación,
 // documentos y fotos de verificación, enlaces a archivos y las conversaciones privadas de otros.
-const DENY_MODELS = new Set(["Integration", "AdminActionCode", "TrustedDevice", "PendingRegistration", "AssistantMessage", "AssistantConversation", "VerificationRequest", "VerificationArchive"]);
-const SECRET_FIELD = /(hash|secret|token|password|totp|twofactor|resetcode|emailchangecode|apikey|passphrase|otp|cvv|iban|stripe|idnumber|taxid|selfie|signature|encrypted|enc$|url$|urls$|ipaddress)/i;
+const DENY_MODELS = new Set(["Integration", "AdminActionCode", "TrustedDevice", "PendingRegistration", "AssistantMessage", "AssistantConversation", "VerificationRequest", "VerificationArchive", "WebPushKey", "WhatsappSession"]);
+const SECRET_FIELD = /(hash|secret|token|password|totp|twofactor|resetcode|emailchangecode|apikey|passphrase|otp|cvv|iban|stripe|idnumber|taxid|selfie|signature|encrypted|enc$|url$|urls$|ipaddress|privatekey|pair(code|phone)|bank(account|details|instructions|phone)|accountnumber|card(number|last4)|license)/i;
 const PRISMA_TYPE = { String: "s", Int: "n", Float: "n", Decimal: "n", BigInt: "n", DateTime: "d", Boolean: "b" };
 // Relaciones que se muestran con un nombre legible en vez de un id.
 const RELATION_PICK = { Vendor: "companyName", User: "fullName", Product: "name" };
@@ -181,8 +181,8 @@ function cleanRow(row, fieldTypes, rels) {
 }
 
 // Versión corta para el prompt: solo nombre y etiqueta de cada tabla. Los campos
-// completos pesaban ~2.000 tokens en CADA pedido a la IA (y el plan gratis de Groq
-// da 8.000 por minuto); la IA los ve al hacer una consulta con limite 1, o en el
+// completos pesaban ~2.000 tokens en CADA pedido a la IA (y los planes gratis
+// limitan los tokens por minuto); la IA los ve al hacer una consulta con limite 1, o en el
 // mensaje de error si pide un campo que no existe.
 export function describeQueryTablesShort(scope) {
   return Object.entries(registryFor(scope))

@@ -26,7 +26,7 @@ export function exactDateTime(iso) {
   return `${exactDate(iso)}, ${d.toLocaleTimeString("es-CU", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
 }
 
-// Bloque 245: para estados en vivo (un modelo de IA caído) importa el minuto,
+// Bloque 245: para estados en vivo (la conexión de la IA) importa el minuto,
 // no el día: "recién", "hace 3 min", "hace 2 h", "hace 1 d".
 export function timeSince(iso) {
   const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);

@@ -32,7 +32,7 @@ import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { getVendorInsights } from "../services/vendorInsights.service.js";
 import { searchVendorPanel } from "../services/vendorSearch.service.js";
 import { isVendorOpenNow } from "../services/schedule.service.js";
-import { isAIAvailable } from "../lib/ai.js";
+import { isAIAvailable } from "../lib/aiConnection.js";
 import { getBrandSettings, getTrialDays } from "./settings.controller.js";
 import { expireStaleStoreOffers, storeOfferSummarySelect } from "./storeOffers.controller.js";
 import { filterVisibleStoreOffers, publicStoreOfferWhere } from "../lib/storeOfferVisibility.js";
@@ -483,7 +483,7 @@ export async function getVendorBySlug(req, res) {
   }
 
   // Bloque 25: le dice al frontend si tiene sentido mostrar StoreChatWidget
-  // — con Gemini y Groq desactivados/sin configurar, el botón llevaría a un
+  // — con la IA apagada o sin configurar, el botón llevaría a un
   // error 503 apenas el cliente escribiera algo. Solo se chequea para
   // tiendas verificadas (el widget nunca se monta si no lo está de todas
   // formas, ver Store.jsx/Product.jsx).

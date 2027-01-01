@@ -981,7 +981,7 @@ export default function Product() {
         </section>
       )}
 
-      {/* Bloque 25: mismo gate que Store.jsx — sin Gemini/Groq activo el
+      {/* Bloque 25: mismo gate que Store.jsx — sin IA disponible el
           widget ni se monta. */}
       {v.isVerified && v.aiAvailable && <GatedStoreChat vendor={v} />}
 

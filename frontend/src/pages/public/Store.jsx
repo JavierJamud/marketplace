@@ -1075,8 +1075,8 @@ export default function Store() {
       </div>
       </div>
 
-      {/* Bloque 25: aiAvailable = Gemini o Groq activo/configurado en
-          AdminIntegrations — sin ninguno de los dos, el widget ni se monta
+      {/* Bloque 25: aiAvailable = ZeuDin IA conectada en
+          AdminIntegrations — sin ella, el widget ni se monta
           (en vez de mostrar un botón que solo lleva a un error). */}
       {v.isVerified && v.aiAvailable && <GatedStoreChat vendor={v} />}
 

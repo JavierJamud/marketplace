@@ -3172,6 +3172,13 @@ model Integration {
   // propio (ej. notificaciones@midominio.cu). No es secreto — va en texto
   // plano a diferencia de la clave. Si es null, se cae a onboarding@resend.dev.
   fromEmail            String?
+  // Solo "zeudin" (lib/aiConnection.js): dirección de la API y último resultado de comprobarla.
+  baseUrl              String?
+  // "connected" | "invalid_key" | "no_response"
+  checkStatus          String?
+  checkedAt            DateTime?
+  // { models: [...], audio?: boolean }
+  checkInfo            Json?
   isActive             Boolean  @default(false)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt

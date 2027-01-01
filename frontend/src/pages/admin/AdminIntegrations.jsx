@@ -7,63 +7,20 @@ import { api } from "../../lib/api.js";
 import { usePlatformSettings } from "../../lib/usePlatformSettings.js";
 import { copyToClipboard } from "../../lib/clipboard.js";
 import ToggleSwitch from "../../components/admin/ToggleSwitch.jsx";
-import AiModelsPanel from "../../components/admin/AiModelsPanel.jsx";
+import ZeudinAiCard from "../../components/admin/ZeudinAiCard.jsx";
 
-// Bloque 45: Cerebras salió del sistema (su cuenta gratuita devolvía 402
-// Payment Required, no sirve para uso gratuito) — NVIDIA NIM lo reemplaza
-// como tercer proveedor. Orden de fallback fijo: Gemini (principal) →
-// Groq → NVIDIA NIM, cada uno solo entra si el anterior está inactivo o
-// falla una consulta puntual (ver lib/ai.js). Un proveedor desactivado
-// nunca se usa, ni siquiera como respaldo.
-// Bloque 83 (pedido explícito, medido en vivo): el orden fijo pasó de
-// Gemini→Groq→NVIDIA a Groq→Gemini→NVIDIA — Groq medido consistentemente
-// más rápido (~400-1500ms) que Gemini (~1-2.5s) y muchísimo más que NVIDIA
-// NIM (109s medidos una vez en vivo, el motivo real de por qué NVIDIA
-// sigue de último recurso).
 const SERVICE_META = {
-  gemini: { name: "Google AI Studio (Gemini)", desc: "Último respaldo de IA: entra solo si Groq y NVIDIA están inactivos o fallan", emoji: "✨", iconBg: "rgba(42,111,219,0.1)" },
-  groq: { name: "Groq", desc: "Proveedor principal de IA (se usa primero): chat de las tiendas y 'Mejorar con IA'. También transcribe audio (Whisper)", emoji: "⚡", iconBg: "rgba(138,81,0,0.1)" },
-  nvidia: { name: "NVIDIA NIM", desc: "Segundo respaldo de IA: entra si Groq está inactivo o falla (más lento que Groq)", emoji: "🟩", iconBg: "rgba(118,185,0,0.12)" },
   resend: { name: "Resend", desc: "Correos: verificación, avisos de plan, campañas", emoji: "✉️", iconBg: "rgba(51,116,117,0.1)" },
   stripe: { name: "Stripe", desc: "Cobro de los planes de pago de la plataforma", emoji: "💳", iconBg: "rgba(97,160,161,0.15)" },
 };
-const ORDER = ["groq", "nvidia", "gemini", "resend", "stripe"];
-// Bloque 43/45/245: estos tres tienen modelos administrables — Resend/Stripe no.
-const AI_PROVIDERS = ["groq", "nvidia", "gemini"];
-
+const ORDER = ["resend", "stripe"];
 // Bloque 25: URL que el admin tiene que pegar en el dashboard de Stripe
 // (Developers → Webhooks → Add endpoint). api.defaults.baseURL ya apunta al
 // backend real (no al frontend) — en dev es localhost, en producción va a
 // ser el dominio público donde corra la API.
 const WEBHOOK_URL = `${api.defaults.baseURL}/stripe/webhook`;
 
-// Bloque 238/245: resumen de salud del proveedor a partir de sus modelos
-// (cada uno se mide aparte, ver AiModelsPanel). Complementa el badge
-// "Activo/Inactivo", que solo dice si HAY una clave, no si responde. El verde
-// del texto es más oscuro que el del interruptor para llegar a contraste AA.
-function HealthLine({ models }) {
-  const active = (models ?? []).filter((m) => m.isActive);
-  const measured = active.filter((m) => m.health && m.health.status !== "inactive");
-  if (measured.length === 0) return null;
-  const down = measured.filter((m) => m.health.status === "down");
-  if (down.length === 0) {
-    return (
-      <div className="mt-1 flex items-center gap-1.5 text-[11.5px] font-semibold text-verified-dark">
-        <span className="h-2 w-2 rounded-full bg-verified" aria-hidden="true" />
-        {active.length === 1 ? "Respondiendo bien" : `Respondiendo bien (${active.length} modelos activos)`}
-      </div>
-    );
-  }
-  const allDown = down.length === measured.length;
-  return (
-    <div className="mt-1 flex items-center gap-1.5 text-[11.5px] font-semibold text-error">
-      <span className="h-2 w-2 rounded-full bg-error" aria-hidden="true" />
-      {allDown ? "Ningún modelo responde" : `${down.length} de ${measured.length} modelos caídos`}
-    </div>
-  );
-}
-
-function CardHeader({ meta, hasIntegration, isActive, saving, onToggle, models }) {
+function CardHeader({ meta, hasIntegration, isActive, saving, onToggle }) {
   return (
     <div className="mb-3.5 flex items-center gap-3.5">
       <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[11px] text-xl" style={{ background: meta.iconBg }}>
@@ -81,17 +38,15 @@ function CardHeader({ meta, hasIntegration, isActive, saving, onToggle, models }
           {!hasIntegration && <span className="rounded-full bg-surface-container px-2.5 py-0.5 text-[10.5px] font-bold text-outline">Sin configurar</span>}
         </div>
         <div className="mt-0.5 text-[12.5px] text-outline">{meta.desc}</div>
-        <HealthLine models={models} />
       </div>
       <ToggleSwitch isActive={isActive} disabled={!hasIntegration || saving} onToggle={onToggle} label={`${isActive ? "Desactivar" : "Activar"} ${meta.name}`} />
     </div>
   );
 }
 
-function ServiceCard({ name, meta, integration, modelsData, onToggle, onSave, onTestResend, onTestAi, saving, testingResend, testingModel }) {
+function ServiceCard({ name, meta, integration, onToggle, onSave, onTestResend, saving, testingResend }) {
   const [draft, setDraft] = useState("");
   const [fromDraft, setFromDraft] = useState(integration?.fromEmail ?? "");
-  const showModelField = AI_PROVIDERS.includes(name);
 
   useEffect(() => {
     setFromDraft(integration?.fromEmail ?? "");
@@ -108,7 +63,7 @@ function ServiceCard({ name, meta, integration, modelsData, onToggle, onSave, on
 
   return (
     <div className="rounded-2xl border border-surface-container-high bg-surface-container-lowest p-5">
-      <CardHeader meta={meta} hasIntegration={!!integration} isActive={isActive} saving={saving} onToggle={() => onToggle(integration)} models={modelsData?.models} />
+      <CardHeader meta={meta} hasIntegration={!!integration} isActive={isActive} saving={saving} onToggle={() => onToggle(integration)} />
       {integration?.unreadable && <UnreadableNotice />}
       <div className="flex gap-2.5">
         <input
@@ -150,8 +105,7 @@ function ServiceCard({ name, meta, integration, modelsData, onToggle, onSave, on
             <span className="font-mono">onboarding@resend.dev</span>.
           </p>
           {/* Bloque 86 (pedido explícito, con reporte real en vivo de "la
-              key es correcta pero el correo no sale"): mismo criterio que
-              "Actualizar lista" de los proveedores de IA — probar contra la
+              key es correcta pero el correo no sale"): probar contra la
               API real en vez de solo guardar un texto y asumir que
               funciona. Manda un correo de prueba de verdad a la cuenta del
               propio admin; solo disponible con la clave ya guardada (mismo
@@ -168,10 +122,6 @@ function ServiceCard({ name, meta, integration, modelsData, onToggle, onSave, on
           )}
         </div>
       )}
-      {/* Bloque 43/44/245: modelos administrables sin tocar código. Con la
-          clave guardada se elige de la lista REAL del proveedor; cada modelo
-          tiene su propio estado, interruptor y orden de prueba. */}
-      {showModelField && <AiModelsPanel provider={name} integration={integration} data={modelsData} onTest={onTestAi} testingModel={testingModel} />}
     </div>
   );
 }
@@ -294,17 +244,6 @@ export default function AdminIntegrations({ embedded = false }) {
     queryFn: async () => (await api.get("/admin/integrations")).data.integrations,
   });
 
-  // Bloque 245: modelos de cada proveedor con su estado de salud real (cada
-  // modelo se mide aparte; refetchInterval para que el estado no se quede
-  // viejo mientras el admin tiene la pantalla abierta).
-  const { data: aiModels } = useQuery({
-    queryKey: ["admin-ai-models"],
-    queryFn: async () => (await api.get("/admin/ai-models")).data.providers,
-    refetchInterval: 10_000,
-    refetchOnWindowFocus: true,
-  });
-  const modelsByProvider = Object.fromEntries((aiModels ?? []).map((p) => [p.provider, p]));
-
   const save = useMutation({
     mutationFn: async ({ name, credential, isActive, fromEmail }) =>
       (await api.post("/admin/integrations", { name, credential, isActive, fromEmail })).data,
@@ -340,20 +279,6 @@ export default function AdminIntegrations({ embedded = false }) {
     onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo mandar el correo de prueba.", { duration: 8000 }),
   });
 
-  // Bloque 90 (pedido explícito): mismo criterio que testResend de arriba,
-  // pero para Gemini/Groq/NVIDIA — "Probar conexión" ejercita el modelo real
-  // configurado ahora mismo. El mensaje de error trae el detalle exacto que
-  // devolvió el proveedor (nunca un "no se pudo" genérico), para diagnosticar
-  // en el momento en vez de esperar al correo del chequeo automático de 3am.
-  const testAi = useMutation({
-    mutationFn: async ({ name, model }) => (await api.post(`/admin/integrations/${name}/test-ai`, { model })).data,
-    onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: ["admin-ai-models"] });
-      toast.success(`Respondió en ${result.ms}ms con el modelo "${result.model}".`);
-    },
-    onError: (err) => toast.error(err.response?.data?.error ?? "No se pudo probar la conexión.", { duration: 8000 }),
-  });
-
   const byName = Object.fromEntries((data ?? []).map((i) => [i.name, i]));
 
   return (
@@ -367,23 +292,8 @@ export default function AdminIntegrations({ embedded = false }) {
       <p className="mb-2 text-[13.5px] text-outline">Configura las claves de servicios. Se guardan cifradas (AES-256-GCM), nunca en texto plano.</p>
         </>
       )}
-      <div className="mb-[22px] rounded-[10px] bg-tertiary-accent/[0.08] px-3.5 py-2.5 text-[12px] text-tertiary-accent">
-        Puedes activar, desactivar o rotar cada clave sin tocar el servidor. Orden de IA: Groq (principal), luego
-        NVIDIA NIM y por último Gemini. Se usa el límite real que da cada proveedor: cuando uno responde que se
-        agotó, se pasa a la siguiente y vuelve sola cuando se renueva. Un proveedor desactivado nunca se usa.
-      </div>
-      {/* Bloque 85/245: transparencia sobre la reparación automática. El admin
-          ve acá POR QUÉ la lista de modelos de un proveedor puede cambiar sola. */}
-      <div className="mb-[22px] rounded-[10px] bg-surface-container px-3.5 py-2.5 text-[12px] text-on-surface-variant">
-        Si un modelo falla dos veces seguidas con clientes reales, queda marcado caído y la consulta pasa al siguiente.
-        Cinco veces al día se lee la lista de modelos de cada API, que no gasta tokens: si uno desaparece, se cambia
-        por otro modelo de texto que se prueba antes de activarlo. A las 3:00am se hace una consulta mínima a cada
-        modelo activo, se ordenan del más rápido al más lento, se reemplaza el que no responde y te llega un correo con
-        el resumen. Solo se usan modelos de texto. Tú puedes probar cualquier modelo a mano con "Probar". Si no queda
-        ningún modelo disponible, el chatbot se oculta en todo el sitio.
-      </div>
-
       <div className="flex flex-col gap-4">
+        <ZeudinAiCard />
         {ORDER.map((name) =>
           name === "stripe" ? (
             <StripeCard
@@ -399,7 +309,6 @@ export default function AdminIntegrations({ embedded = false }) {
               name={name}
               meta={SERVICE_META[name]}
               integration={byName[name]}
-              modelsData={modelsByProvider[name]}
               saving={save.isPending || toggle.isPending}
               onToggle={(integration) => toggle.mutate({ id: integration.id, isActive: !integration.isActive })}
               onSave={(n, credential, currentActive, fromEmail) =>
@@ -407,8 +316,6 @@ export default function AdminIntegrations({ embedded = false }) {
               }
               onTestResend={() => testResend.mutate()}
               testingResend={testResend.isPending}
-              onTestAi={(n, model) => testAi.mutate({ name: n, model })}
-              testingModel={testAi.isPending && testAi.variables?.name === name ? testAi.variables.model : null}
             />
           )
         )}

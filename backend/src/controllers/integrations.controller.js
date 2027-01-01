@@ -2,17 +2,10 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { encryptSecret, decryptSecret } from "../lib/crypto.js";
-import { listNvidiaModels, listNvidiaModelsCatalog, generateWithNvidia, DEFAULT_MODEL as NVIDIA_DEFAULT_MODEL } from "../lib/nvidia.js";
-import { listGroqModels, listGroqModelsCatalog, generateWithGroq, DEFAULT_MODEL as GROQ_DEFAULT_MODEL } from "../lib/groq.js";
-import { listGeminiModels, listGeminiModelsCatalog, generateWithGemini, DEFAULT_MODEL as GEMINI_DEFAULT_MODEL } from "../lib/gemini.js";
 import { sendAdminDirectEmail } from "../lib/email.js";
-import { getEffectiveActiveModels } from "../lib/aiModels.js";
-import { classifyModel, getUnavailableModel, getModelAvailable, getProbeState, CATEGORIES, CATEGORY_ORDER, isFreeTierModel } from "../lib/aiModelCatalog.js";
-import { getProviderQuotaOverview, isWithinFreeQuota } from "../lib/aiQuota.js";
-import { upsertModelHealth } from "../lib/aiProviderHealth.js";
-import { clearProviderCooldown } from "../lib/aiProviderCooldown.js";
+import { AI_INTEGRATION, RETIRED_INTEGRATIONS } from "../lib/aiConnection.js";
 
-// Bloque 25: mismo patrón para CUALQUIER integración con key (Gemini, Groq,
+// Bloque 25: mismo patrón para CUALQUIER integración con key (Resend,
 // Stripe, lo que se agregue después) — primeros 4 + últimos 4 caracteres a
 // la vista, el resto puntos suspensivos. Antes solo mostraba los últimos 4;
 // mostrar también el prefijo ayuda a distinguir de un vistazo pk_/sk_/whsec_
@@ -57,7 +50,7 @@ function parseStripeBlob(decrypted) {
 // La clave NUNCA se devuelve completa al frontend — se descifra en memoria
 // solo para mostrar una versión enmascarada.
 export async function listIntegrations(_req, res) {
-  const integrations = await prisma.integration.findMany({ orderBy: { name: "asc" } });
+  const integrations = await prisma.integration.findMany({ where: { name: { notIn: [AI_INTEGRATION, ...RETIRED_INTEGRATIONS] } }, orderBy: { name: "asc" } });
   res.json({
     integrations: integrations.map((i) => {
       if (i.name === "stripe") {
@@ -95,10 +88,11 @@ const saveSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-// Genérico — Gemini/Groq/Resend, cualquier integración de UNA sola key.
+// Genérico: cualquier integración de UNA sola clave (Resend).
 // Stripe usa upsertStripeIntegration (abajo), nunca este endpoint.
 export async function upsertIntegration(req, res) {
   const { name, credential, fromEmail, isActive } = saveSchema.parse(req.body);
+  if (name === AI_INTEGRATION || RETIRED_INTEGRATIONS.includes(name)) throw new AppError("La IA se configura en la tarjeta ZeuDin IA.", 400);
   if (name === "stripe") throw new AppError("Stripe se guarda desde su propio formulario (3 campos).", 400);
 
   const existing = await prisma.integration.findUnique({ where: { name } });
@@ -177,71 +171,14 @@ export async function toggleIntegration(req, res) {
   const { isActive } = z.object({ isActive: z.boolean() }).parse(req.body);
 
   const integration = await prisma.integration.findUnique({ where: { id } });
-  if (!integration) throw new AppError("Integración no encontrada.", 404);
+  if (!integration || RETIRED_INTEGRATIONS.includes(integration.name)) throw new AppError("Integración no encontrada.", 404);
 
   const updated = await prisma.integration.update({ where: { id }, data: { isActive } });
   res.json({ integration: { id: updated.id, name: updated.name, isActive: updated.isActive } });
 }
 
-// Bloque 44 (pedido explícito — bug real que esto hubiera evitado: un
-// typo en el nombre de modelo tipeado a mano tumbó Groq con 404): en vez
-// de que el admin escriba el nombre del modelo a mano, se listan los
-// modelos REALES que la key ya guardada puede usar — AdminIntegrations.jsx
-// los muestra como <select>. Lee la key aunque el proveedor esté
-// "Inactivo" (a diferencia de getDecryptedCredential): el admin puede
-// querer ver qué modelos hay ANTES de activarlo.
-const MODEL_CATALOGS = { nvidia: listNvidiaModelsCatalog, groq: listGroqModelsCatalog, gemini: listGeminiModelsCatalog };
-const MODEL_LISTERS = { nvidia: listNvidiaModels, groq: listGroqModels, gemini: listGeminiModels };
-
-export async function listProviderModels(req, res) {
-  const { name } = req.params;
-  const lister = MODEL_LISTERS[name];
-  if (!lister) throw new AppError("Este proveedor no tiene modelos listables.", 400);
-
-  const integration = await prisma.integration.findUnique({ where: { name } });
-  const apiKey = integration ? decryptIntegration(integration) : null;
-  if (!apiKey) throw new AppError("Guarda la clave de este proveedor primero.", 400);
-
-  const models = await lister({ apiKey });
-  // Bloque 263: además de los nombres (compatibilidad), el catálogo clasificado por
-  // tipo y propósito, leído en vivo de la API cada vez, con los modelos que ya se
-  // comprobó que no están disponibles para esta cuenta marcados como tales.
-  const catalogRaw = await MODEL_CATALOGS[name]({ apiKey });
-  const classified = catalogRaw.map((m) => classifyModel(name, m.id, m));
-  // Bloque 280 (pedido explícito): ya NO se prueban en segundo plano todos los modelos
-  // de la lista (cada prueba era un pedido real que gastaba el cupo gratis; con
-  // NVIDIA eran más de cien). Se muestran solo los TIPOS que la plataforma usa —
-  // texto (chat, asistentes, descripciones), texto+imagen (sirve como texto) y voz a
-  // texto (micrófono del chat) — y primero los que menos cupo llevan gastado.
-  // Pedido explícito ("solo usamos modelos de solo texto"): ya no se listan los de texto + imagen.
-  const NEEDED = new Set(["text", "transcription"]);
-  const usage = new Map((await getProviderQuotaOverview(name, classified.map((m) => m.id))).map((q) => [q.model, q]));
-  const catalog = classified
-    .filter((m) => NEEDED.has(m.category) && isFreeTierModel(name, m.id))
-    .map((m) => {
-      const bad = getUnavailableModel(name, m.id);
-      const ok = getModelAvailable(name, m.id);
-      const q = usage.get(m.id);
-      return {
-        ...m,
-        unavailable: !!bad,
-        unavailableReason: bad?.reason ?? null,
-        verified: !!ok,
-        verifiedMs: ok?.ms ?? null,
-        usageRatio: q?.usageRatio ?? 0,
-        withinFreeQuota: q?.available ?? true,
-        todayRequests: q?.todayRequests ?? 0,
-      };
-    })
-    .sort((a, b) => Number(b.withinFreeQuota) - Number(a.withinFreeQuota) || a.usageRatio - b.usageRatio || Number(b.verified) - Number(a.verified) || a.id.localeCompare(b.id));
-  res.json({ models, catalog, probing: getProbeState(name), categories: CATEGORY_ORDER.filter((id) => NEEDED.has(id)).map((id) => ({ id, label: CATEGORIES[id].label, purpose: CATEGORIES[id].purpose, usedNow: CATEGORIES[id].usedNow })), fetchedAt: new Date().toISOString() });
-}
-
 // Bloque 86 (pedido explícito, con reporte real en vivo de "el correo no
-// salió aunque la key es correcta"): mismo criterio que "Actualizar lista"
-// de arriba para los proveedores de IA (ejercita la API real, no un chequeo
-// de formato) — pero para Resend no hay "listar modelos", así que la prueba
-// real es mandar un correo de verdad. Va SIEMPRE al correo del propio
+// salió aunque la key es correcta"): la prueba real es mandar un correo de verdad. Va SIEMPRE al correo del propio
 // admin (nunca a un cliente/vendedor real ni a una dirección escrita a
 // mano) — mismo destinatario "seguro" que ya usa notifyAdminActionNeeded, y
 // reusa sendAdminDirectEmail tal cual (mismo template, mismo registro en
@@ -267,71 +204,6 @@ export async function testResendIntegration(_req, res) {
 
   if (!result.ok) throw new AppError(`Resend rechazó el envío: ${result.error}`, 502, { detail: result.error });
   res.json({ ok: true, to: admin.email });
-}
-
-// Bloque 90 (pedido explícito, tras 2 correos reales de "la integración de
-// X no responde" en la misma noche): mismo criterio anti-falso-positivo que
-// testResendIntegration de arriba, pero para Gemini/Groq/NVIDIA — ejercita
-// la MISMA función generateWithX y el MISMO modelo configurado (o su
-// default) que ya usa aiHealthCheck.job.js y el chat/generador reales, así
-// que "Probar" le da al admin la misma verdad que el cron nocturno sin
-// tener que esperar a las 3am ni leer el correo del día siguiente.
-const AI_TEST_PROVIDERS = {
-  gemini: { generate: generateWithGemini, defaultModel: GEMINI_DEFAULT_MODEL },
-  groq: { generate: generateWithGroq, defaultModel: GROQ_DEFAULT_MODEL },
-  nvidia: { generate: generateWithNvidia, defaultModel: NVIDIA_DEFAULT_MODEL },
-};
-const AI_TEST_PROMPT = "Responde solo con la palabra: listo";
-
-export async function testAiProviderIntegration(req, res) {
-  const { name } = req.params;
-  const provider = AI_TEST_PROVIDERS[name];
-  if (!provider) throw new AppError("Este proveedor no es de IA.", 400);
-
-  const integration = await prisma.integration.findUnique({ where: { name } });
-  const apiKey = integration ? decryptIntegration(integration) : null;
-  if (!apiKey) throw new AppError(`Guarda la clave de ${name} primero.`, 400);
-
-  // Bloque 245: con varios modelos por proveedor, "Probar conexión" puede
-  // probar uno puntual (`model` en el cuerpo) o, sin él, el primero activo.
-  const requested = typeof req.body?.model === "string" ? req.body.model.trim() : "";
-  const model = requested || (await getEffectiveActiveModels(name))[0]?.model || provider.defaultModel;
-
-  // Bloque 280: una prueba también gasta cupo; cerca del límite gratis no se hace.
-  if (!(await isWithinFreeQuota(name, model))) {
-    throw new AppError(`${name} está cerca de su límite gratis con "${model}". La prueba se hará cuando se renueve el cupo.`, 429);
-  }
-  const start = Date.now();
-  try {
-    await provider.generate({ apiKey, prompt: AI_TEST_PROMPT, model });
-  } catch (err) {
-    const detail = err?.details?.detail || err?.message || "Error desconocido";
-    // Lo que muestra el panel tiene que ser lo que acaba de pasar: si la prueba
-    // falla, el modelo queda con ese error (y como caído si antes no lo estaba).
-    const before = await prisma.aiModelHealth.findUnique({ where: { provider_model: { provider: name, model } } }).catch(() => null);
-    await upsertModelHealth(name, model, {
-      status: "down",
-      lastError: String(detail).slice(0, 500),
-      lastCheckedAt: new Date(),
-      downSince: before?.status === "down" && before.downSince ? before.downSince : new Date(),
-    }).catch(() => {});
-    throw new AppError(`${name} no respondió con el modelo "${model}": ${detail}`, 422, { detail });
-  }
-  const ms = Date.now() - start;
-  // Pedido explícito: el estado se actualiza en el momento. Una prueba que
-  // responde deja el modelo activo (borra "Caído hace X h") y el proveedor
-  // vuelve a la cadena de inmediato.
-  await upsertModelHealth(name, model, {
-    status: "healthy",
-    lastError: null,
-    lastLatencyMs: ms,
-    lastCheckedAt: new Date(),
-    downSince: null,
-    downNotifiedAt: null,
-    repairFailedCount: 0,
-  }).catch(() => {});
-  clearProviderCooldown(name);
-  res.json({ ok: true, model, ms });
 }
 
 // Uso interno (otros servicios, ej. campaigns.controller.js) — nunca expuesto

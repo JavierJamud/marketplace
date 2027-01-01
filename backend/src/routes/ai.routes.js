@@ -61,8 +61,8 @@ router.post("/generate-listing-description", authenticate, requireRole("CUSTOMER
 router.post("/generate-description", authenticate, requireDescriptionAccess, aiDescriptionRateLimit, aiController.generateProductOrStoreDescription);
 
 // Bloque 32: transcripción de audio para ambos bots (tienda y general) — sin
-// login, mismo rate limit que el chat en sí (evita abuso del endpoint pago
-// de Groq sin necesitar cuenta).
+// login, mismo rate limit que el chat en sí (evita abuso del endpoint de IA
+// sin necesitar cuenta).
 router.post("/transcribe", chatRateLimit, chatAudioUpload.single("audio"), aiController.transcribeChatAudio);
 
 export default router;

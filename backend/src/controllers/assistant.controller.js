@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { chatWithStoreAssistant } from "../lib/ai.js";
+import { readPdfText } from "../lib/pdfText.js";
 import { compactHistory, MEMORY_FETCH_LIMIT } from "../lib/chatMemory.js";
 import { logError } from "../lib/errorLog.js";
 import { buildFewShotBlock } from "../lib/chatTrainingExamples.js";
@@ -46,7 +47,7 @@ export const ASSISTANT_DOC_DIR = join(__dirname, "..", "..", "uploads", "assista
 // que evita que "se olvide" de un dato ya filtrado (zona, precio) o
 // repita una pregunta — pero mandar 20 turnos completos en CADA mensaje
 // de la charla es lo que más pesaba del prompt (confirmado en vivo: cuota
-// diaria de Groq agotada en ~8-10 mensajes). 6 turnos (~3 idas y vueltas)
+// diaria de la IA agotada en ~8-10 mensajes). 6 turnos (~3 idas y vueltas)
 // alcanza para el filtrado progresivo actual sin arrastrar toda la charla
 // — si en pruebas reales resultara corto para algún caso, subir a 8, nunca
 // volver a 20.
@@ -1002,8 +1003,8 @@ async function loadAdminDocsParts(message) {
         const text = await readFile(filepath, "utf-8");
         parts.push({ text: `\nDocumento "${doc.originalName}" (info de la plataforma):\n${text.slice(0, 5000)}` });
       } else if (doc.filename.toLowerCase().endsWith(".pdf")) {
-        const buffer = await readFile(filepath);
-        parts.push({ inlineData: { mimeType: "application/pdf", data: buffer.toString("base64") } });
+        const text = await readPdfText(filepath, 5000);
+        if (text) parts.push({ text: `\nDocumento "${doc.originalName}" (info de la plataforma):\n${text}` });
       }
     } catch {
       // Documento no legible (borrado del disco a mano, etc.) — el bot
@@ -1044,7 +1045,7 @@ async function buildMarketplaceSystemParts(candidates, orderContext, zoneContext
     {
       // Bloque 31: CONSULTA DE PEDIDO va PRIMERO que cualquier otra cosa —
       // mismo fix que chat.controller.js (Bloque 30): con este bloque más
-      // abajo, el modelo (Groq 8B) llegó a contradecir datos reales ya
+      // abajo, un modelo chico llegó a contradecir datos reales ya
       // resueltos acá. Un modelo chico le presta más atención a lo que lee
       // primero.
       text: `${orderContext ? `${orderContext}\n\n` : ""}Eres el asistente de compras de ${siteName}, un marketplace de tiendas en Cuba — NO representas una tienda puntual, ayudas a encontrar el producto ideal en TODO el marketplace y a entender cómo funciona la plataforma.
@@ -1346,7 +1347,7 @@ export async function postMarketplaceChatMessage(req, res) {
     await logError({
       origin: "BOT_GENERAL",
       message: err instanceof Error ? err.message : String(err),
-      context: { sessionId, userId, statusCode: err?.statusCode, detail: err?.details?.detail },
+      context: { sessionId, userId, statusCode: err?.statusCode, detail: err?.internal ?? err?.details?.detail },
     });
     return res.status(503).json({ error: "chat_unavailable" });
   }

@@ -5,8 +5,8 @@ import { api } from "./api.js";
 // Bloque 276 (pedido explícito — "el asistente de negocio debe tener los mensajes por voz del chat
 // de la página principal: un botón que graba y el audio se traduce a texto"): misma técnica del
 // chat público (MarketplaceChatWidget): se graba con MediaRecorder, se manda a /ai/transcribe
-// (Whisper) y el texto vuelve a quien lo usa. Una grabación muy corta se descarta porque
-// Whisper puede inventar texto sobre silencio. El micrófono nunca queda abierto: se suelta al
+// y el texto vuelve a quien lo usa. Una grabación muy corta se descarta porque
+// la IA puede inventar texto sobre silencio. El micrófono nunca queda abierto: se suelta al
 // terminar, al cancelar y al desmontar.
 const MIN_RECORDING_MS = 700;
 

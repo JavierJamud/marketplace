@@ -16,7 +16,7 @@ import { AppError } from "../utils/AppError.js";
 import { resolveMyVendor } from "../utils/resolveVendor.js";
 import { slugify } from "../utils/slugify.js";
 import { importRemoteImage } from "../lib/importRemoteImage.js";
-import { isAIAvailable } from "../lib/ai.js";
+import { isAIAvailable } from "../lib/aiConnection.js";
 import { withComputedVendorFields } from "../services/vendorVerification.service.js";
 import { PUBLIC_REVIEW_SELECT } from "../lib/publicReview.js";
 import { isVendorOpenNow } from "../services/schedule.service.js";

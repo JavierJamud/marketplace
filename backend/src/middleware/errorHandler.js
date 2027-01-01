@@ -136,21 +136,21 @@ export function errorHandler(err, req, res, _next) {
   }
   if (err instanceof AppError) {
     // Bloque 26: antes esta rama nunca loggeaba nada — un AppError con
-    // detail de un proveedor externo (Gemini/Groq caído, key inválida,
+    // detail de un proveedor externo (caído, key inválida,
     // etc.) llegaba al cliente pero se perdía del lado del servidor, sin
     // rastro para diagnosticar. 5xx = algo real falló (nuestro código o un
     // proveedor externo), vale la pena verlo en el log; 4xx (validación,
     // permisos, "no encontrado") son parte del uso normal de la API y no
     // hace falta ensuciar el log con cada uno.
     if (err.statusCode >= 500) {
-      console.error(`[${req.method} ${req.originalUrl}] ${err.statusCode} ${err.message}`, err.details ?? "");
+      console.error(`[${req.method} ${req.originalUrl}] ${err.statusCode} ${err.message}`, err.internal ?? err.details ?? "");
       // Bloque 33: mismo criterio — solo 5xx se registra en Admin > Errores,
       // nunca en la respuesta al cliente (eso lo sigue manejando la línea de
       // abajo, sin cambios).
       logError({
         origin: inferOrigin(req),
         message: err.message,
-        context: { method: req.method, path: req.originalUrl, statusCode: err.statusCode, detail: err.details?.detail, userId: req.user?.id },
+        context: { method: req.method, path: req.originalUrl, statusCode: err.statusCode, detail: err.internal ?? err.details?.detail, userId: req.user?.id },
       });
     }
     return res.status(err.statusCode).json({ error: err.message, ...(err.details ? { details: err.details } : {}) });

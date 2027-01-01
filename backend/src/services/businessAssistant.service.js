@@ -46,8 +46,8 @@ function extractJson(text) {
   }
 }
 
-// Cada línea de la lista de herramientas viaja en CADA pedido a la IA; el plan gratis
-// de Groq da 8.000 tokens por minuto, así que las descripciones se acortan a lo
+// Cada línea de la lista de herramientas viaja en CADA pedido a la IA; los planes gratis
+// limitan los tokens por minuto, así que las descripciones se acortan a lo
 // esencial (la primera frase, hasta 140 letras). consultar_datos ya viene compacta.
 function shortDescription(text, max = 140) {
   const t = String(text ?? "").replace(/\s+/g, " ").trim();

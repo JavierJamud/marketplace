@@ -11,8 +11,7 @@ import { startOrderAutoDeliverJob } from "./jobs/orderAutoDeliver.job.js";
 import { startReviewInvitationsJob } from "./jobs/reviewInvitations.job.js";
 import { startAgentOrderAlertsJob } from "./jobs/agentOrderAlerts.job.js";
 import { startFraudReportsJob } from "./jobs/fraudReports.job.js";
-import { startAiHealthCheckJob } from "./jobs/aiHealthCheck.job.js";
-import { startAiChatbotAvailabilityJob } from "./jobs/aiChatbotAvailability.job.js";
+import { startAiConnectionJob } from "./jobs/aiConnection.job.js";
 import { startLowStockJob } from "./jobs/lowStock.job.js";
 import { startOrderOverdueJob } from "./jobs/orderOverdue.job.js";
 import { startStoreSetupReminderJob } from "./jobs/storeSetupReminder.job.js";
@@ -112,17 +111,8 @@ startVerificationApprovalExpiryJob();
 // Feature B: recordatorio y vencimiento del plazo de evidencia de un
 // reporte de fraude — 9:00am, después de los otros 3 crons diarios.
 startFraudReportsJob();
-// Bloque 85: tercer cron — verificación diaria de los proveedores de IA
-// activos, a las 3:00am de la zona horaria configurada en Admin → Marca de
-// la plataforma (corre cada hora y se autochequea por dentro, ver el
-// archivo — nunca una hora fija capturada al arrancar el servidor).
-startAiHealthCheckJob();
-// Bloque 238 (pedido explícito — "verificar en segundo plano antes de
-// mostrar el chatbot, cada vez que se accede al sitio"): a diferencia del
-// anterior (profundo, una vez al día), este corre cada 2 minutos y es
-// liviano — decide casi en tiempo real si el chat se muestra o no, sin que
-// un cliente dispare nunca una prueba de IA con solo visitar la página.
-startAiChatbotAvailabilityJob();
+// Comprueba cada 5 minutos que ZeuDin IA responde (jobs/aiConnection.job.js).
+startAiConnectionJob();
 // Bloque 194 (pedido explícito — "notificación por correo... sobre bajo
 // stock en productos antes que se agoten"): 7:30am, entre el recordatorio
 // de inactividad (7:00) y el de pago (8:00).

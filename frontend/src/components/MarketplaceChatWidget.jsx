@@ -578,7 +578,7 @@ export function MarketplaceChatWidget() {
     streamRef.current = null;
   }
 
-  // Bloque 32: graba audio del cliente — se transcribe con Groq Whisper
+  // Bloque 32: graba audio del cliente — se convierte en texto
   // (/ai/transcribe) y el texto entra al mismo flujo que si lo hubiera
   // escrito. Sin login (a diferencia del límite de fotos que reemplaza).
   async function startRecording() {
@@ -634,7 +634,7 @@ export function MarketplaceChatWidget() {
     mediaRecorderRef.current = null;
     // Bloque 39 (pedido explícito): si soltó casi de inmediato, es casi
     // seguro que no llegó a decir nada — ni vale la pena mandarlo a
-    // transcribir (Whisper puede "alucinar" texto sobre silencio/ruido muy
+    // transcribir (la IA puede "alucinar" texto sobre silencio/ruido muy
     // corto). Se corta ACÁ, antes de tocar el micrófono para nada más.
     const durationMs = Date.now() - recordingStartRef.current;
     setRecordingState("transcribing");

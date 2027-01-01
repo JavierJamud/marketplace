@@ -1,7 +1,4 @@
-// Bloque 25: plantillas de "Mejorar con IA" (Bloque 13) separadas de
-// gemini.js/groq.js — son texto puro, no dependen de qué proveedor las
-// termine ejecutando, así que viven en un solo lugar que ai.js arma antes
-// de despachar al proveedor activo.
+// Plantillas de "Mejorar con IA" (Bloque 13): solo texto, lib/ai.js las envía.
 
 // "Devolvé SOLO el texto" no alcanzaba solo — el modelo igual armaba 2-3
 // variantes con encabezados markdown "para elegir". Hay que prohibirlo

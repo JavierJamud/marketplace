@@ -9,6 +9,7 @@ import { prisma } from "../lib/prisma.js";
 import { deliveryText, returnDetails, returnText, warrantyText } from "../lib/storePolicy.js";
 import { AppError } from "../utils/AppError.js";
 import { chatWithStoreAssistant } from "../lib/ai.js";
+import { readPdfText } from "../lib/pdfText.js";
 import { compactHistory, MEMORY_FETCH_LIMIT } from "../lib/chatMemory.js";
 import { logError } from "../lib/errorLog.js";
 import { buildFewShotBlock } from "../lib/chatTrainingExamples.js";
@@ -25,7 +26,7 @@ import { logChatExchange } from "../lib/chatLog.js";
 // que evita que "se olvide" de un dato ya filtrado (talla, color) o repita
 // una pregunta — pero mandar 20 turnos completos en CADA mensaje de la
 // charla es lo que más pesaba del prompt (confirmado en vivo: cuota diaria
-// de Groq agotada en ~8-10 mensajes). 6 turnos (~3 idas y vueltas) alcanza
+// de la IA agotada en ~8-10 mensajes). 6 turnos (~3 idas y vueltas) alcanza
 // para el filtrado progresivo actual sin arrastrar toda la charla — si en
 // pruebas reales resultara corto para algún caso, subir a 8, nunca volver
 // a 20.
@@ -465,7 +466,7 @@ async function buildPurchaseHistoryContext(vendorId, userId) {
 // para bajar tokens de entrada. Se cita por NÚMERO de catálogo (1, 2, 3...),
 // no por el ID real (cuid) — probado en vivo: los cuids de productos creados
 // en el mismo lote comparten buena parte del prefijo (ej.
-// cmrdnjaxq.../cmrdnjaxo...) y un modelo chico (Groq 8B) los confundía,
+// cmrdnjaxq.../cmrdnjaxo...) y un modelo chico los confundía,
 // citando en addToCart un producto distinto al que mencionaba en el texto.
 // Un número corto y secuencial es mucho más preciso de citar para un modelo
 // así. postChatMessage traduce el número de vuelta al producto real antes
@@ -492,7 +493,7 @@ async function buildPurchaseHistoryContext(vendorId, userId) {
 // dentro de la línea de CADA producto del catálogo (ver catalogText) — sin
 // ningún resumen agregado, y sin ninguna regla en REGLAS que le dijera qué
 // hacer con esos datos dispersos si preguntaban directo "¿qué tengo en el
-// carrito?". Un modelo chico (Groq 8B) no ata cabos solo de forma
+// carrito?". Un modelo chico no ata cabos solo de forma
 // confiable — mismo patrón ya resuelto para pedidos (CONSULTA DE PEDIDO) e
 // historial de compras (HISTORIAL DE COMPRAS): un bloque EXPLÍCITO,
 // dedicado, con la respuesta ya armada, en vez de esperar que el modelo la
@@ -587,9 +588,8 @@ function catalogText(products, cartQuantities, vendor) {
 
 // Documento + catálogo + datos reales del negocio + reglas, todo como
 // "contexto fijo" separado de los turnos de la charla (ver
-// chatWithStoreAssistant). El documento se manda como contenido nativo de
-// Gemini (texto embebido si es .txt, inlineData base64 si es .pdf) — nunca
-// se extrae a mano, el modelo lo lee directo.
+// chatWithStoreAssistant). El documento va como texto (el de un PDF se extrae
+// en lib/pdfText.js).
 // Bloque 28: reescrito compacto (menos tokens de entrada por request) sin
 // perder ninguna de las reglas anti-alucinación ya probadas en vivo en
 // bloques anteriores — solo más densas. Suma dos reglas nuevas: rechazar
@@ -604,7 +604,7 @@ async function buildSystemParts(vendor, cartQuantities, orderContext, purchaseHi
   const parts = [
     {
       // Bloque 30: probado en vivo — con "CONSULTA DE PEDIDO" ubicado más
-      // abajo (entre REGLAS y SALIDA), el modelo (Groq 8B) llegó a
+      // abajo (entre REGLAS y SALIDA), un modelo chico llegó a
       // CONTRADECIR datos reales ya resueltos acá (dijo "no encontramos
       // ningún pedido" pese a que el bloque de abajo tenía 2 pedidos reales
       // con ese email) — la alucinación más grave vista en todo este
@@ -668,8 +668,8 @@ Ejemplos (números inventados): "agrégame el 7" con stock -> {"text": "Dale, te
     try {
       const filepath = join(VENDOR_AI_DOC_DIR, vendor.aiDocument);
       if (vendor.aiDocument.toLowerCase().endsWith(".pdf")) {
-        const buffer = await readFile(filepath);
-        parts.push({ inlineData: { mimeType: "application/pdf", data: buffer.toString("base64") } });
+        const text = await readPdfText(filepath, 5000);
+        if (text) parts.push({ text: `\nDocumento de negocio subido por la tienda (políticas, horarios, preguntas frecuentes, etc.):\n${text}` });
       } else {
         const text = await readFile(filepath, "utf-8");
         parts.push({ text: `\nDocumento de negocio subido por la tienda (políticas, horarios, preguntas frecuentes, etc.):\n${text.slice(0, 5000)}` });
@@ -777,14 +777,13 @@ export async function postChatMessage(req, res) {
     await logError({
       origin: "BOT_TIENDA",
       message: err instanceof Error ? err.message : String(err),
-      context: { vendorId, companyName: vendor.companyName, sessionId, statusCode: err?.statusCode, detail: err?.details?.detail },
+      context: { vendorId, companyName: vendor.companyName, sessionId, statusCode: err?.statusCode, detail: err?.internal ?? err?.details?.detail },
     });
     return res.status(503).json({ error: "chat_unavailable" });
   }
 
   // Bloque 28: red de seguridad — el prompt le prohíbe escribir "[ID:...]" o
-  // el número de catálogo dentro de "text", pero un modelo chico (ej. Groq
-  // 8B) igual lo hizo en vivo durante las pruebas de este bloque (se vieron
+  // el número de catálogo dentro de "text", pero un modelo chico igual lo hizo en vivo durante las pruebas de este bloque (se vieron
   // ambas variantes: "[ID:xxx]" completo Y el número pelado, ej. "[2]",
   // copiado de una línea del catálogo). Nunca confiar en que el modelo
   // cumplió la instrucción al 100%: se limpia cualquier resto acá antes de
@@ -810,12 +809,12 @@ export async function postChatMessage(req, res) {
 
   const recommended = [...new Set((productIds ?? []).map(String))].map(resolveCatalogIndex).filter(Boolean);
 
-  // Límite conocido (Groq 8B, probado en vivo con temperature 0.2 tras el
+  // Límite conocido (modelo chico, probado en vivo con temperature 0.2 tras el
   // Bloque 28): en ~1 de cada 5 pedidos explícitos de "agregar al carrito",
   // el modelo responde en "text" con la frase correcta ("te lo agrego
-  // ahora") pero deja "addToCart" vacío — json_object en Groq garantiza JSON
+  // ahora") pero deja "addToCart" vacío — json_object solo garantiza JSON
   // válido, no que el modelo complete todos los campos que debería (a
-  // diferencia de Gemini, que sí fuerza esto con responseSchema.required).
+  // no que venga todo lo que se pidió).
   // Se decidió NO compensar esto adivinando la intención desde "text" con
   // regex/keywords: eso reintroduciría el mismo problema que este bloque
   // vino a cerrar (acción disparada por texto libre en vez de una señal
@@ -824,7 +823,7 @@ export async function postChatMessage(req, res) {
   // toast ni carrito actualizado, así que el peor caso es que el bot diga
   // que va a hacer algo y no pase nada visible, nunca una confirmación
   // falsa. Si esto se vuelve más frecuente, la próxima palanca es probar un
-  // modelo Groq más grande (ver nota de MODEL en groq.js) en vez de seguir
+  // modelo más grande en vez de seguir
   // ajustando el prompt.
   //
   // addToCart es la señal de "el cliente pidió agregar esto de verdad" —

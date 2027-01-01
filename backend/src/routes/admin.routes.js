@@ -13,7 +13,7 @@ import * as integrationsController from "../controllers/integrations.controller.
 import * as securityController from "../controllers/security.controller.js";
 import { requireActionCode, vendorChangeAction } from "../lib/adminActionCode.js";
 import { adminAudit } from "../lib/adminAudit.js";
-import * as aiModelsController from "../controllers/aiModels.controller.js";
+import * as zeudinIntegration from "../controllers/zeudinIntegration.controller.js";
 import * as businessAssistantController from "../controllers/businessAssistant.controller.js";
 import * as platformKnowledge from "../controllers/platformKnowledge.controller.js";
 import { assistantRateLimit } from "../middleware/rateLimit.js";
@@ -319,21 +319,12 @@ router.delete("/campaigns/:id", campaignsController.deleteCampaign);
 router.get("/integrations", integrationsController.listIntegrations);
 router.post("/integrations", requireActionCode("CHANGE_INTEGRATION_KEY"), integrationsController.upsertIntegration);
 router.post("/integrations/stripe", requireActionCode("CHANGE_INTEGRATION_KEY"), integrationsController.upsertStripeIntegration);
-// Bloque 44: modelos reales que la key guardada de este proveedor puede
-// usar — lista seleccionable en AdminIntegrations.jsx en vez de texto
-// libre (evita typos como el que tumbó Groq con 404 model_not_found).
-router.get("/integrations/:name/models", integrationsController.listProviderModels);
-// Bloque 86: manda un correo de prueba real (a la cuenta del propio admin)
-// con la clave de Resend ya guardada — mismo criterio de "probar contra la
-// API real" que /integrations/:name/models de arriba usa para los
-// proveedores de IA.
+// La única IA de la plataforma (ver lib/aiConnection.js).
+router.get("/integrations/zeudin", zeudinIntegration.getZeudin);
+router.post("/integrations/zeudin", requireActionCode("CHANGE_INTEGRATION_KEY"), zeudinIntegration.saveZeudin);
+router.post("/integrations/zeudin/test", zeudinIntegration.testZeudin);
+// Bloque 86: manda un correo de prueba real (a la cuenta del propio admin) con la clave de Resend ya guardada.
 router.post("/integrations/resend/test", integrationsController.testResendIntegration);
-// Bloque 90: mismo botón "Probar" pero para Gemini/Groq/NVIDIA — llama al
-// modelo real configurado con un prompt trivial. Ruta literal de Resend
-// arriba SIEMPRE se declara primero: Express prueba las rutas en el orden
-// en que se registran, así que "/integrations/resend/test" nunca cae en
-// este :name genérico aunque calce con el patrón.
-router.post("/integrations/:name/test-ai", integrationsController.testAiProviderIntegration);
 router.patch("/integrations/:id", requireActionCode("CHANGE_INTEGRATION_KEY"), integrationsController.toggleIntegration);
 
 // Bloque 244: solicitudes de país/provincia escritos a mano en el registro.
@@ -432,7 +423,6 @@ router.post("/announcements", siteUpload.single("image"), announcementsControlle
 router.patch("/announcements/:id", siteUpload.single("image"), announcementsController.updateAnnouncement);
 router.delete("/announcements/:id", announcementsController.deleteAnnouncement);
 
-// Bloque 43: modelo editable por proveedor de IA (AdminIntegrations.jsx).
 // Bloque 246: asistente de negocio (solo lectura) del admin.
 router.get("/knowledge", platformKnowledge.listAll);
 router.post("/knowledge/learn", platformKnowledge.learnNow);
@@ -444,15 +434,6 @@ router.post("/business-assistant", assistantRateLimit, businessAssistantControll
 router.get("/business-assistant/conversations/:id", businessAssistantController.openAdminConversation);
 router.delete("/business-assistant/conversations/:id", businessAssistantController.deleteAdminConversation);
 router.delete("/business-assistant", businessAssistantController.clearAdminAssistant);
-router.get("/ai-models", aiModelsController.listAiModels);
-router.get("/ai-quota", aiModelsController.getAiQuota);
-router.post("/ai-models", aiModelsController.addAiModel);
-router.patch("/ai-models/:id", aiModelsController.updateAiModel);
-router.post("/ai-models/:id/move", aiModelsController.moveAiModel);
-router.delete("/ai-models/:id", aiModelsController.deleteAiModel);
-// Bloque 238: estado real (healthy/down/inactive) de cada proveedor de IA,
-// para la línea de estado chica en AdminIntegrations.jsx.
-router.get("/ai-provider-health", settingsController.getAdminAiProviderHealth);
 
 // Bloque 48: páginas legales/ayuda editables (AdminPages.jsx, AdminContacto.jsx, AdminAyuda.jsx).
 router.get("/static-pages", staticPagesController.listStaticPagesAdmin);

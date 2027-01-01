@@ -1,107 +1,4 @@
-import { AppError } from "../utils/AppError.js";
-import { recordAiResponse } from "./aiQuota.js";
-import { reasoningParams as groqReasoningParams } from "./groq.js";
-
-// Respuesta de la IA en streaming (pedido explícito — "el asistente nunca debe
-// escribir en segundo plano: tiene que escribir en tiempo real y el cliente ir
-// viendo cómo va escribiendo"). Los tres proveedores devuelven el texto por
-// trozos (SSE); aquí se leen y cada trozo se pasa a `onDelta` en cuanto llega.
-// El texto completo se devuelve al final, igual que las funciones de siempre.
-
-const STREAM_TIMEOUT_MS = 40_000; // techo de toda la respuesta
-const MAX_TOKENS = 1500;
-const TEMPERATURE = 0.4; // respuestas de negocio: menos creatividad, más fidelidad a los datos
-
-const ENDPOINTS = {
-  groq: "https://api.groq.com/openai/v1/chat/completions",
-  nvidia: "https://integrate.api.nvidia.com/v1/chat/completions",
-  gemini: "https://generativelanguage.googleapis.com/v1beta/models",
-};
-
-function describe(err) {
-  if (err?.name === "TimeoutError" || err?.name === "AbortError") return "Se agotó el tiempo de espera sin respuesta.";
-  return err?.message || "Error de red desconocido.";
-}
-
-// Lee un cuerpo SSE y entrega el JSON de cada línea "data: ...".
-async function readSse(res, onData) {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for await (const chunk of res.body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf("\n")) !== -1) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        onData(JSON.parse(payload));
-      } catch {
-        /* línea incompleta o ajena: se ignora */
-      }
-    }
-  }
-}
-
-export async function streamFromProvider({ provider, apiKey, model, prompt, messages, json = false, maxTokens = MAX_TOKENS, temperature = TEMPERATURE, onDelta }) {
-  let url;
-  let headers;
-  let body;
-  if (provider === "gemini") {
-    url = `${ENDPOINTS.gemini}/${model}:streamGenerateContent?alt=sse&key=${apiKey}`;
-    headers = { "Content-Type": "application/json" };
-    // Mismo tope que los demás proveedores (antes Gemini ignoraba maxTokens y permitía 3000), más un margen
-    // para el pensamiento mínimo que Gemini gasta aun con thinkingBudget 1 (medido: 65-173 tokens, ver gemini.js).
-    body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens + 300, thinkingConfig: { thinkingBudget: 1 } } };
-  } else {
-    url = ENDPOINTS[provider];
-    headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
-    body = { model, messages: messages ?? [{ role: "user", content: prompt }], temperature, max_tokens: maxTokens, stream: true };
-    if (json) body.response_format = { type: "json_object" };
-    // Los modelos de Groq que "piensan" antes de escribir (gpt-oss, Qwen 3) van con el
-    // razonamiento al mínimo: responden antes y gastan menos cupo (ver groq.js).
-    if (provider === "groq") Object.assign(body, groqReasoningParams(model));
-    if (provider === "groq") body.stream_options = { include_usage: true };
-  }
-
-  let res;
-  try {
-    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(STREAM_TIMEOUT_MS) });
-  } catch (err) {
-    throw new AppError("No se pudo conectar con el servicio de IA. Intenta de nuevo.", 500, { detail: describe(err) });
-  }
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    await recordAiResponse({ provider, model, headers: res.headers, status: res.status, errorText: text });
-    throw new AppError(`El servicio de IA devolvió un error (${res.status}). Intenta de nuevo en un momento.`, 500, { detail: text.slice(0, 300) });
-  }
-
-  let full = "";
-  let tokens = 0;
-  try {
-    await readSse(res, (data) => {
-      let piece = "";
-      if (provider === "gemini") {
-        piece = (data?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
-        tokens = data?.usageMetadata?.totalTokenCount ?? tokens;
-      } else {
-        piece = data?.choices?.[0]?.delta?.content ?? "";
-        tokens = data?.usage?.total_tokens ?? data?.x_groq?.usage?.total_tokens ?? tokens;
-      }
-      if (piece) {
-        full += piece;
-        onDelta?.(piece);
-      }
-    });
-  } catch (err) {
-    throw new AppError("Se cortó la conexión con el servicio de IA.", 500, { detail: describe(err) });
-  }
-  await recordAiResponse({ provider, model, headers: res.headers, status: res.status, tokens });
-  if (!full.trim()) throw new AppError("La IA no devolvió texto.", 500);
-  return full.trim();
-}
+// Lectura de lo que escribe la IA: el texto que va saliendo en vivo y el objeto JSON final de los chats.
 
 // Extrae, mientras llega el JSON del asistente, solo el texto del campo "final"
 // ya decodificado, para escribirlo en vivo. Si la respuesta es un pedido de
@@ -171,8 +68,7 @@ export function createFinalTextStreamer(onText, key = "final") {
   };
 }
 
-// Respuesta de los chats de tienda y general: mismo objeto que devuelven
-// chatWithGroq/chatWithNvidia, a partir del texto completo que llegó por streaming.
+// Respuesta de los chats de tienda y general, a partir del texto completo.
 function extractJsonObject(raw) {
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
@@ -215,7 +111,7 @@ function salvageText(raw) {
   }
 }
 
-// Mensajes en formato OpenAI para Groq/NVIDIA (mismo armado que buildGroqMessages).
+// La palabra JSON tiene que aparecer en los mensajes para poder pedir response_format json_object.
 export function buildChatMessages({ systemParts, history, message }) {
   const systemText = systemParts
     .filter((p) => typeof p.text === "string")

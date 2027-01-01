@@ -151,78 +151,26 @@ se cumpla de verdad y no se demore hasta 48h.
 
 Corre a las **9:00am**.
 
-### B6. Salud y auto-reparación de modelos de IA — `lib/aiModelRepair.js`
+### B6. Conexión con ZeuDin IA — `lib/ai.js`, `lib/aiConnection.js`, `lib/zeudin.js`
 
-Cada proveedor de IA (Gemini/Groq/NVIDIA NIM) puede tener **varios modelos
-activos** (`AiModelConfig`, con prioridad y origen `MANUAL`/`AUTO`); sin filas
-usa su modelo por defecto. La cadena de respaldo de `lib/ai.js` recorre pares
-proveedor+modelo: proveedores por velocidad medida, y dentro de cada uno por la
-prioridad que fijó el admin; los modelos marcados caídos van al final.
+Toda la IA de Baznova pasa por `lib/ai.js`, que habla con una sola API: ZeuDin IA (formato
+OpenAI). ZeuDin elige el modelo y reintenta con otros hasta 55 segundos; aquí hay un límite de 60
+y ningún reintento. La corrección de búsquedas espera 8 segundos como mucho.
 
-**Cuota agotada o clave inválida = salta de proveedor** (`lib/aiProviderCooldown.js`).
-La cuota y la clave son de la cuenta del proveedor, no del modelo, así que si
-un modelo responde 429/"quota"/"rate limit" (o 401/403), el proveedor entero
-descansa: la cadena NO prueba sus otros modelos, pasa a los demás proveedores y
-solo si ninguno responde vuelve, como último recurso, a los modelos diferidos.
-El descanso dura lo que diga el propio error ("retry in 34s", "try again in
-7m12s"); sin plazo, 5 minutos (30 si es el límite diario; 10 si es la clave).
-Vence solo: el proveedor vuelve a su lugar por velocidad y se prueba con el
-siguiente pedido real, así "se restablece" sin intervención. Un error de modelo
-(404/410, no existe) sí prueba el siguiente modelo del mismo proveedor. El
-estado vive en memoria y se ve en la herramienta `estado_ia` del asistente.
+- **Clave:** cifrada en `Integration` (`name = "zeudin"`). Solo se acepta una de las dos
+  direcciones de `ZEUDIN_URLS`, al guardar y al usar.
+- **Estado:** `connected`, `invalid_key` o `no_response`. Lo actualizan los pedidos reales
+  (3 fallos seguidos = sin respuesta; un 401 = clave no válida) y `jobs/aiConnection.job.js`, que
+  lee `/models` cada 5 minutos sin gastar cupo. Con un estado malo el chat se oculta; al volver,
+  aparece solo. Una clave rechazada avisa al admin una vez.
+- **Privacidad:** `lib/aiPrivacy.js` tapa claves, contraseñas, tarjetas, cuentas bancarias y
+  documentos de identidad en todo texto antes de enviarlo. `lib/assistantQuery.js` no ofrece esas
+  columnas al asistente.
+- **PDF:** la API solo recibe texto, así que `lib/pdfText.js` extrae el de los PDF.
+- **Registro:** cada llamada anota función, modelo, intentos y duración.
 
-`checkModel()` es el **único punto** que decide qué hacer cuando un modelo
-falla, con la misma política desde tres disparadores: un pedido real que falla
-(`live`, con enfriamiento de 1 minuto por modelo), el chequeo de fondo cada 2
-minutos (`jobs/aiChatbotAvailability.job.js`) y el chequeo diario de las 3am
-(`jobs/aiHealthCheck.job.js`, que ya no tiene lógica propia). Política:
-
-1. Se confirma con una prueba propia (un timeout suelto no cambia nada).
-2. Se marca caído en `AiModelHealth` y se avisa **una sola vez** por caída
-   (causa probable y qué hacer; el estado del aviso se guarda en la base).
-3. El chat sigue con los otros modelos activos.
-4. Autorreparación, solo si corresponde: si el modelo fue dado de baja (404/410)
-   siempre; si fue un fallo pasajero (cuota, red) solo cuando no queda otro
-   modelo sano del mismo proveedor; nunca si el problema es la clave (401/403).
-5. Se pide a la API la lista real de modelos, se descartan los que no sirven
-   para chat y se ordenan del más nuevo al más viejo (`lib/aiModelRanking.js`:
-   fecha `created` donde es real, que es solo Groq; número de versión del
-   nombre en Gemini y NVIDIA, cuyas fechas no existen o son falsas).
-6. **Otra IA del sistema** (distinta del modelo roto) elige el mejor entre los
-   12 más nuevos; la respuesta se valida contra la lista real y, si inventa un
-   nombre, se ignora.
-7. Se prueba de verdad (máximo 3 candidatos) y recién entonces se carga como
-   modelo `AUTO` activo; el modelo dado de baja se desactiva. Aviso de
-   "problema resuelto".
-8. Si ningún candidato responde: aviso de "no se pudo reparar", reintento cada
-   2 horas (el chequeo diario reintenta sin esperar), y solo se escribe por
-   correo en los 3 primeros intentos.
-
-Un modelo que vuelve solo manda un aviso de "vuelve a responder". Solo se
-vigilan modelos activos.
-
-Antirrebote (Bloque 263): un fallo pasajero (timeout, red, cuota, 5xx) solo cuenta
-como caída tras 3 fallos SEGUIDOS (`FAILURES_BEFORE_DOWN`); un fallo permanente
-(modelo dado de baja, clave inválida) se atiende de inmediato. Cambiar de modelo
-solo se intenta cuando el modelo fue dado de baja: un fallo pasajero no dispara
-reparación. Antes, un modelo lento como el de NVIDIA fallaba una prueba por
-timeout, se marcaba caído y mandaba correo, y 2 minutos después mandaba otro de
-"resuelto" (decenas de correos al día).
-
-Corrección posterior (medida en vivo): el Free Endpoint de NVIDIA responde 404 "Function
-not found for account" de forma INTERMITENTE con un modelo que casi siempre funciona,
-así que un 404 suelto no es una baja: solo una clave inválida se atiende de inmediato.
-Un modelo que ya avisó una caída hace menos de 6 horas no vuelve a mandar correo (ni
-el de "vuelve a responder"). La lista del admin comprueba en segundo plano qué modelos
-responden con la clave (de 61 de NVIDIA, solo ~13 funcionan) y marca con ✓ los que sí.
-
-Catálogo de modelos (`lib/aiModelCatalog.js`): la lista que ve el admin se pide a
-la API en vivo y cada modelo se clasifica por tipo (texto, texto + imagen, audio
-voz a texto, audio texto a voz, imagen, video, embeddings, moderación, código,
-otro) con su propósito. Solo texto y texto + imagen se pueden agregar a la cadena
-del chat; los demás se muestran de forma informativa. Un modelo que la API lista
-pero que falla con 404 para esta cuenta se marca "no disponible" (en memoria,
-12 horas) y el error se explica en una frase.
+Las tablas `AiModelConfig`, `AiModelHealth` y `AiUsage` y las claves de los proveedores
+anteriores quedan sin uso hasta que el dueño confirme que se pueden borrar.
 
 ### B6b. Asistente de negocio con IA (solo lectura) — `services/businessAssistant.service.js`
 

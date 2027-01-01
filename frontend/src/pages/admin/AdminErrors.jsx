@@ -262,7 +262,7 @@ export default function AdminErrors() {
                   maxLength={1000}
                   rows={2}
                   onChange={(ev) => setSolution(ev.target.value)}
-                  placeholder="Ej: Se volvió a guardar la clave de Gemini en Integraciones."
+                  placeholder="Ej: Se volvió a guardar la clave de ZeuDin IA en Integraciones."
                   className="mb-2 w-full rounded-lg border border-surface-container-high bg-white px-3 py-2 text-[13.5px]"
                 />
                 <p className="mb-2 text-[11.5px] text-outline">El asistente lo guarda en su base de conocimiento y te lo recuerda si este error vuelve a pasar.</p>

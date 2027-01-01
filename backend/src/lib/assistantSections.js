@@ -43,7 +43,7 @@ const SECTIONS = {
     { re: /actividad|sesion|visita|trafico|en linea/, tools: ["actividad_plataforma", "tiendas_actividad"] },
     { re: /error|falla|cayo|caida|log\b/, tools: ["errores_recientes"] },
     { re: /fraude|denuncia|incumpl|reporte/, tools: ["reportes_de_fraude"] },
-    { re: /\bia\b|inteligencia|modelo|groq|gemini|nvidia|chatbot|token|asistente/, tools: ["estado_ia"] },
+    { re: /\bia\b|inteligencia|modelo|zeudin ia|chatbot|token|asistente/, tools: ["estado_ia"] },
     { re: /algoritm|ranking|posicion|puntaje/, tools: ["como_funciona_el_algoritmo", "tiendas_top"] },
     { re: /agente|mesero|usuario de sistema/, tools: ["agentes_de_ventas"] },
     { re: /venta rapida|anuncio|clasificado/, tools: ["ventas_rapidas"], exclusive: true },

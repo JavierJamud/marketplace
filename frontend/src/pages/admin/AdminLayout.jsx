@@ -73,7 +73,7 @@ const ADMIN_EXTRA_SECTIONS = [
   // Sin nombres ni claves de plan: los planes los crea y renombra el admin, una palabra fija aquí quedaría vieja.
   { label: "Configuración: Planes y pagos", to: `${CONFIG}?tab=planes`, keywords: "planes precios suscripcion pago cup transferencia tarjeta moneda" },
   { label: "Configuración: Seguridad", to: `${CONFIG}?tab=seguridad`, keywords: "eliminacion de tiendas dias codigo de confirmacion asistente mensajes por dia" },
-  { label: "Configuración: Integraciones", to: `${CONFIG}?tab=integraciones`, keywords: "ia groq nvidia gemini modelos claves api resend correo stripe pagos" },
+  { label: "Configuración: Integraciones", to: `${CONFIG}?tab=integraciones`, keywords: "ia zeudin inteligencia artificial clave api resend correo stripe pagos" },
   { label: "Marca de la plataforma", to: "/admin/marca", keywords: "nombre logo imagen principal del sitio hero home redes whatsapp soporte" },
   { label: "Imagen principal del sitio", to: "/admin/marca", keywords: "hero home portada banner" },
   { label: "Eliminación pendiente de tiendas", to: `${CONFIG}?tab=seguridad`, keywords: "dias borrar tiendas plazo" },
@@ -82,7 +82,7 @@ const ADMIN_EXTRA_SECTIONS = [
   // llevaba a una pantalla donde no estaba. Mi perfil tiene la contraseña y el correo, y va como resultado aparte.
   { label: "Verificación en dos pasos (mi cuenta)", to: `${CONFIG}?tab=seguridad`, keywords: "autenticador app qr codigo 2fa" },
   { label: "Mi perfil: contraseña y correo", to: "/admin/perfil", keywords: "cambiar contrasena correo cuenta" },
-  { label: "Modelos de IA y claves", to: `${CONFIG}?tab=integraciones`, keywords: "groq nvidia gemini api" },
+  { label: "ZeuDin IA: clave y conexión", to: `${CONFIG}?tab=integraciones`, keywords: "inteligencia artificial modelos chatbot asistente api" },
   { label: "WhatsApp de la plataforma", to: "/admin/whatsapp", keywords: "qr vincular numero avisos codigos mensajes baja historial referencia" },
   { label: "Tiendas con avisos por WhatsApp", to: "/admin/whatsapp#tiendas", keywords: "activar whatsapp tienda manual notificaciones vendedores" },
   { label: "Avisos a tiendas (pop-up del panel)", to: "/admin/avisos-tiendas", keywords: "popup ventana aviso vendedores panel html novedades whatsapp" },

@@ -112,7 +112,7 @@ export const passwordResetRateLimit = rateLimit({
   message: { error: "Demasiados intentos. Prueba de nuevo en unos minutos." },
 });
 
-// Bloque 21: el chat pega contra la API de Gemini (paga, key del admin) en
+// Bloque 21: el chat pega contra la API de IA (con la clave del admin) en
 // un endpoint sin login — sin este límite, cualquiera podría hacer un
 // script que la vacíe de crédito. Generoso para probar una charla real, no
 // para un bucle automático.

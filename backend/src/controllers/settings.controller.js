@@ -9,7 +9,7 @@ import { AppError } from "../utils/AppError.js";
 import { env } from "../config/env.js";
 import { getAllPlanConfigs, getPlanConfig, buildPlanIncludes, publicPlan, isValidPlanKey, PLAN_KEY_PATTERN } from "../lib/planConfig.js";
 import { applyPlanUpdate, planPatchSchema } from "./adminPlans.controller.js";
-import { getModelHealthRows, isChatbotHealthy } from "../lib/aiProviderHealth.js";
+import { isAIAvailable } from "../lib/aiConnection.js";
 import { createHeroVariant, smallVariantName } from "../lib/heroVariants.js";
 import { forgetPwaEnabled } from "../lib/push.js";
 import { connectedCount } from "../lib/realtime.js";
@@ -76,16 +76,6 @@ async function plansForViewer(req) {
     .filter((p) => !viewer.anonymous || detailedKeys.has(p.planType))
     .map((p) => (detailedKeys.has(p.planType) ? { ...p, includes: buildPlanIncludes(p) } : hiddenPlanStub(p)));
   return { plans, detailed };
-}
-
-// El estado de la IA se lee de la base en cada /settings, que pide cada visita: se guarda 15 s en memoria. Las filas de
-// salud las actualiza una tarea cada varios minutos, así que no se pierde nada.
-let chatbotCache = null;
-async function chatbotAvailable() {
-  if (chatbotCache && chatbotCache.expires > Date.now()) return chatbotCache.value;
-  const value = await isChatbotHealthy();
-  chatbotCache = { value, expires: Date.now() + 15_000 };
-  return value;
 }
 
 // --- Redes de la plataforma (pie del sitio y de los correos) ------------------------------------------------------------
@@ -279,17 +269,10 @@ export async function getSettings(req, res) {
       // (ver assertBadgeAllowed en products.controller.js).
       availableProductBadges: settings.availableProductBadges,
       newBadgeDurationDays: settings.newBadgeDurationDays,
-      // Bloque 85: zona horaria del negocio — hoy solo la consume
-      // aiHealthCheck.job.js (ver getSiteTimezone más abajo), expuesta acá
-      // para que AdminBranding.jsx la lea/edite igual que el resto de esta
-      // pantalla.
+      // Zona horaria del negocio, editable en AdminBranding.jsx (ver getSiteTimezone más abajo).
       timezone: settings.timezone,
-      // Bloque 238 (pedido explícito): si al menos un proveedor de IA está
-      // respondiendo de verdad en este momento (estado cacheado, ver
-      // lib/aiProviderHealth.js) — Home.jsx lo usa para ocultar el botón de
-      // chat cuando los 3 proveedores están caídos, en vez de dejar que el
-      // cliente le escriba a un chat que ya se sabe que va a fallar.
-      chatbotAvailable: await chatbotAvailable(),
+      // Si la IA no responde, el sitio oculta el botón del chat (estado guardado, ver lib/aiConnection.js).
+      chatbotAvailable: await isAIAvailable(),
       // Bloque 294: tope de mesas de cada plan (null = sin tope) para que los formularios de registro y de
       // configuración del restaurante no dejen escribir más de lo que el plan permite.
       maxTablesByPlan: tablesLimitByPlan(detailed),
@@ -665,7 +648,7 @@ const brandingSchema = z.object({
   // Bloque 85: se valida que sea una zona IANA real intentando construir un
   // Intl.DateTimeFormat con ella — un string cualquiera ("Cuba", "GMT-5"
   // mal tipeado) rompería silenciosamente el cálculo de "son las 3am" en
-  // aiHealthCheck.job.js si se guardara tal cual.
+  // getSiteTimezone si se guardara tal cual.
   timezone: z
     .string()
     .trim()
@@ -706,7 +689,7 @@ export async function updateBranding(req, res) {
   });
 }
 
-// Bloque 85: uso INTERNO (aiHealthCheck.job.js) — mismo criterio que
+// Bloque 85: uso INTERNO (reportes y cortes por mes) — mismo criterio que
 // getBrandSettings de arriba, nunca una ruta HTTP.
 export async function getSiteTimezone() {
   const settings = await getOrCreateSettings();
@@ -894,14 +877,6 @@ export async function getBrandSettings() {
     instagramUrl: safeBrandLink("instagram", settings.instagramUrl),
     facebookUrl: safeBrandLink("facebook", settings.facebookUrl),
   };
-}
-
-// Bloque 238/245 — Admin: estado real de cada MODELO de IA (healthy/down/inactive), para que el admin lo confirme de un
-// vistazo junto al badge "Activo/Inactivo" que ya existe — no reemplaza el
-// correo de aviso (notifyAdminActionNeeded), es solo para consulta visual.
-export async function getAdminAiProviderHealth(req, res) {
-  const health = await getModelHealthRows();
-  res.json({ health });
 }
 
 // Cifras públicas del panel de bienvenida (Account.jsx): países activos en el admin (todos, tengan tiendas o no) y

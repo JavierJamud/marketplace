@@ -7,9 +7,7 @@ import { LOW_STOCK_THRESHOLD } from "../constants/inventory.js";
 import { lowButSellingWhere, outEverywhereWhere, placesOf, PLACES_SELECT } from "./stockAlerts.js";
 import { computeVendorHealthScore, topSellingProducts, engagementSignals, bestSellingWeekday } from "../controllers/vendors.controller.js";
 import { getDashboard as getAdminDashboard } from "../controllers/admin.controller.js";
-import { getAllEffectiveModels } from "./aiModels.js";
-import { getModelHealthRows } from "./aiProviderHealth.js";
-import { getProviderCooldowns } from "./aiProviderCooldown.js";
+import { getAiRow } from "./aiConnection.js";
 import {
   DAY_MS, clip, money, planAndSubscription, accountActivity, algorithmRules, algorithmPosition, productsList, productDetail,
   inbox, offersAndCodes, teamAndTables, alerts, customersAndChat, storeProfile, ordersBreakdown, customersRanking, orderDetail, storesActivity,
@@ -709,21 +707,14 @@ const ADMIN_TOOLS = {
     },
   },
   estado_ia: {
-    description: "Estado de las integraciones de IA: modelos configurados por proveedor, su salud actual y qué proveedores están descansando por cuota agotada o clave inválida (el sistema salta a otro proveedor y vuelve a probar el principal solo).",
+    description: "Estado de la conexión con ZeuDin IA, el único servicio de IA de la plataforma: si está encendida, si responde y cuándo se comprobó por última vez.",
     args: "{}",
     schema: z.object({}).strict(),
     async run() {
-      const [byProvider, health] = await Promise.all([getAllEffectiveModels(), getModelHealthRows()]);
-      return {
-        proveedoresDescansando: getProviderCooldowns().map((c) => ({ proveedor: c.provider, motivo: c.kind === "quota" ? "cuota agotada" : "clave inválida", segundosParaReintentar: c.secondsLeft })),
-        proveedores: Object.entries(byProvider).map(([provider, models]) => ({
-          proveedor: provider,
-          modelos: models.map((m) => {
-            const h = health.find((x) => x.provider === provider && x.model === m.model);
-            return { modelo: m.model, activo: m.isActive, origen: m.source, estado: h?.status ?? "sin medir", ultimoError: h?.lastError ? clip(h.lastError, 120) : null };
-          }),
-        })),
-      };
+      const row = await getAiRow();
+      if (!row) return { servicio: "ZeuDin IA", estado: "sin configurar" };
+      const estado = { connected: "conectada", invalid_key: "clave no válida", no_response: "sin respuesta" }[row.checkStatus] ?? "sin comprobar";
+      return { servicio: "ZeuDin IA", encendida: row.isActive, estado, ultimaComprobacion: row.checkedAt?.toISOString() ?? null };
     },
   },
 };

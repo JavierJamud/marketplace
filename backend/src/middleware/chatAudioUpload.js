@@ -2,7 +2,7 @@ import multer from "multer";
 
 // Bloque 32: audio corto que graba un cliente en cualquiera de los dos bots
 // (reemplaza assistantChatImageUpload.js, derogado) — memoria, NUNCA disco:
-// se transcribe con Whisper (ver lib/ai.js) y se descarta apenas termina el
+// se convierte en texto (ver lib/ai.js) y se descarta apenas termina el
 // request. MediaRecorder produce mimetypes distintos según el navegador
 // (Chrome/Firefox: audio/webm;codecs=opus, Safari: audio/mp4), así que se
 // valida por prefijo en vez de una lista cerrada de strings exactos (a

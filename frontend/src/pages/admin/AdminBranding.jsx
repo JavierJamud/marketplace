@@ -79,7 +79,7 @@ export default function AdminBranding({ mode = "brand" }) {
   // "Contactar soporte" que ve un vendedor con la tienda bloqueada/suspendida.
   const [supportWhatsapp, setSupportWhatsapp] = useState("");
   // Bloque 85 (pedido explícito): zona horaria del negocio — hoy la usa
-  // aiHealthCheck.job.js para saber cuándo son las 3:00am de verdad.
+  // los reportes y cortes del mes para saber cuándo son las 3:00am de verdad.
   const [timezone, setTimezone] = useState("America/Havana");
 
   const { data: settings } = useQuery({
@@ -316,7 +316,7 @@ export default function AdminBranding({ mode = "brand" }) {
         </Button>
       </div>
 
-      {/* Bloque 85 (pedido explícito): la usan aiHealthCheck.job.js (las 3:00 de
+      {/* Bloque 85 (pedido explícito): la usan los reportes y cortes del mes (las 3:00 de
           esta zona), los rangos de días del panel (getSiteTimezone en
           admin/adminOrders/adminPlans) y el tope diario de venta rápida. Las
           demás tareas programadas tienen la hora de La Habana fija en su
@@ -327,8 +327,8 @@ export default function AdminBranding({ mode = "brand" }) {
           <Clock className="h-4 w-4 text-tertiary-accent" /> Zona horaria
         </div>
         <p className="mb-4 text-[12.5px] text-outline">
-          Marca cuándo empieza cada día en los informes del panel (pedidos, ventas del mes y estadísticas de planes), el
-          tope diario de anuncios de venta rápida y la revisión diaria de los proveedores de IA (a las 3:00 de esta zona).
+          Marca cuándo empieza cada día en los informes del panel (pedidos, ventas del mes y estadísticas de planes) y el
+          tope diario de anuncios de venta rápida.
           Las demás tareas automáticas diarias siguen la hora de Cuba.
         </p>
         <div className="flex gap-2">
